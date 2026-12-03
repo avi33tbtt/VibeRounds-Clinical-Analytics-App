@@ -305,12 +305,13 @@ function addEnrichment(entries, rng2, ctx) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Uncoded mode (option `uncoded`: 'none' (default) | 'partial' | 'all'). A post-processing pass over the finished bundle
+// Uncoded mode (option `uncoded`: 'none' (default) | 'partial' | 'all' | 'dx_only'). A post-processing pass over the finished bundle
 // (after messy), with its own random stream per record (rng2(id + ':unc')) and per patient, so with `uncoded` off the bundle
 // is identical to before. It removes the coding from the six enrichment domains (dx, rx, ob, pr, al, im) and keeps only the
 // free text a clinician would have typed (a synonym such as "sugar diabetes", "htn", "a1c"), so V2 / V4 cannot see those
 // records and V3 / V5 (code enrichment) have something to fix. Narratives, values, units and dates are not touched.
 //   all      every record in the six domains loses its code (try enrichment from zero)
+//   dx_only  only diagnoses keep their codes; every record of the other five domains (rx, ob, pr, al, im) loses its code
 //   partial  a share of records loses its code: the rates differ by domain (allergies and procedures are coded least often)
 //            and by patient (about one patient in five comes from a "non-coding site" with a much higher rate), like real exports.
 // The rates are the generator's own assumptions, not observed data.
@@ -333,7 +334,8 @@ function applyUncoded(entries, rng2, mode) {
     if (!cc || !cc.coding || !cc.coding.length) continue;   // already uncoded
     info.records[dom]++;
     const ref = x[who] && x[who].reference ? x[who].reference.slice(8) : '', r = rng2(x.id + ':unc');
-    if (mode !== 'all' && !(r() < Math.min(0.95, UNCODED_RATE[dom] * factor(ref)))) continue;
+    if (mode === 'dx_only') { if (dom === 'dx') continue; }   // diagnoses stay coded, everything else is stripped
+    else if (mode !== 'all' && !(r() < Math.min(0.95, UNCODED_RATE[dom] * factor(ref)))) continue;
     const disp = String(cc.coding[0].display || cc.text || ''), d = byDisplay[dom + '|' + disp.toLowerCase()];
     // free text: keep a text the generator already wrote when it differs from the official display (a synonym), else draw a synonym
     const keep = cc.text && cc.text.toLowerCase() !== disp.toLowerCase() ? cc.text : null;
@@ -706,7 +708,7 @@ function generateBundle(opts = {}) {
   const messyInfo = messy ? applyMess(entries, rng2('messy'), { end, seed: o.seed }) : null;
 
   // Uncoded mode (off by default): strip the codes of the enrichment domains after everything else, leaving free text only.
-  const uncodedMode = /^(partial|all)$/i.test(String(o.uncoded)) ? String(o.uncoded).toLowerCase() : 'none';
+  const uncodedMode = /^(partial|all|dx_only)$/i.test(String(o.uncoded)) ? String(o.uncoded).toLowerCase() : 'none';
   const uncodedInfo = uncodedMode !== 'none' ? applyUncoded(entries, rng2, uncodedMode) : null;
 
   return {
@@ -728,5 +730,8 @@ if (require.main === module && process.argv.includes('--selftest')) {
   assert.ok(r.bundle.entry.length > 150 && r.bundle.meta.tag[0].code === 'synthetic');
   for (const opt of ['inpatient', 'enrich', 'messy']) { const x = generateBundle({ ...base, [opt]: true }); assert.ok(x.bundle.entry.length >= r.bundle.entry.length, opt + ' only adds or alters records'); }
   assert.ok(generateBundle({ ...base, uncoded: 'all' }).summary.uncoded, 'uncoded summary');
+  { const d = generateBundle({ ...base, uncoded: 'dx_only' }), u = d.summary.uncoded;
+    assert.ok(u && u.mode === 'dx_only' && u.uncoded.dx === 0 && u.records.dx > 0, 'dx_only keeps every diagnosis coded');
+    assert.ok(['rx', 'ob', 'pr', 'al', 'im'].every(k => u.uncoded[k] === u.records[k]), 'dx_only strips all other domains'); }
   console.log('synthetic.js self-test: all checks passed');
 }
