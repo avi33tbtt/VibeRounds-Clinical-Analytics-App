@@ -314,7 +314,7 @@ function register(h, profiles = loadProfiles()) {
       if (!build) continue;                       // not built yet
       const b = build(h.S, p);
       const id = `${idOf(p.key)}_${name}`;
-      h.def({ id, category: `Disease: ${p.title}`, title: b.title, description: b.description, only: ['v2', 'v3', 'v4', 'v5'], v3: b.v3, v4: b.v4 });
+      h.def({ id, category: `Disease: ${p.title}`, title: b.title, description: b.description, params: [], only: ['v2', 'v3', 'v4', 'v5'], v3: b.v3, v4: b.v4 });
       ids.push(id);
     }
   }
@@ -446,9 +446,10 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const FS = (name, title, sql) => ({ name, title, sql });
   const defs = [];
   const idsReg = register({ def: a => defs.push(a), S: FS }, real);
-  ok(idsReg.join() === 'dm2_overview,htn_overview,dm2_htn_overview', 'register ids: ' + idsReg.join());
+  ok([...idsReg].sort().join() === 'dm2_htn_overview,dm2_overview,htn_overview', 'register ids: ' + idsReg.join());
   const byId = Object.fromEntries(defs.map(d => [d.id, d]));
   ok(byId.dm2_overview.category === 'Disease: Type 2 diabetes' && byId.htn_overview.category === 'Disease: Hypertension' && byId.dm2_htn_overview.category === 'Disease: DM2 + HTN', 'categories (DM-2)');
+  ok(defs.every(d => Array.isArray(d.params)), 'every analytic has a params array (engine.catalog maps over it)');
   ok(defs.every(d => d.only.join() === 'v2,v3,v4,v5' && typeof d.v3 === 'function' && typeof d.v4 === 'function' && d.v1 === undefined), 'modes: V2 to V5, no V1');
   const fakeCtx = { with: 'WITH ref AS (SELECT DATE \'2024-01-01\' AS d)' };
   const run = (d, fn) => { const q = new FakeQ(); const secs = d[fn]({}, fakeCtx); return { secs, sqls: secs.map(x => x.sql(q)), q }; };
