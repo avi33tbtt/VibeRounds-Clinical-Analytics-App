@@ -266,6 +266,52 @@ async function main() {
   assert.deepStrictEqual(r.by_age_band.map((x) => [x.age_band, x.complication, x.patients_with, x.band_patients]).filter((x) => x[2] > 0), [['60-74', 'CKD', 2, 3], ['60-74', 'Retinopathy', 1, 3], ['60-74', 'Neuropathy', 1, 3], ['60-74', 'Cardiovascular disease', 1, 3]]);
   assert.deepStrictEqual([...new Set(r.by_age_band.map((x) => x.age_band))], ['40-59', '60-74']); ok('dm2_complications V4 by age band: only the 2 bands with V4 patients (d4 is out), 60-74 CKD 2 of 3');
 
+  // ---- C7: care gaps (above goal, not tested in the window, therapy inertia; drill-down ids) ----
+  const gapRows = (rows) => rows.map((x) => [x.patients, x.pct_of_cohort]);
+  async function runDrill(dbx, id, mode) {
+    const a = get(id), out = {}, dd = {};
+    for (const sc of a[mode === 'v4' ? 'v4' : 'v3']({}, ctx)) {
+      const qq = new Q(); out[sc.name] = (await dbx.query(sc.sql(qq), qq.params)).rows;
+      if (sc.drill) { const dq = new Q(); dd[sc.name] = (await dbx.query(sc.drill.sql(dq), dq.params)).rows.map((x) => ({ ...x, __dd_ids: x.__dd_ids || [] })); }
+    }
+    return { out, dd };
+  }
+  let cg = await runDrill(db, 'dm2_care_gaps', 'v4');
+  assert.strictEqual(cg.out.gaps.length, 4);
+  assert.deepStrictEqual(gapRows(cg.out.gaps), [[1, 25], [2, 50], [0, 0], [1, 25]]);
+  ok('dm2_care_gaps V4 gaps: above goal d2 (8.2); no result in the last 12 months d5 (2022) and d6 (none); above goal and not tested 0 (d2 tested 2024-02-02); inertia d2 (above goal 2023 and 2024, no new class since)');
+  assert.deepStrictEqual(cg.dd.gaps.map((x) => [x.__dd_ids, x.__dd_n]), [[['d2'], 1], [['d5', 'd6'], 2], [[], 0], [['d2'], 1]]);
+  ok('dm2_care_gaps V4 drill-down: patient ids behind each count (d2 / d5 d6 / none / d2) and the count matches the row');
+  assert.deepStrictEqual([cg.out.any_gap[0].cohort, cg.out.any_gap[0].patients_with_a_gap, cg.out.any_gap[0].pct_of_cohort], [4, 3, 75]);
+  assert.deepStrictEqual([cg.dd.any_gap[0].cohort, cg.dd.any_gap[0].__dd_ids, cg.dd.any_gap[0].__dd_n], [4, ['d2', 'd5', 'd6'], 3]); ok('dm2_care_gaps V4 any gap: d2 d5 d6 = 3 of 4 (75%), counted once each, with ids');
+  cg = await runDrill(db, 'dm2_care_gaps', 'v2');
+  assert.strictEqual(cg.out.gaps.length, 2);
+  assert.deepStrictEqual(gapRows(cg.out.gaps), [[1, 16.7], [3, 50]]);
+  ok('dm2_care_gaps V2 gaps: above goal d2 (latest is the 2025 value 9.1, no date cut), no result d3 d4 d6; no dated gaps in V2');
+  assert.deepStrictEqual(cg.dd.gaps.map((x) => x.__dd_ids), [['d2'], ['d3', 'd4', 'd6']]); ok('dm2_care_gaps V2 drill-down ids');
+  // therapy inertia on its own small database: i1 new class after the second result, i2 class started before it, i3 second result too recent, i4 one result only, i5 back at goal
+  const db3 = new PGlite(); await db3.exec(SCHEMA);
+  const P3 = (id) => db3.query('INSERT INTO t_p VALUES ($1,$2,$3::date)', [id, 'F', '1960-01-01']);
+  const D3 = (id) => db3.query('INSERT INTO t_dx VALUES ($1,$2,$3,$4::date,$5::jsonb)', [id, '44054006', 'x', '2018-01-01', '{}']);
+  const L3 = (id, v, date) => db3.query('INSERT INTO t_ob VALUES ($1,$2,$3,$4::numeric,$5,$6::date,$7::jsonb)', [id, '4548-4', 'x', v, 'u', date, '{}']);
+  const R3 = (id, code, date) => db3.query('INSERT INTO t_rx VALUES ($1,$2,$3::date,$4::jsonb)', [id, code, date, '{}']);
+  for (const id of ['i1', 'i2', 'i3', 'i4', 'i5']) { await P3(id); await D3(id); }
+  await L3('i1', 8.0, '2023-01-01'); await L3('i1', 8.5, '2024-01-01'); await R3('i1', '1545653', '2024-02-01');
+  await L3('i2', 8.0, '2023-01-01'); await L3('i2', 8.5, '2024-01-01'); await R3('i2', '861007', '2023-06-01');
+  await L3('i3', 7.8, '2024-06-01'); await L3('i3', 8.1, '2024-12-01');
+  await L3('i4', 8.0, '2022-01-01');
+  await L3('i5', 8.0, '2023-01-01'); await L3('i5', 6.0, '2024-06-01');
+  cg = await runDrill(db3, 'dm2_care_gaps', 'v4');
+  assert.deepStrictEqual(cg.dd.gaps.map((x) => x.__dd_ids), [['i1', 'i2', 'i3', 'i4'], ['i4'], ['i4'], ['i2']]);
+  ok('dm2_care_gaps V4 inertia: only i2 (class started before the second above-goal result); i1 changed treatment after it, i3 second result is under 90 days old, i4 has one result, i5 is back at goal; i4 is above goal and not tested in 12 months');
+  assert.deepStrictEqual([cg.out.any_gap[0].cohort, cg.out.any_gap[0].patients_with_a_gap, cg.out.any_gap[0].pct_of_cohort], [5, 4, 80]); ok('dm2_care_gaps V4 any gap: 4 of 5 (80%)');
+  await db3.close();
+  cg = await runDrill(db, 'htn_care_gaps', 'v4');
+  assert.deepStrictEqual(gapRows(cg.out.gaps), [[2, 66.7], [0, 0], [0, 0], [0, 0]]);
+  assert.deepStrictEqual(cg.dd.gaps.map((x) => x.__dd_ids), [['d5', 'd6'], [], [], []]);
+  ok('htn_care_gaps V4: above goal d5 (sbp 135) and d6 (no diastolic reading counts as not at goal), h1 at goal (125/78); all tested in 2024; no patient has two above-goal dates');
+  assert.deepStrictEqual([cg.out.any_gap[0].cohort, cg.out.any_gap[0].patients_with_a_gap, cg.out.any_gap[0].pct_of_cohort], [3, 2, 66.7]); ok('htn_care_gaps V4 any gap: 2 of 3 (66.7%)');
+
   // ---- C5: safety (own small database, so the planted data above stay untouched) ----
   // dm2 s1..s10 (s10 is diagnosed after the as-of date: V2 only). htn k1..k7 (k7 diagnosed after the as-of date).
   const db2 = new PGlite();
@@ -324,7 +370,7 @@ async function main() {
   assert.deepStrictEqual([r.any_flag[0].cohort, r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [7, 6, 85.7]); ok('htn_safety V2 any flag: 6 of 7 (85.7%)');
   await db2.close();
 
-  // ---- later tasks add their check below this line (C7 care gaps, C8 overlap) ----
+  // ---- later tasks add their check below this line (C8 overlap) ----
 
   console.log(n + ' checks passed on real Postgres (PGlite)');
   await db.close();

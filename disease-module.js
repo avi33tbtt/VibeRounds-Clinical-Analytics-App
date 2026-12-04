@@ -295,6 +295,7 @@ function controlSpec(p) {
   if (edges.some((e, i) => i && e <= edges[i - 1])) throw new Error(`disease-modules/${p.key}.json: control.bandThresholds must be in ascending order of value`);
   return { c, edges, goal1: p.thresholds[c.goalThreshold].value, goal2: c.lab2 ? p.thresholds[c.goalThreshold2].value : null, op: c.goal === 'below' ? '<' : '>=' };
 }
+const DRILL_CAP = 500;   // same cap as DD_CAP in analytics.js (ids listed per count)
 const CONTROL_MONTHS = 12;   // "recent result" window for V4 (a display choice of the analytic, not a clinical threshold)
 
 const BUILDERS = {
@@ -474,6 +475,58 @@ const BUILDERS = {
       description: `How common each complication listed in the ${p.title} profile is among the cohort, overall and by age band (under 40, 40-59, 60-74, 75+, age at the as-of date). A complication counts when a coded diagnosis record exists. V2 counts any coded record. V4 counts only dated records up to the as-of date. Demo thresholds, clinician review needed.`,
       v3: sec('v2'), v4: sec('v4')
     };
+  },
+  care_gaps(S, p) {
+    const sp = controlSpec(p);
+    if (!sp) return null;
+    const c = sp.c, l1 = c.lab, l2 = c.lab2, A = `lab_${ident(l1)}`, B = l2 ? `lab_${ident(l2)}` : null;
+    const classes = p.drugClasses || [];
+    const minDays = p.thresholds.inertiaMinDays ? p.thresholds.inertiaMinDays.value : 0;   // time to act after the second above-goal result (profile threshold; none = 0)
+    const goal = (q, v1, v2) => `(${v1} ${sp.op} ${q.add(sp.goal1, 'float8')}${l2 ? ` AND ${v2} IS NOT NULL AND ${v2} ${sp.op} ${q.add(sp.goal2, 'float8')}` : ''})`;
+    const win = q => `(SELECT d FROM ref) - (${q.add(CONTROL_MONTHS, 'int')} * INTERVAL '1 month')`;
+    // Gaps (ord, label, SQL of the patients in the gap as columns patient_id, ord). "Above goal" uses the control rule of the profile on the
+    // latest result (blood pressure: both readings). V2 has no dates, so it only knows above goal and never tested.
+    const gaps = mode => {
+      const d = dated(mode), out = [{ label: `Latest ${l1} result above goal${l2 ? ' (either reading)' : ''}`, sql: (q, i) => `SELECT patient_id, ${i} AS ord FROM lat WHERE above` }];
+      if (!d) return [...out, { label: `No ${l1} result recorded`, sql: (q, i) => `SELECT patient_id, ${i} AS ord FROM dcohort WHERE patient_id NOT IN (SELECT patient_id FROM lat)` }];
+      out.push(
+        { label: `No ${l1} result in the last ${CONTROL_MONTHS} months before the as-of date (never tested included)`, sql: (q, i) => `SELECT patient_id, ${i} AS ord FROM dcohort WHERE patient_id NOT IN (SELECT patient_id FROM lat WHERE last_d > ${win(q)})` },
+        { label: `Above goal and no ${l1} result in the last ${CONTROL_MONTHS} months`, sql: (q, i) => `SELECT patient_id, ${i} AS ord FROM lat WHERE above AND last_d <= ${win(q)}` });
+      if (classes.length) out.push({ label: `Above goal on 2 or more dates and no new drug class since the second one (second result at least ${minDays} days before the as-of date, latest result still above goal)`, sql: (q, i) => `SELECT l.patient_id, ${i} AS ord FROM lat l JOIN second s ON s.patient_id = l.patient_id WHERE l.above AND s.d2 <= (SELECT d FROM ref)::date - ${q.add(minDays, 'int')} AND NOT EXISTS (SELECT 1 FROM started t WHERE t.patient_id = l.patient_id AND t.first_date >= s.d2)` });
+      return out;
+    };
+    const base = (mode, q, c0) => {
+      const d = dated(mode), g = gaps(mode);
+      const ctes = [cohortCte(p, mode, q), latestLab(p, l1, mode, q), ...(l2 ? [latestLab(p, l2, mode, q)] : []),
+        `lat AS (SELECT a.patient_id, a.d AS last_d, NOT ${goal(q, 'a.v', 'b.v')} AS above FROM ${A} a${l2 ? ` LEFT JOIN ${B} b ON b.patient_id = a.patient_id` : ''})`];
+      if (d) {
+        ctes.push(allResults(p, l1, q), ...(l2 ? [allResults(p, l2, q)] : []), ...classes.map(k => drugUse(p, k.name, mode, q)),
+          `ag AS (SELECT a.patient_id, a.d FROM res_${ident(l1)} a${l2 ? ` LEFT JOIN res_${ident(l2)} b ON b.patient_id = a.patient_id AND b.d = a.d` : ''} WHERE NOT ${goal(q, 'a.v', 'b.v')} GROUP BY a.patient_id, a.d)`,
+          `second AS (SELECT patient_id, d AS d2 FROM (SELECT patient_id, d, row_number() OVER (PARTITION BY patient_id ORDER BY d) AS rn FROM ag) x WHERE rn = 2)`,
+          `started AS (${classes.length ? classes.map(k => `SELECT patient_id, first_date FROM rx_${ident(k.name)}`).join(' UNION ALL ') : 'SELECT NULL::text AS patient_id, NULL::date AS first_date WHERE FALSE'})`);
+      }
+      ctes.push(`g AS (${g.map((x, i) => x.sql(q, i)).join('\n      UNION ALL ')})`);
+      const names = `(VALUES ${g.map((x, i) => `(${q.add(x.label, 'text')}, ${i})`).join(', ')}) v(gap, ord)`;
+      return { head: `${c0.with}, ${ctes.join(',\n    ')}`, names };
+    };
+    const sec = mode => (a, c0) => {
+      const pc = n => `round(100.0 * ${n} / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8`;
+      const one = (q, drill) => { const b = base(mode, q, c0); return { b, tail: drill
+        ? `SELECT v.gap, (array_agg(g.patient_id::text ORDER BY g.patient_id) FILTER (WHERE g.patient_id IS NOT NULL))[1:${DRILL_CAP}] AS __dd_ids, count(g.patient_id)::int AS __dd_n FROM ${b.names} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord`
+        : `SELECT v.gap, count(g.patient_id)::int AS patients, ${pc('count(g.patient_id)')} AS pct_of_cohort FROM ${b.names} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord ORDER BY v.ord` }; };
+      const any = (q, drill) => { const b = base(mode, q, c0); return `${b.head}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, ${drill ? `(array_agg(DISTINCT patient_id::text))[1:${DRILL_CAP}] AS __dd_ids, count(DISTINCT patient_id)::int AS __dd_n` : `count(DISTINCT patient_id)::int AS patients_with_a_gap, ${pc('count(DISTINCT patient_id)')} AS pct_of_cohort`} FROM g`; };
+      return [
+        S('gaps', `Patients in each care gap${dated(mode) ? ' at the as-of date' : ''} (a patient can be in several; the drill-down lists the patient ids)`, q => { const o = one(q, false); return `${o.b.head}\n    ${o.tail}`; },
+          { keys: ['gap'], sql: q => { const o = one(q, true); return `${o.b.head}\n    ${o.tail}`; } }),
+        S('any_gap', 'Patients with at least one care gap', q => any(q, false), { keys: ['cohort'], sql: q => any(q, true) }),
+        thresholdsSection(S, p, c0)
+      ];
+    };
+    return {
+      title: `${p.title}: care gaps`,
+      description: `Patients with a care gap in ${p.title}, with their patient ids in the drill-down. A patient is above goal when the latest ${l1}${l2 ? ` or ${l2}` : ''} result misses the profile goal (same rule as the control analytic). V2 (no dates) shows above goal and patients with no ${l1} result. V4 cuts at the as-of date and adds no result in the last ${CONTROL_MONTHS} months, above goal and not tested in that window, and therapy inertia: above goal on 2 or more dates, the latest still above goal, the second above-goal result at least the profile's inertiaMinDays before the as-of date, and no drug class of the profile first recorded on or after that second result. Demo thresholds, clinician review needed.`,
+      v3: sec('v2'), v4: sec('v4')
+    };
   }
 };
 
@@ -616,10 +669,10 @@ if (require.main === module && process.argv.includes('--selftest')) {
 
   // C0: registration and SQL blocks
   class FakeQ { constructor() { this.params = []; } add(v, cast) { this.params.push(v); return `$${this.params.length}${cast ? '::' + cast : ''}`; } }
-  const FS = (name, title, sql) => ({ name, title, sql });
+  const FS = (name, title, sql, drill) => (drill ? { name, title, sql, drill } : { name, title, sql });
   const defs = [];
   const idsReg = register({ def: a => defs.push(a), S: FS }, real);
-  ok([...idsReg].sort().join() === 'dm2_complications,dm2_control,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_safety,dm2_treatment,htn_control,htn_monitoring,htn_overview,htn_safety,htn_treatment', 'register ids: ' + idsReg.join());
+  ok([...idsReg].sort().join() === 'dm2_care_gaps,dm2_complications,dm2_control,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_safety,dm2_treatment,htn_care_gaps,htn_control,htn_monitoring,htn_overview,htn_safety,htn_treatment', 'register ids: ' + idsReg.join());
   const byId = Object.fromEntries(defs.map(d => [d.id, d]));
   ok(byId.dm2_overview.category === 'Disease: Type 2 diabetes' && byId.htn_overview.category === 'Disease: Hypertension' && byId.dm2_htn_overview.category === 'Disease: DM2 + HTN', 'categories (DM-2)');
   ok(byId.dm2_control.category === 'Disease: Type 2 diabetes' && byId.htn_control.category === 'Disease: Hypertension' && !byId.dm2_htn_control, 'control: dm2 and htn only (combined profile lists no control)');
@@ -687,6 +740,17 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(!m2.sqls[0].includes('effective_date') && !m2.sqls[0].includes('performed_date'), 'monitoring V2 uses no dates');
   ok(m4.sqls[0].includes('performed_date::date <= (SELECT d FROM ref)') && m4.sqls[0].includes('FILTER (WHERE effective_date::date > (SELECT d FROM ref)::date - $') && m4.q.params.includes(365), 'monitoring V4 cuts at the as-of date and uses the profile window in days');
   ok(run(byId.htn_monitoring, 'v4').q.params.includes('2823-3'), 'htn monitoring uses htn codes');
+  // C7: care gaps analytic
+  ok(byId.dm2_care_gaps && byId.htn_care_gaps && !byId.dm2_htn_care_gaps, 'care gaps: dm2 and htn only');
+  const g2 = run(byId.dm2_care_gaps, 'v3'), g4 = run(byId.dm2_care_gaps, 'v4'), gh = run(byId.htn_care_gaps, 'v4');
+  ok(g2.secs.map(x => x.name).join() === 'gaps,any_gap,thresholds' && g4.secs.map(x => x.name).join() === 'gaps,any_gap,thresholds', 'care gaps sections: gaps, any_gap, thresholds');
+  ok(g4.secs[0].drill && g4.secs[1].drill && g4.secs[0].drill.keys.join() === 'gap' && g4.secs[1].drill.keys.join() === 'cohort' && !g4.secs[2].drill, 'care gaps: gaps and any_gap have a drill hook');
+  const dsql = g4.secs[0].drill.sql(new FakeQ());
+  ok(dsql.includes('AS __dd_ids') && dsql.includes('AS __dd_n') && dsql.includes('[1:500]'), 'care gaps drill SQL returns __dd_ids and __dd_n');
+  ok(g2.sqls[0].includes('v(gap, ord)') && g2.q.params.includes('No hba1c result recorded') && !g2.q.params.some(x => String(x).includes('last 12 months')), 'care gaps V2 rows: above goal and no result only');
+  ok(!g2.sqls[0].includes('row_number') && !g2.sqls[0].includes('effective_date::date <= (SELECT d FROM ref)'), 'care gaps V2: no dates, no inertia');
+  ok(g4.sqls[0].includes('row_number() OVER (PARTITION BY patient_id ORDER BY d)') && g4.sqls[0].includes('t.first_date >= s.d2') && g4.q.params.includes(90) && g4.q.params.includes(12) && g4.q.params.includes(7), 'care gaps V4: second above-goal result, new class since then, profile inertiaMinDays (90), 12-month window, goal 7');
+  ok(gh.sqls[0].includes('LEFT JOIN res_dbp b ON b.patient_id = a.patient_id AND b.d = a.d') && gh.q.params.includes(130) && gh.q.params.includes(80), 'care gaps htn: both readings (same date) against the two goals');
   // C6: complications analytic
   ok(byId.dm2_complications && !byId.htn_complications && !byId.dm2_htn_complications, 'complications: dm2 only (htn lists none, combined profile has no builder entry)');
   const k2 = run(byId.dm2_complications, 'v3'), k4 = run(byId.dm2_complications, 'v4');
@@ -706,7 +770,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(s4.sqls[0].includes('prescribed_date::date <= (SELECT d FROM ref)') && s4.sqls[0].includes('effective_date::date <= (SELECT d FROM ref)'), 'safety V4 cuts drugs and labs at the as-of date');
   ok(sh.sqls[0].includes('JOIN rx_arb w ON w.patient_id = r.patient_id') && sh.q.params.includes(5.5) && sh.q.params.includes('Dual RAAS blockade: ACE inhibitor and ARB together (review)'), 'safety htn: potassium and eGFR lines, dual RAAS is a drug combination');
   ok(sh.sqls[0].includes('l.v > $') && !sh.sqls[0].includes('birth_date'), 'safety htn: comparator > for potassium, no riskGroup');
-  const none = []; register({ def: a => none.push(a), S: FS }, new Map([['x', { ...base(), key: 'x', analytics: ['care_gaps'] }]]));
+  const none = []; register({ def: a => none.push(a), S: FS }, new Map([['x', { ...base(), key: 'x', analytics: ['followup'] }]]));
   ok(none.length === 0, 'analytics without a builder are skipped for now');
   console.log(`disease-module selftest: ${n} checks passed`);
 }
