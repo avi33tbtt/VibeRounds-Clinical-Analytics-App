@@ -1,0 +1,82 @@
+{
+  "schema": "vibe-rounds-disease-module/1",
+  "key": "dm2",
+  "title": "Type 2 diabetes",
+  "version": "0.1.0",
+  "status": "demo",
+  "_comment": "Codes copied from the case app (case-dm-htn.js, terminology.js) so both apps agree. ICD10 codes are prefixes. All numbers are DEMO values, clinician review needed. Band cut-offs hba1cBand1..3 are used in order for control.bands.",
+  "condition": {
+    "codes": [{ "system": "SNOMED", "code": "44054006" }, { "system": "ICD10", "code": "E11" }],
+    "terms": ["diabetes", "t2dm", "dm2", "type 2 dm", "diabetic", "sugar diabetes"],
+    "icd10Pattern": "E11%"
+  },
+  "labs": [
+    { "name": "hba1c", "loinc": "4548-4", "unit": "%" },
+    { "name": "egfr", "loinc": "33914-3", "unit": "mL/min/{1.73_m2}" },
+    { "name": "uacr", "loinc": "9318-7", "unit": "mg/g" },
+    { "name": "ldl", "loinc": "18262-6", "unit": "mg/dL" }
+  ],
+  "drugClasses": [
+    { "name": "metformin", "rxnorm": ["861007"], "terms": ["metformin", "glucophage"] },
+    { "name": "sulfonylurea", "rxnorm": ["310488"], "terms": ["glipizide", "glucotrol", "sulfonylurea"] },
+    { "name": "dpp4", "rxnorm": ["665033"], "terms": ["sitagliptin", "januvia"] },
+    { "name": "sglt2i", "rxnorm": ["1545653"], "terms": ["empagliflozin", "jardiance", "sglt2 inhibitor"] },
+    { "name": "glp1ra", "rxnorm": ["1551291"], "terms": ["dulaglutide", "trulicity", "glp-1 agonist"] },
+    { "name": "insulin", "rxnorm": ["311041"], "terms": ["insulin", "glargine", "lantus"] },
+    { "name": "statin", "rxnorm": ["617310"], "terms": ["atorvastatin", "lipitor"] },
+    { "name": "acei", "rxnorm": ["314077"], "terms": ["lisinopril", "zestril"] },
+    { "name": "arb", "rxnorm": ["979492"], "terms": ["losartan", "cozaar"] }
+  ],
+  "control": {
+    "lab": "hba1c",
+    "goal": "below",
+    "goalThreshold": "hba1cGoal",
+    "bands": ["<7.0", "7.0 to <8.0", "8.0 to 9.0", ">9.0"]
+  },
+  "monitoring": [
+    { "item": "UACR", "kind": "lab", "code": "9318-7", "windowDays": 365 },
+    { "item": "eGFR", "kind": "lab", "code": "33914-3", "windowDays": 365 },
+    { "item": "Lipid panel (LDL)", "kind": "lab", "code": "18262-6", "windowDays": 365 },
+    { "item": "Retinal exam", "kind": "procedure", "code": "274795007", "windowDays": 365 },
+    { "item": "Foot exam", "kind": "procedure", "code": "401191002", "windowDays": 365 }
+  ],
+  "safety": [
+    { "drugClass": "metformin", "lab": "egfr", "comparator": "<", "threshold": "metforminStopEgfr", "message": "Metformin with latest eGFR below the stop line (contraindicated)" },
+    { "drugClass": "metformin", "lab": "egfr", "comparator": "<", "threshold": "metforminReviewEgfr", "message": "Metformin with latest eGFR below the review line (dose review needed)" },
+    { "drugClass": "insulin", "lab": "hba1c", "comparator": "<", "threshold": "hypoHba1c", "riskGroup": { "ageThreshold": "hypoAge", "egfrThreshold": "ckdEgfr" }, "message": "Insulin with low HbA1c in an older or CKD patient (hypoglycaemia risk)" },
+    { "drugClass": "sulfonylurea", "lab": "hba1c", "comparator": "<", "threshold": "hypoHba1c", "riskGroup": { "ageThreshold": "hypoAge", "egfrThreshold": "ckdEgfr" }, "message": "Sulfonylurea with low HbA1c in an older or CKD patient (hypoglycaemia risk)" }
+  ],
+  "complications": [
+    { "name": "CKD", "codes": [{ "system": "SNOMED", "code": "709044004" }, { "system": "ICD10", "code": "N18" }] },
+    { "name": "Retinopathy", "codes": [{ "system": "SNOMED", "code": "4855003" }, { "system": "ICD10", "code": "E11.3" }] },
+    { "name": "Neuropathy", "codes": [{ "system": "SNOMED", "code": "230572002" }, { "system": "ICD10", "code": "E11.4" }] },
+    { "name": "Cardiovascular disease", "codes": [
+      { "system": "SNOMED", "code": "53741008" }, { "system": "SNOMED", "code": "230690007" }, { "system": "SNOMED", "code": "84114007" },
+      { "system": "ICD10", "code": "I20" }, { "system": "ICD10", "code": "I21" }, { "system": "ICD10", "code": "I22" }, { "system": "ICD10", "code": "I23" },
+      { "system": "ICD10", "code": "I24" }, { "system": "ICD10", "code": "I25" }, { "system": "ICD10", "code": "I50" }, { "system": "ICD10", "code": "I63" }
+    ] }
+  ],
+  "thresholds": {
+    "hba1cGoal": { "value": 7, "unit": "%", "loinc": "4548-4", "demo": true },
+    "hba1cGoalRelaxed": { "value": 8, "unit": "%", "loinc": "4548-4", "demo": true },
+    "hba1cBand1": { "value": 7, "unit": "%", "loinc": "4548-4", "demo": true },
+    "hba1cBand2": { "value": 8, "unit": "%", "loinc": "4548-4", "demo": true },
+    "hba1cBand3": { "value": 9, "unit": "%", "loinc": "4548-4", "demo": true },
+    "relaxedAge": { "value": 75, "unit": "years", "demo": true },
+    "advancedCkdEgfr": { "value": 30, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
+    "ckdEgfr": { "value": 60, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
+    "metforminStopEgfr": { "value": 30, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
+    "metforminReviewEgfr": { "value": 45, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
+    "hypoHba1c": { "value": 6.5, "unit": "%", "loinc": "4548-4", "demo": true },
+    "hypoAge": { "value": 75, "unit": "years", "demo": true },
+    "ldlGoal": { "value": 100, "unit": "mg/dL", "loinc": "18262-6", "demo": true },
+    "ldlGoalAscvd": { "value": 70, "unit": "mg/dL", "loinc": "18262-6", "demo": true },
+    "albuminuriaA2": { "value": 30, "unit": "mg/g", "loinc": "9318-7", "demo": true },
+    "albuminuriaA3": { "value": 300, "unit": "mg/g", "loinc": "9318-7", "demo": true },
+    "statinAgeMin": { "value": 40, "unit": "years", "demo": true },
+    "statinAgeMax": { "value": 75, "unit": "years", "demo": true },
+    "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
+    "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
+  },
+  "analytics": ["overview", "control", "treatment", "monitoring", "safety", "complications", "care_gaps"]
+}

@@ -20,7 +20,10 @@ const LOINC_RANGE = {
   '8480-6': [50, 300, 'mmHg'], // systolic BP
   '8462-4': [30, 200, 'mmHg'], // diastolic BP
   '2823-3': [2, 8, 'mmol/L'],  // potassium
-  '2160-0': [0.1, 15, 'mg/dL'] // creatinine
+  '2160-0': [0.1, 15, 'mg/dL'], // creatinine
+  '33914-3': [0, 200, 'mL/min/{1.73_m2}'], // eGFR (code used by the case app)
+  '18262-6': [20, 400, 'mg/dL'], // LDL (code used by the case app)
+  '38483-4': [0.1, 15, 'mg/dL'] // creatinine (code used by the case app)
 };
 const TOP = ['schema', 'key', 'title', 'version', 'status', 'condition', 'labs', 'drugClasses', 'control', 'monitoring', 'safety', 'complications', 'thresholds', 'analytics', 'includes', 'overlap'];
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -122,7 +125,15 @@ function validateProfile(p) {
     if (!isNum(m.windowDays) || m.windowDays < 1 || m.windowDays > 3650) errors.push(`${w}: windowDays must be a number from 1 to 3650`);
   });
   checkArr(p, 'safety', errors, (s, w) => {
-    unknownKeys(s, ['drugClass', 'lab', 'comparator', 'threshold', 'message'], w, errors);
+    unknownKeys(s, ['drugClass', 'lab', 'comparator', 'threshold', 'riskGroup', 'message'], w, errors);
+    if (s.riskGroup !== undefined) {   // optional: the rule only applies to patients aged at least ageThreshold, or with latest eGFR below egfrThreshold
+      if (!isObj(s.riskGroup)) errors.push(`${w}: riskGroup must be an object`);
+      else {
+        unknownKeys(s.riskGroup, ['ageThreshold', 'egfrThreshold'], `${w}.riskGroup`, errors);
+        for (const f of ['ageThreshold', 'egfrThreshold']) if (s.riskGroup[f] !== undefined && !thName(s.riskGroup[f])) errors.push(`${w}.riskGroup.${f} must name an entry in thresholds`);
+        if (s.riskGroup.ageThreshold === undefined && s.riskGroup.egfrThreshold === undefined) errors.push(`${w}.riskGroup needs ageThreshold or egfrThreshold`);
+      }
+    }
     if (!classNames.has(s.drugClass)) errors.push(`${w}: drugClass must name a class in drugClasses`);
     if (!labNames.has(s.lab)) errors.push(`${w}: lab must name a lab in labs`);
     if (!COMPARATORS.includes(s.comparator)) errors.push(`${w}: comparator must be one of ${COMPARATORS.join(' ')}`);
@@ -226,7 +237,21 @@ if (require.main === module && process.argv.includes('--selftest')) {
   throws(d => { const x = base(); x.key = 'zzz'; w(d, 'aaa.json', x); }, 'must match the file name');
   throws(d => w(d, 'aaa-bbb.json', c), 'no such profile');
   throws(d => { w(d, 'aaa.json', a); w(d, 'x-y.json', { ...c, key: 'x-y', includes: ['aaa-z'] }); w(d, 'aaa-z.json', { ...c, key: 'aaa-z', includes: ['aaa'] }); }, 'itself combined');
-  // the real folder must load (only the template exists until phase B)
+  // B1: disease-modules/dm2.json
+  const dm2 = JSON.parse(fs.readFileSync(path.join(DIR, 'dm2.json'), 'utf8'));
+  const rdm2 = validateProfile(dm2);
+  ok(rdm2.ok, 'dm2.json validates: ' + JSON.stringify(rdm2.errors));
+  ok(dm2.key === 'dm2' && dm2.status === 'demo', 'dm2 key and status');
+  ok(Object.values(dm2.thresholds).every(t => t.demo === true), 'every dm2 threshold is demo:true');
+  ok(['hba1c', 'egfr', 'uacr', 'ldl'].every(x => dm2.labs.some(l => l.name === x)), 'dm2 has the four labs');
+  ok(['metformin', 'sulfonylurea', 'dpp4', 'sglt2i', 'glp1ra', 'insulin', 'statin', 'acei', 'arb'].every(x => dm2.drugClasses.some(d => d.name === x)), 'dm2 has the nine drug classes');
+  ok(dm2.monitoring.length === 5 && dm2.safety.length === 4, 'dm2 monitoring and safety counts');
+  ok(['CKD', 'Retinopathy', 'Neuropathy', 'Cardiovascular disease'].every(x => dm2.complications.some(c => c.name === x)), 'dm2 complications');
+  ok(dm2.safety.filter(x => x.riskGroup).length === 2, 'dm2 insulin and sulfonylurea rules have a riskGroup');
+  bad(p => { p.safety[0].riskGroup = { ageThreshold: 'nope' }; }, 'riskGroup.ageThreshold');
+  bad(p => { p.safety[0].riskGroup = {}; }, 'riskGroup needs');
+  ok(loadProfiles().has('dm2'), 'loader picks up dm2');
+  // the real folder must load 
   ok(loadProfiles() instanceof Map, 'real disease-modules/ folder loads');
   console.log(`disease-module selftest: ${n} checks passed`);
 }
