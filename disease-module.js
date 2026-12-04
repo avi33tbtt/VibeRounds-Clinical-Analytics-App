@@ -268,15 +268,38 @@ function thresholdsSection(S, profile, c) {
 
 // ---------------------------------------------------------------- analytic builders (one per analytic name; later tasks add more)
 // Each returns { title, description, v3, v4 }: v3 serves V2 and V3 (coded, no dates), v4 serves V4 and V5 (coded, dated).
+const AGE_EDGES = [40, 60, 75];   // display bands only (under 40, 40-59, 60-74, 75+); not clinical thresholds
+const YEAR_EDGES = [1, 5, 10];    // years since diagnosis bands: under 1, 1-4, 5-9, 10+
+const bandCase = (col, edges, q, labels) => `CASE ${edges.map((e, i) => `WHEN ${col} < ${q.add(e, 'int')} THEN ${q.add(labels[i], 'text')}`).join(' ')} ELSE ${q.add(labels[edges.length], 'text')} END`;
+const AGE_LABELS = ['under 40', '40-59', '60-74', '75+'];
+const YEAR_LABELS = ['under 1 year', '1-4 years', '5-9 years', '10+ years'];
+
 const BUILDERS = {
   overview(S, p) {
-    const sec = mode => (a, c) => [
-      S('denominator', `Patients with ${p.title}`, q => `${c.with}, ${cohortCte(p, mode, q)}\n    SELECT count(*)::int AS patients${dated(mode) ? ', min(index_date)::text AS first_index_date, max(index_date)::text AS last_index_date' : ''} FROM dcohort`),
-      thresholdsSection(S, p, c)
-    ];
+    const comps = partsOf(p).flatMap(x => x.complications || []);
+    const sec = mode => (a, c) => {
+      const d = dated(mode);
+      const out = [
+        S('denominator', `Patients with ${p.title}`, q => `${c.with}, ${cohortCte(p, mode, q)}\n    SELECT count(*)::int AS patients${d ? ', min(index_date)::text AS first_index_date, max(index_date)::text AS last_index_date' : ''} FROM dcohort`),
+        S('age_sex', 'Patients by age band and sex (age at the as-of date)', q => `${c.with}, ${cohortCte(p, mode, q)}\n    SELECT ${bandCase('extract(year FROM age((SELECT d FROM ref), p.birth_date))', AGE_EDGES, q, AGE_LABELS)} AS age_band, p.gender, count(*)::int AS patients FROM dcohort JOIN p USING (patient_id) GROUP BY 1, 2 ORDER BY 1, 2`),
+        S('comorbidity', 'Listed complications per patient (0, 1, 2, 3 or more)', q => {
+          if (!comps.length) return `${c.with}, ${cohortCte(p, mode, q)}\n    SELECT 'none listed in profile' AS complications, count(*)::int AS patients FROM dcohort`;
+          const flags = comps.map(k => `SELECT DISTINCT patient_id, ${q.add(k.name, 'text')} AS comp FROM dx WHERE ${codeMatch(k.codes, q)}${d ? ` AND ${cutDate('onset_date')}` : ''}`).join('\n      UNION\n      ');
+          return `${c.with}, ${cohortCte(p, mode, q)},\n    cc AS (SELECT patient_id, count(DISTINCT comp)::int AS n FROM (${flags}) f WHERE patient_id IN (SELECT patient_id FROM dcohort) GROUP BY patient_id)\n    SELECT CASE WHEN COALESCE(cc.n, 0) >= 3 THEN '3 or more' ELSE COALESCE(cc.n, 0)::text END AS complications, count(*)::int AS patients FROM dcohort LEFT JOIN cc USING (patient_id) GROUP BY 1 ORDER BY 1`;
+        })
+      ];
+      if (d) {
+        out.push(
+          S('new_cases_per_year', 'New cases per year (year of first dated diagnosis)', q => `${c.with}, ${cohortCte(p, mode, q)}\n    SELECT extract(year FROM index_date)::int AS year, count(*)::int AS new_cases FROM dcohort GROUP BY 1 ORDER BY 1`),
+          S('years_since_diagnosis', 'Years since diagnosis at the as-of date', q => `${c.with}, ${cohortCte(p, mode, q)}\n    SELECT ${bandCase('extract(year FROM age((SELECT d FROM ref), index_date))', YEAR_EDGES, q, YEAR_LABELS)} AS since_diagnosis, count(*)::int AS patients FROM dcohort GROUP BY 1 ORDER BY min(index_date) DESC`)
+        );
+      }
+      out.push(thresholdsSection(S, p, c));
+      return out;
+    };
     return {
       title: `${p.title}: overview`,
-      description: `Patients with ${p.title} (coded diagnosis${p.resolved ? 's, all of them' : ''}). V2 counts any coded record; V4 counts only dated records up to the as-of date and shows the first and last index date. Placeholder: more sections follow in later tasks. Demo thresholds, clinician review needed.`,
+      description: `Patients with ${p.title} (coded diagnosis${p.resolved ? 's, all of them' : ''}): how many, by age band and sex, and how many of the profile's listed complications each has. V2 counts any coded record. V4 counts only dated records up to the as-of date and adds new cases per year and years since diagnosis. Demo thresholds, clinician review needed.`,
       v3: sec('v2'), v4: sec('v4')
     };
   }
@@ -430,18 +453,19 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const fakeCtx = { with: 'WITH ref AS (SELECT DATE \'2024-01-01\' AS d)' };
   const run = (d, fn) => { const q = new FakeQ(); const secs = d[fn]({}, fakeCtx); return { secs, sqls: secs.map(x => x.sql(q)), q }; };
   const r2 = run(byId.dm2_overview, 'v3');
-  ok(r2.secs.map(x => x.name).join() === 'denominator,thresholds', 'sections: denominator then thresholds');
-  ok(r2.secs[1].title === 'Thresholds used (demo, clinician review needed)', 'thresholds section title (R6)');
+  ok(r2.secs.map(x => x.name).join() === 'denominator,age_sex,comorbidity,thresholds', 'V2 sections: ' + r2.secs.map(x => x.name));
+  ok(r2.secs[3].title === 'Thresholds used (demo, clinician review needed)', 'thresholds section title (R6)');
   ok(r2.sqls[0].includes('FROM dx WHERE (code IN ($1::text)') && r2.sqls[0].includes('code LIKE $2::text'), 'V2 cohort: SNOMED exact, ICD10 prefix: ' + r2.sqls[0]);
   ok(!r2.sqls[0].includes('onset_date') && !r2.sqls[0].includes('index_date'), 'V2 uses no dates');
   ok(r2.q.params[0] === '44054006' && r2.q.params[1] === 'E11%', 'V2 params are the profile codes');
-  ok(r2.sqls[1].includes('VALUES') && r2.q.params.includes('hba1cGoal') && r2.q.params.includes(7), 'thresholds come from the profile');
+  ok(r2.sqls[3].includes('VALUES') && r2.q.params.includes('hba1cGoal') && r2.q.params.includes(7), 'thresholds come from the profile');
   const r4 = run(byId.dm2_overview, 'v4');
   ok(r4.sqls[0].includes('MIN(onset_date::date) AS index_date') && r4.sqls[0].includes('onset_date::date <= (SELECT d FROM ref)'), 'V4 cohort has an index date and is cut at the as-of date');
   const rb = run(byId.dm2_htn_overview, 'v4');
   ok(rb.sqls[0].includes('dc_dm2 AS') && rb.sqls[0].includes('dc_htn AS') && rb.sqls[0].includes('JOIN dc_htn USING (patient_id)') && rb.sqls[0].includes('GREATEST(dc_dm2.index_date, dc_htn.index_date)'), 'combined cohort joins both diseases');
   ok(rb.q.params.includes('I10%') && rb.q.params.includes('E11%') && rb.q.params.includes('38341003'), 'combined params use both profiles codes');
-  ok(rb.sqls[1].includes('VALUES') && rb.q.params.includes('dm2: hba1cGoal') && rb.q.params.includes('htn: sbpGoal'), 'combined thresholds are listed with their profile key');
+  ok(rb.secs.map(x => x.name).join() === 'denominator,age_sex,comorbidity,new_cases_per_year,years_since_diagnosis,thresholds', 'V4 sections: ' + rb.secs.map(x => x.name));
+  ok(rb.sqls[5].includes('VALUES') && rb.q.params.includes('dm2: hba1cGoal') && rb.q.params.includes('htn: sbpGoal'), 'combined thresholds are listed with their profile key');
   // blocks on their own
   const qa = new FakeQ();
   const ll = latestLab(real.get('dm2'), 'hba1c', 'v4', qa);

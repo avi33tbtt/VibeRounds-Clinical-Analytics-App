@@ -68,6 +68,10 @@ async function main() {
   await rx('d1', '861007', '2019-01-01'); await rx('d1', '861007', '2024-10-01');               // metformin, two records
   await rx('d3', '861007', '2025-02-02');                                                       // after the as-of date
   await rx('x3', '861007', '2024-01-01');                                                       // not in the cohort
+  // complications for the C1 overview (d1 CKD + retinopathy, d2 CKD after the as-of date, d5 CKD + neuropathy + CVD)
+  await dx('d1', 'N18.3', '2023-01-01'); await dx('d1', 'E11.31', '2022-01-01');
+  await dx('d2', '709044004', '2025-03-03');
+  await dx('d5', 'N18', '2020-01-01'); await dx('d5', 'E11.4', '2021-01-01'); await dx('d5', 'I20.0', '2022-02-02');
 
   // ---- register the real analytics into a fake catalog, then run sections ----
   const profiles = dm.loadProfiles();
@@ -126,7 +130,37 @@ async function main() {
   rows = await runBlocks(dm2, 'v2', (qq) => dm.drugUse(dm2, 'metformin', 'v2', qq), 'SELECT patient_id FROM rx_metformin ORDER BY 1');
   assert.deepStrictEqual(rows.map((x) => x.patient_id), ['d1', 'd3']); ok('drugUse V2: d1 and d3 (no date filter)');
 
-  // ---- later tasks add their check below this line (C1 overview detail, C2 control, C3 treatment, C4 monitoring, C5 safety, C6 complications, C7 care gaps, C8 overlap) ----
+  // ---- C1: overview detail (age band by sex, complications per patient, V4 new cases and years since diagnosis) ----
+  const pairs = (rows, a, b, c2) => rows.map((x) => c2 ? [x[a], x[b], x[c2]] : [x[a], x[b]]);
+  r = await runAnalytic('dm2_overview', 'v2');
+  assert.deepStrictEqual(pairs(r.age_sex, 'age_band', 'gender', 'patients'), [['40-59', 'F', 1], ['40-59', 'M', 1], ['60-74', 'F', 2], ['60-74', 'M', 1], ['75+', 'M', 1]]);
+  ok('dm2_overview V2 age_sex: age at the as-of date, 6 patients over 5 age/sex groups');
+  assert.deepStrictEqual(pairs(r.comorbidity, 'complications', 'patients'), [['0', 3], ['1', 1], ['2', 1], ['3 or more', 1]]);
+  ok('dm2_overview V2 comorbidity: 3 with none, d2 one (2025 CKD counted), d1 two, d5 three or more');
+  assert.ok(!('new_cases_per_year' in r), 'V2 has no dated sections'); ok('dm2_overview V2 has no new-case or years-since sections');
+  r = await runAnalytic('dm2_overview', 'v4');
+  assert.deepStrictEqual(pairs(r.age_sex, 'age_band', 'gender', 'patients'), [['40-59', 'M', 1], ['60-74', 'F', 2], ['60-74', 'M', 1]]);
+  ok('dm2_overview V4 age_sex: only the 4 dated patients');
+  assert.deepStrictEqual(pairs(r.comorbidity, 'complications', 'patients'), [['0', 2], ['2', 1], ['3 or more', 1]]);
+  ok('dm2_overview V4 comorbidity: the 2025 CKD of d2 is cut at the as-of date (d2 has 0)');
+  assert.deepStrictEqual(pairs(r.new_cases_per_year, 'year', 'new_cases'), [[2015, 1], [2018, 1], [2020, 1], [2022, 1]]);
+  ok('dm2_overview V4 new cases per year: 2015, 2018, 2020, 2022 one each');
+  assert.deepStrictEqual(pairs(r.years_since_diagnosis, 'since_diagnosis', 'patients'), [['1-4 years', 2], ['5-9 years', 2]]);
+  ok('dm2_overview V4 years since diagnosis: d2 and d6 1-4 years, d1 and d5 5-9 years');
+  r = await runAnalytic('htn_overview', 'v2');
+  assert.deepStrictEqual(pairs(r.comorbidity, 'complications', 'patients'), [['none listed in profile', 4]]);
+  ok('htn_overview V2 comorbidity: profile lists no complications, one row with all 4 patients');
+  r = await runAnalytic('htn_overview', 'v4');
+  assert.deepStrictEqual(pairs(r.new_cases_per_year, 'year', 'new_cases'), [[2016, 1], [2019, 1], [2023, 1]]);
+  ok('htn_overview V4 new cases per year: 2016, 2019, 2023');
+  r = await runAnalytic('dm2_htn_overview', 'v2');
+  assert.deepStrictEqual(pairs(r.comorbidity, 'complications', 'patients'), [['0', 1], ['3 or more', 1]]);
+  ok('dm2_htn_overview V2 comorbidity: uses the dm2 complications (d6 none, d5 three)');
+  r = await runAnalytic('dm2_htn_overview', 'v4');
+  assert.deepStrictEqual(pairs(r.new_cases_per_year, 'year', 'new_cases'), [[2016, 1], [2023, 1]]);
+  ok('dm2_htn_overview V4 new cases per year: the later diagnosis date (2016 d5, 2023 d6)');
+
+  // ---- later tasks add their check below this line (C2 control, C3 treatment, C4 monitoring, C5 safety, C6 complications, C7 care gaps, C8 overlap) ----
 
   console.log(n + ' checks passed on real Postgres (PGlite)');
   await db.close();

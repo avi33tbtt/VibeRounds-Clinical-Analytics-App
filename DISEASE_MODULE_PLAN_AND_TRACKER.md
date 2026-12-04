@@ -10,13 +10,14 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. All thres
 
 ## PROGRESS SNAPSHOT (Claude updates this at the end of every task)
 
-- Last task delivered: D1 (2026-12-04)
-- Next task: C1
-- Base commit of the repo when work started: 228083dcae7666806eb6597b39d602c52c5f423d
+- Last task delivered: C1 (2026-12-04)
+- Next task: C2
+- Base commit of the repo when work started: 228083dcae7666806eb6597b39d602c52c5f423d (C1 session base: ccf779f4132a26247711c3090061c29ad953270d)
 - Open questions for the owner: none
 
 ## PROGRESS LOG (newest first, one line per delivered task)
 
+- 2026-12-04 C1 DONE: `overview` builder now has sections denominator, age_sex (age at as-of date, bands under 40 / 40-59 / 60-74 / 75+), comorbidity (number of the profile's listed complications per patient: 0, 1, 2, 3 or more; profiles with none, such as htn, show one 'none listed in profile' row; combined profiles use the included profiles' complications), and in V4 new_cases_per_year and years_since_diagnosis (under 1 / 1-4 / 5-9 / 10+). Age and year band edges are display constants in `disease-module.js`, not clinical thresholds. Selftest updated; PGlite check extended (complications planted, 13 new checks). node --check passed on both files; selftest and PGlite check not run yet.
 - 2026-12-04 D1 DONE: `disease-sql-check.js` (PGlite harness, stand-in views, 6 DM2 + 4 HTN planted patients, 2 with both). Checks: overview denominators for dm2, htn and dm2_htn in V2 and V4, thresholds section, and the shared blocks latestLab and drugUse. node --check passed; PGlite check not run yet (needs `npm install --no-save @electric-sql/pglite`).
 - 2026-12-04 C0 DONE: `register(h)` (h = { def, S }), `cohortCte`, `latestLab`, `drugUse`, `<key>_overview` placeholder (denominator + thresholds sections) for dm2, htn, dm2_htn; one hook line in `analytics.js` after the `analyticsExt` line (the last point where defs are added). `only` is ['v2','v3','v4','v5'] (see note). node --check passed on both files; selftest not run yet.
 - 2026-12-04 B3 DONE: `disease-modules/dm2-htn.json` (includes dm2, htn; overlap rules). Validator checks the `overlap` shape; `loadProfiles` checks overlap names against the included profiles. Selftest extended. node --check passed; selftest not run yet. Phase B complete.
@@ -140,7 +141,7 @@ Each analytic returns small sections via `S(...)`, in V2 and V4, with the "Thres
 
 | ID | Needs | Task | Files touched | Size | Status |
 |----|-------|------|---------------|------|--------|
-| C1 | D1 | `<key>_overview`: denominator, age bands by sex, comorbidity count, V4 adds new cases per year and years since diagnosis. | `disease-module.js`, `disease-sql-check.js` | M | TODO |
+| C1 | D1 | `<key>_overview`: denominator, age bands by sex, comorbidity count, V4 adds new cases per year and years since diagnosis. | `disease-module.js`, `disease-sql-check.js` | M | DONE 2026-12-04 |
 | C2 | C1 | `dm2_control` and `htn_control` (one builder, driven by profile `control`): V2 patients by band using the latest result, % at goal; V4 adds latest result within 12 months of the as-of date, control rate by year, days between tests. Model on `chronic_control`. | same | M | TODO |
 | C3 | C2 | `<key>_treatment`: patients per drug class, number of classes per patient, monotherapy vs combination; V4 adds first drug class started and days from diagnosis to first drug. | same | M | TODO |
 | C4 | C2 | `<key>_monitoring`: % of the disease cohort with each monitoring item done in the window (V2: ever done, V4: within the profile window of the as-of date). | same | S | TODO |
