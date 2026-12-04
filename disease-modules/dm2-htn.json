@@ -1,0 +1,16 @@
+{
+  "schema": "vibe-rounds-disease-module/1",
+  "key": "dm2-htn",
+  "title": "DM2 + HTN",
+  "version": "0.1.0",
+  "status": "demo",
+  "_comment": "Combined profile: patients who have both conditions. Codes, thresholds and control come from the included profiles (dm2, htn); nothing is repeated here.",
+  "includes": ["dm2", "htn"],
+  "overlap": {
+    "bothControlled": true,
+    "sharedClasses": ["acei", "arb"],
+    "sharedMonitoring": ["eGFR"],
+    "safetyFlag": true
+  },
+  "analytics": ["overview", "overlap"]
+}

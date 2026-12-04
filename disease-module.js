@@ -63,7 +63,14 @@ function validateProfile(p) {
     if (!combined || !p.includes.length || p.includes.some(k => typeof k !== 'string')) errors.push('includes must be a non-empty array of profile keys');
     else if (p.includes.includes(p.key)) errors.push('includes cannot contain the profile itself');
   }
-  if (p.overlap !== undefined && !(isObj(p.overlap) && combined)) errors.push('overlap is only allowed on a combined profile (with includes) and must be an object');
+  if (p.overlap !== undefined) {
+    if (!(isObj(p.overlap) && combined)) errors.push('overlap is only allowed on a combined profile (with includes) and must be an object');
+    else {   // bothControlled / safetyFlag: switches; sharedClasses: drug class names; sharedMonitoring: monitoring item names (both checked against the included profiles by loadProfiles)
+      unknownKeys(p.overlap, ['bothControlled', 'sharedClasses', 'sharedMonitoring', 'safetyFlag'], 'overlap', errors);
+      for (const f of ['bothControlled', 'safetyFlag']) if (p.overlap[f] !== undefined && typeof p.overlap[f] !== 'boolean') errors.push(`overlap.${f} must be true or false`);
+      for (const f of ['sharedClasses', 'sharedMonitoring']) if (p.overlap[f] !== undefined && (!Array.isArray(p.overlap[f]) || !p.overlap[f].length || p.overlap[f].some(x => !nonEmpty(x)))) errors.push(`overlap.${f} must be a non-empty array of names`);
+    }
+  }
   if (combined) {
     for (const f of ['condition', 'labs', 'drugClasses', 'control', 'monitoring', 'safety', 'complications']) if (p[f] !== undefined) errors.push(`${f}: not allowed in a combined profile (it comes from includes)`);
   } else {
@@ -180,6 +187,12 @@ function loadProfiles(dir = DIR) {
       if (q.includes) throw new Error(`disease-modules/${p.key}.json: includes "${k}", which is itself combined (not allowed)`);
       return q;
     });
+    const o = p.overlap || {};   // overlap names must exist in every included profile
+    for (const q of p.resolved) {
+      for (const c of o.sharedClasses || []) if (!(q.drugClasses || []).some(d => d.name === c)) throw new Error(`disease-modules/${p.key}.json: overlap.sharedClasses "${c}" is not a drug class of "${q.key}"`);
+      for (const m of o.sharedMonitoring || []) if (!(q.monitoring || []).some(x => x.item === m)) throw new Error(`disease-modules/${p.key}.json: overlap.sharedMonitoring "${m}" is not a monitoring item of "${q.key}"`);
+      if (o.bothControlled && !q.control) throw new Error(`disease-modules/${p.key}.json: overlap.bothControlled needs "${q.key}" to have a control section`);
+    }
   }
   return out;
 }
@@ -276,6 +289,31 @@ if (require.main === module && process.argv.includes('--selftest')) {
   bad(p => { p.control.lab2 = 'examplelab'; }, 'go together');
   bad(p => { p.safety[0].withDrugClass = 'exampledrug'; }, 'withDrugClass must name a different class');
   ok(loadProfiles().has('htn'), 'loader picks up htn');
+  // B3: disease-modules/dm2-htn.json (the combined profile)
+  const both = JSON.parse(fs.readFileSync(path.join(DIR, 'dm2-htn.json'), 'utf8'));
+  const rboth = validateProfile(both);
+  ok(rboth.ok, 'dm2-htn.json validates: ' + JSON.stringify(rboth.errors));
+  ok(both.key === 'dm2-htn' && both.includes.join() === 'dm2,htn', 'dm2-htn includes dm2 and htn');
+  const real = loadProfiles();
+  ok(real.has('dm2') && real.has('htn') && real.has('dm2-htn'), 'loader picks up dm2, htn and dm2-htn');
+  ok(real.get('dm2-htn').resolved.map(x => x.key).join() === 'dm2,htn', 'dm2-htn includes resolve to dm2 then htn');
+  ok(!real.get('dm2').resolved, 'a single-disease profile has no resolved list');
+  const cbad = (mut, frag) => { const c2 = JSON.parse(JSON.stringify(both)); mut(c2); const r = validateProfile(c2); ok(!r.ok && r.errors.some(e => e.includes(frag)), `combined: expected "${frag}", got ${JSON.stringify(r.errors)}`); };
+  cbad(c2 => { c2.overlap.nope = 1; }, 'unknown field "nope"');
+  cbad(c2 => { c2.overlap.bothControlled = 'yes'; }, 'true or false');
+  cbad(c2 => { c2.overlap.sharedClasses = []; }, 'non-empty array');
+  cbad(c2 => { c2.includes = ['dm2', 'dm2-htn']; c2.key = 'dm2-htn'; }, 'itself');
+  cbad(c2 => { c2.condition = { codes: [] }; }, 'not allowed in a combined profile');
+  const ov = (mut, frag) => {   // loader checks overlap names against the included profiles
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-'));
+    for (const f of ['dm2.json', 'htn.json']) fs.copyFileSync(path.join(DIR, f), path.join(d, f));
+    const c3 = JSON.parse(JSON.stringify(both)); mut(c3); fs.writeFileSync(path.join(d, 'dm2-htn.json'), JSON.stringify(c3));
+    let msg = ''; try { loadProfiles(d); } catch (e) { msg = e.message; }
+    ok(msg.includes(frag), `loader should throw "${frag}", got "${msg}"`);
+  };
+  ov(c3 => { c3.overlap.sharedClasses = ['acei', 'ccb']; }, 'is not a drug class of "dm2"');
+  ov(c3 => { c3.overlap.sharedMonitoring = ['Foot exam']; }, 'is not a monitoring item of "htn"');
+  ov(c3 => { c3.includes = ['dm2', 'nope']; }, 'no such profile');
   // the real folder must load 
   ok(loadProfiles() instanceof Map, 'real disease-modules/ folder loads');
   console.log(`disease-module selftest: ${n} checks passed`);
