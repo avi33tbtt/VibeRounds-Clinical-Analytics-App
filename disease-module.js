@@ -352,7 +352,7 @@ const BUILDERS = {
     const goal = (q, v1, v2) => `(${v1} ${sp.op} ${q.add(sp.goal1, 'float8')}${l2 ? ` AND ${v2} IS NOT NULL AND ${v2} ${sp.op} ${q.add(sp.goal2, 'float8')}` : ''})`;
     const pct = (n, d) => `round(100.0 * ${n} / NULLIF(${d}, 0), 1)::float8`;
     const head = (mode, q, c0) => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${latestLab(p, l1, mode, q)}${l2 ? `,\n    ${latestLab(p, l2, mode, q)}` : ''}`;
-    const join = extra => `${A} a${l2 ? ` LEFT JOIN ${B} b ON b.patient_id = a.patient_id${extra || ''}` : ''}`;
+    const join = extra => `${A} a${l2 ? ` LEFT JOIN ${B} b ON b.patient_id = a.patient_id${extra ? extra() : ''}` : ''}`;   // extra is a function so its parameter is only added when it is used
     const sec = mode => (a, c0) => {
       const d = dated(mode);
       const out = [
@@ -365,7 +365,7 @@ const BUILDERS = {
       if (d) {
         const win = q => `(SELECT d FROM ref) - (${q.add(CONTROL_MONTHS, 'int')} * INTERVAL '1 month')`;
         out.push(
-          S('recent', `Patients with a ${l1} result in the last ${CONTROL_MONTHS} months before the as-of date`, q => `${head(mode, q, c0)}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, count(*)::int AS with_recent_result, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})`, 'count(*)')} AS pct_at_goal, ((SELECT count(*) FROM dcohort) - count(*))::int AS without_recent_result FROM ${join(` AND b.d > ${win(q)}`)} WHERE a.d > ${win(q)}`),
+          S('recent', `Patients with a ${l1} result in the last ${CONTROL_MONTHS} months before the as-of date`, q => `${head(mode, q, c0)}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, count(*)::int AS with_recent_result, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})`, 'count(*)')} AS pct_at_goal, ((SELECT count(*) FROM dcohort) - count(*))::int AS without_recent_result FROM ${join(() => ` AND b.d > ${win(q)}`)} WHERE a.d > ${win(q)}`),
           S('control_by_year', `Control rate by year (last ${l1} result of each patient in that year)`, q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${allResults(p, l1, q)}${l2 ? `,\n    ${allResults(p, l2, q)}` : ''},\n    y1 AS (SELECT DISTINCT ON (patient_id, extract(year FROM d)) patient_id, extract(year FROM d)::int AS yr, v FROM res_${ident(l1)} ORDER BY patient_id, extract(year FROM d), d DESC)${l2 ? `,\n    y2 AS (SELECT DISTINCT ON (patient_id, extract(year FROM d)) patient_id, extract(year FROM d)::int AS yr, v FROM res_${ident(l2)} ORDER BY patient_id, extract(year FROM d), d DESC)` : ''}\n    SELECT a.yr AS year, count(*)::int AS patients_tested, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})`, 'count(*)')} AS pct_at_goal FROM y1 a${l2 ? ' LEFT JOIN y2 b ON b.patient_id = a.patient_id AND b.yr = a.yr' : ''} GROUP BY a.yr ORDER BY a.yr`),
           S('days_between_tests', `Days between ${l1} tests`, q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${allResults(p, l1, q)},\n    g AS (SELECT patient_id, d - lag(d) OVER (PARTITION BY patient_id ORDER BY d) AS gap FROM (SELECT DISTINCT patient_id, d FROM res_${ident(l1)}) r)\n    SELECT count(DISTINCT patient_id) FILTER (WHERE gap IS NOT NULL)::int AS patients_with_2_or_more_tests, count(gap)::int AS intervals, round(avg(gap)::numeric, 1)::float8 AS mean_days, (percentile_cont(0.5) WITHIN GROUP (ORDER BY gap::float8))::float8 AS median_days FROM g`)
         );
@@ -519,14 +519,14 @@ const BUILDERS = {
           `started AS (${classes.length ? classes.map(k => `SELECT patient_id, first_date FROM rx_${ident(k.name)}`).join(' UNION ALL ') : 'SELECT NULL::text AS patient_id, NULL::date AS first_date WHERE FALSE'})`);
       }
       ctes.push(`g AS (${g.map((x, i) => x.sql(q, i)).join('\n      UNION ALL ')})`);
-      const names = `(VALUES ${g.map((x, i) => `(${q.add(x.label, 'text')}, ${i})`).join(', ')}) v(gap, ord)`;
+      const names = () => `(VALUES ${g.map((x, i) => `(${q.add(x.label, 'text')}, ${i})`).join(', ')}) v(gap, ord)`;   // a function: the label parameters are added only by the sections that list them
       return { head: `${c0.with}, ${ctes.join(',\n    ')}`, names };
     };
     const sec = mode => (a, c0) => {
       const pc = n => `round(100.0 * ${n} / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8`;
       const one = (q, drill) => { const b = base(mode, q, c0); return { b, tail: drill
-        ? `SELECT v.gap, (array_agg(g.patient_id::text ORDER BY g.patient_id) FILTER (WHERE g.patient_id IS NOT NULL))[1:${DRILL_CAP}] AS __dd_ids, count(g.patient_id)::int AS __dd_n FROM ${b.names} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord`
-        : `SELECT v.gap, count(g.patient_id)::int AS patients, ${pc('count(g.patient_id)')} AS pct_of_cohort FROM ${b.names} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord ORDER BY v.ord` }; };
+        ? `SELECT v.gap, (array_agg(g.patient_id::text ORDER BY g.patient_id) FILTER (WHERE g.patient_id IS NOT NULL))[1:${DRILL_CAP}] AS __dd_ids, count(g.patient_id)::int AS __dd_n FROM ${b.names()} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord`
+        : `SELECT v.gap, count(g.patient_id)::int AS patients, ${pc('count(g.patient_id)')} AS pct_of_cohort FROM ${b.names()} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord ORDER BY v.ord` }; };
       const any = (q, drill) => { const b = base(mode, q, c0); return `${b.head}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, ${drill ? `(array_agg(DISTINCT patient_id::text))[1:${DRILL_CAP}] AS __dd_ids, count(DISTINCT patient_id)::int AS __dd_n` : `count(DISTINCT patient_id)::int AS patients_with_a_gap, ${pc('count(DISTINCT patient_id)')} AS pct_of_cohort`} FROM g`; };
       return [
         S('gaps', `Patients in each care gap${dated(mode) ? ' at the as-of date' : ''} (a patient can be in several; the drill-down lists the patient ids)`, q => { const o = one(q, false); return `${o.b.head}\n    ${o.tail}`; },
