@@ -139,3 +139,9 @@ New database tables: none. New environment variables: none. Deleted files: none.
 # Chunk 5D (disease examples run directly)
 - index.html: By disease tab lists ready-made queries per disease with a Run button (loads the SQL, switches mode, runs it, drill-down honoured); AI plan kept in a collapsed section; Examples tab grouped by disease. New functions customRenderDiseaseEx, customExampleRun.
 - No new tables, environment variables or deleted files.
+
+# Disease modules and their synthetic data
+- New: disease-module.js, disease-modules/ (dm2, htn, dm2-htn, template), synthetic-disease.js, disease-sql-check.js, disease-e2e-check.js, docs/HOW_TO_ADD_A_DISEASE.md.
+- analytics.js registers the disease analytics; synthetic.js and the generate route take the option `disease` (off by default); index.html has playbooks, a dashboard group and a generator checkbox.
+- package.json: `npm test` includes the disease-module and synthetic-disease selftests; scripts check:disease and check:disease:e2e.
+- No new tables, environment variables or deleted files.

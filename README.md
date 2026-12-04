@@ -18,6 +18,11 @@ One README for the whole project (it replaces README_FEATURES.md, README_ANALYTI
 | `patterns-sql-check.js` | Optional: runs the SQL that `patterns.js` builds on real Postgres in memory (PGlite, nothing to set up) against planted patients with known answers: `npm install --no-save @electric-sql/pglite && node patterns-sql-check.js`. Not part of `npm test` and not a dependency |
 | `e2e-patterns.js` | End-to-end check of the Patterns routes against a running server: `BASE=http://localhost:3055 npm run e2e:patterns` (sign-in off or `COOKIE=...`; run and explain are skipped when there is no active cohort) |
 | `synthetic.js` | Deterministic FHIR R4 generator (`generateBundle`) |
+| `synthetic-disease.js` | Add-on to the generator, driven by the disease profiles (option `disease`) |
+| `disease-module.js` | Disease modules: validates and loads the profiles and builds their catalog analytics |
+| `disease-modules/` | One JSON profile per disease (`dm2`, `htn`, `dm2-htn`) and `_template.json`; how to add one: `docs/HOW_TO_ADD_A_DISEASE.md` |
+| `disease-sql-check.js` | Optional: disease SQL on in-memory Postgres with planted patients: `npm install --no-save @electric-sql/pglite`, then `npm run check:disease` |
+| `disease-e2e-check.js` | Optional: synthetic bundle through every disease analytic: same install, then `npm run check:disease:e2e` |
 | `index.html` | The whole UI. Tabs: Database, Import data, Analytics (cohorts, catalog, generator, HAPI fetch, readiness, patient data explorer, PICO/PECO tools, AI settings, cohort knowledge graph), Dashboard, and the guide tabs Architecture, Capabilities and About |
 | `db-readonly.sql` | Creates the SELECT-only database role used for cohort SQL and all analytics (run once as the database owner; see Data-use and read-only safeguards) |
 | `e2e-cohort-binding.js` | End-to-end check of cohort-to-population binding: `BASE=http://localhost:3055 DATABASE_URL=postgres://localhost/appdb node e2e-cohort-binding.js` (needs the server running with sign-in off, the same database, and the demo batches; not part of `npm test`) |
@@ -26,6 +31,14 @@ One README for the whole project (it replaces README_FEATURES.md, README_ANALYTI
 | `login.html` | Sign-in page. Public on purpose: the gate in `security.js` redirects every other page to it, so the app itself is never sent to someone who is not signed in. Do not merge it into `index.html` |
 
 Shortcuts: `npm test` runs the self-tests of `population.js` and of every section in `security.js`, `knowledge.js`, `analytics.js`, `evidence.js`, `patterns.js` and `pattern-ai.js` (each file also runs alone: `node security.js --selftest`); `npm run smoke` runs the smoke test (server must be running, data imported).
+
+## Disease modules
+Prototype with **demo thresholds** (clinician review needed); not for clinical use.
+
+- **What you get:** catalog analytics for type 2 diabetes (overview, control, treatment, monitoring, safety, complications, care gaps), hypertension (the same without complications) and both together (overview, overlap), in V2 to V5. Care gaps list patient ids in the drill-down.
+- **Synthetic data:** tick *Disease modules (type 2 diabetes and hypertension)* in the generator form, or send `disease: true` (or `'dm2,htn'`) to `POST /api/synthetic/generate`. Off by default.
+- **Run a playbook:** import a batch, open the Dashboard, pick the `dm2`, `htn` or `dm2-htn` playbook and run it.
+- **Add a disease:** `docs/HOW_TO_ADD_A_DISEASE.md`.
 
 ## Part 1: Preprocessing tab
 
