@@ -8912,6 +8912,9 @@ const DASH_PLAYBOOKS = [
     { key: 'lab', title: 'Laboratory & diagnostics', desc: 'Results, ranges, ordering and co-ordering.', ids: ['lab_vital_summary', 'lab_ranges', 'test_ordering', 'lab_cooccurrence'] },
     { key: 'pathways', title: 'Care pathways & outcomes', desc: 'Sequences of care, timing and survival. Needs V4 dates.', ids: ['pathway_frequencies', 'checkpoint_timing', 'medication_sequence', 'treatment_patterns', 'kaplan_meier'] },
     { key: 'equity', title: 'Population & equity', desc: 'Who is served and whether use differs between groups.', ids: ['demographics', 'equity_check', 'region_payer'] },
+    { key: 'dm2', title: 'Disease: Type 2 diabetes', desc: 'Type 2 diabetes cohort: overview, control, treatment, monitoring, safety, complications and care gaps. Demo thresholds. Best with V4.', ids: ['dm2_overview', 'dm2_control', 'dm2_treatment', 'dm2_monitoring', 'dm2_safety', 'dm2_complications', 'dm2_care_gaps'] },
+    { key: 'htn', title: 'Disease: Hypertension', desc: 'Hypertension cohort: overview, control, treatment, monitoring, safety and care gaps. Demo thresholds. Best with V4.', ids: ['htn_overview', 'htn_control', 'htn_treatment', 'htn_monitoring', 'htn_safety', 'htn_care_gaps'] },
+    { key: 'dm2-htn', title: 'Disease: DM2 + HTN', desc: 'Patients with both type 2 diabetes and hypertension: overview and overlap. Demo thresholds. Best with V4.', ids: ['dm2_htn_overview', 'dm2_htn_overlap'] },
     { key: 'custom', title: 'Custom (pick analytics)', desc: 'Tick the analytics you want; your choice is remembered in this browser.', ids: [] }
 ];
 let DASH_CUSTOM = new Set();
