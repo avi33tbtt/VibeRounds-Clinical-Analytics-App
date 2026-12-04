@@ -451,6 +451,29 @@ const BUILDERS = {
       description: `Patients in the ${p.title} cohort flagged by each safety rule of the profile: a drug class record together with a latest lab result that passes the rule's comparator (some rules apply only to an age or eGFR risk group), or two drug classes recorded together. A patient with no result for the lab is never flagged. V2 uses the latest dated result with no date cut. V4 cuts drugs and labs at the as-of date. Rules and thresholds come from the profile (demo, clinician review needed).`,
       v3: sec('v2'), v4: sec('v4')
     };
+  },
+  complications(S, p) {
+    const comps = p.complications || [];
+    if (!comps.length) return null;
+    const sec = mode => (a, c0) => {
+      const d = dated(mode);
+      // cc = one row per cohort patient and complication (ord = position in the profile); V4 counts only dated records up to the as-of date
+      const head = q => `${c0.with}, ${cohortCte(p, mode, q)},\n    cc AS (${comps.map((k, i) => `SELECT DISTINCT patient_id, ${i} AS ord FROM dx WHERE ${codeMatch(k.codes, q)}${d ? ` AND ${cutDate('onset_date')}` : ''} AND patient_id IN (SELECT patient_id FROM dcohort)`).join(' UNION ALL ')})`;
+      const names = q => `(VALUES ${comps.map((k, i) => `(${q.add(k.name, 'text')}, ${i})`).join(', ')}) v(comp, ord)`;
+      return [
+        S('prevalence', `Patients with each listed complication (coded record${d ? ' up to the as-of date' : ''}, share of the cohort)`, q => `${head(q)}\n    SELECT v.comp AS complication, count(cc.patient_id)::int AS patients, round(100.0 * count(cc.patient_id) / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8 AS pct_of_cohort FROM ${names(q)} LEFT JOIN cc ON cc.ord = v.ord GROUP BY v.comp, v.ord ORDER BY v.ord`),
+        S('by_age_band', 'Complications by age band (age at the as-of date; patients without a birth date are left out)', q => {
+          const cases = AGE_EDGES.map((e, i) => `WHEN a < ${q.add(e, 'int')} THEN ${i}`).join(' ');
+          return `${head(q)},\n    ages AS (SELECT patient_id, CASE ${cases} ELSE ${AGE_EDGES.length} END AS band_no FROM (SELECT patient_id, extract(year FROM age((SELECT d FROM ref), p.birth_date)) AS a FROM dcohort JOIN p USING (patient_id) WHERE p.birth_date IS NOT NULL) x),\n    bt AS (SELECT band_no, count(*)::int AS n FROM ages GROUP BY band_no)\n    SELECT (ARRAY[${AGE_LABELS.map(l => q.add(l, 'text')).join(', ')}]::text[])[bt.band_no + 1] AS age_band, v.comp AS complication, count(cc.patient_id)::int AS patients_with, bt.n AS band_patients, round(100.0 * count(cc.patient_id) / bt.n, 1)::float8 AS pct_of_band FROM bt CROSS JOIN ${names(q)} LEFT JOIN ages ag ON ag.band_no = bt.band_no LEFT JOIN cc ON cc.patient_id = ag.patient_id AND cc.ord = v.ord GROUP BY bt.band_no, bt.n, v.comp, v.ord ORDER BY bt.band_no, v.ord`;
+        }),
+        thresholdsSection(S, p, c0)
+      ];
+    };
+    return {
+      title: `${p.title}: complications`,
+      description: `How common each complication listed in the ${p.title} profile is among the cohort, overall and by age band (under 40, 40-59, 60-74, 75+, age at the as-of date). A complication counts when a coded diagnosis record exists. V2 counts any coded record. V4 counts only dated records up to the as-of date. Demo thresholds, clinician review needed.`,
+      v3: sec('v2'), v4: sec('v4')
+    };
   }
 };
 
@@ -596,7 +619,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const FS = (name, title, sql) => ({ name, title, sql });
   const defs = [];
   const idsReg = register({ def: a => defs.push(a), S: FS }, real);
-  ok([...idsReg].sort().join() === 'dm2_control,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_safety,dm2_treatment,htn_control,htn_monitoring,htn_overview,htn_safety,htn_treatment', 'register ids: ' + idsReg.join());
+  ok([...idsReg].sort().join() === 'dm2_complications,dm2_control,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_safety,dm2_treatment,htn_control,htn_monitoring,htn_overview,htn_safety,htn_treatment', 'register ids: ' + idsReg.join());
   const byId = Object.fromEntries(defs.map(d => [d.id, d]));
   ok(byId.dm2_overview.category === 'Disease: Type 2 diabetes' && byId.htn_overview.category === 'Disease: Hypertension' && byId.dm2_htn_overview.category === 'Disease: DM2 + HTN', 'categories (DM-2)');
   ok(byId.dm2_control.category === 'Disease: Type 2 diabetes' && byId.htn_control.category === 'Disease: Hypertension' && !byId.dm2_htn_control, 'control: dm2 and htn only (combined profile lists no control)');
@@ -664,6 +687,14 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(!m2.sqls[0].includes('effective_date') && !m2.sqls[0].includes('performed_date'), 'monitoring V2 uses no dates');
   ok(m4.sqls[0].includes('performed_date::date <= (SELECT d FROM ref)') && m4.sqls[0].includes('FILTER (WHERE effective_date::date > (SELECT d FROM ref)::date - $') && m4.q.params.includes(365), 'monitoring V4 cuts at the as-of date and uses the profile window in days');
   ok(run(byId.htn_monitoring, 'v4').q.params.includes('2823-3'), 'htn monitoring uses htn codes');
+  // C6: complications analytic
+  ok(byId.dm2_complications && !byId.htn_complications && !byId.dm2_htn_complications, 'complications: dm2 only (htn lists none, combined profile has no builder entry)');
+  const k2 = run(byId.dm2_complications, 'v3'), k4 = run(byId.dm2_complications, 'v4');
+  ok(k2.secs.map(x => x.name).join() === 'prevalence,by_age_band,thresholds' && k4.secs.map(x => x.name).join() === 'prevalence,by_age_band,thresholds', 'complications sections: prevalence, by_age_band, thresholds');
+  ok(['709044004', 'N18%', '4855003', 'E11.3%', '230572002', 'E11.4%', '53741008', 'I20%', 'I63%'].every(c => k2.q.params.includes(c)), 'complications use every dm2 complication code (ICD10 as prefixes)');
+  ok(['CKD', 'Retinopathy', 'Neuropathy', 'Cardiovascular disease', 'under 40', '75+'].every(c => k2.q.params.includes(c)) && k2.q.params.includes(40) && k2.q.params.includes(75), 'complication names and age band labels and edges are parameters');
+  ok(!k2.sqls[0].includes('onset_date') && !k2.sqls[1].includes('onset_date'), 'complications V2 uses no dates');
+  ok(k4.sqls[0].includes('onset_date::date <= (SELECT d FROM ref)') && k4.sqls[1].includes('age((SELECT d FROM ref), p.birth_date)'), 'complications V4 cuts at the as-of date; age at the as-of date');
   // C5: safety analytic
   ok(!byId.dm2_htn_safety && byId.dm2_safety.category === 'Disease: Type 2 diabetes' && byId.htn_safety.category === 'Disease: Hypertension', 'safety: dm2 and htn only');
   const s2 = run(byId.dm2_safety, 'v3'), s4 = run(byId.dm2_safety, 'v4'), sh = run(byId.htn_safety, 'v4');

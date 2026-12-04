@@ -250,6 +250,22 @@ async function main() {
   assert.deepStrictEqual(r.items.map((x) => [x.patients_done_in_window, x.pct_in_window, x.patients_done_ever]), [[3, 100, 3], [1, 33.3, 2], [0, 0, 0], [2, 66.7, 2]]);
   ok('htn_monitoring V4: BP 3 of 3, potassium 1 in window (d5 2023 is outside, 2 ever), creatinine 0 (h2 is not in the V4 cohort), eGFR 2');
 
+  // ---- C6: complications (prevalence, by age band) on the main planted patients ----
+  const cmp = (rows) => rows.map((x) => [x.complication, x.patients, x.pct_of_cohort]);
+  r = await runAnalytic('dm2_complications', 'v2');
+  assert.deepStrictEqual(cmp(r.prevalence), [['CKD', 3, 50], ['Retinopathy', 1, 16.7], ['Neuropathy', 1, 16.7], ['Cardiovascular disease', 1, 16.7]]);
+  ok('dm2_complications V2 prevalence: CKD d1 d2 d5 (d2 dated 2025 still counts), retinopathy d1, neuropathy d5, CVD d5 (angina I20), of 6 patients, in profile order');
+  assert.deepStrictEqual(r.by_age_band.map((x) => [x.age_band, x.complication, x.patients_with, x.band_patients, x.pct_of_band]), [
+    ['40-59', 'CKD', 0, 2, 0], ['40-59', 'Retinopathy', 0, 2, 0], ['40-59', 'Neuropathy', 0, 2, 0], ['40-59', 'Cardiovascular disease', 0, 2, 0],
+    ['60-74', 'CKD', 3, 3, 100], ['60-74', 'Retinopathy', 1, 3, 33.3], ['60-74', 'Neuropathy', 1, 3, 33.3], ['60-74', 'Cardiovascular disease', 1, 3, 33.3],
+    ['75+', 'CKD', 0, 1, 0], ['75+', 'Retinopathy', 0, 1, 0], ['75+', 'Neuropathy', 0, 1, 0], ['75+', 'Cardiovascular disease', 0, 1, 0]]);
+  ok('dm2_complications V2 by age band: 40-59 (d3 d6) none, 60-74 (d1 d2 d5) CKD 3 of 3, 75+ (d4) none; zeros listed, bands in age order');
+  r = await runAnalytic('dm2_complications', 'v4');
+  assert.deepStrictEqual(cmp(r.prevalence), [['CKD', 2, 50], ['Retinopathy', 1, 25], ['Neuropathy', 1, 25], ['Cardiovascular disease', 1, 25]]);
+  ok('dm2_complications V4 prevalence: d2 CKD (2025) is cut, cohort is 4 (d1 d2 d5 d6), CKD 2 (50%), others 1 (25%)');
+  assert.deepStrictEqual(r.by_age_band.map((x) => [x.age_band, x.complication, x.patients_with, x.band_patients]).filter((x) => x[2] > 0), [['60-74', 'CKD', 2, 3], ['60-74', 'Retinopathy', 1, 3], ['60-74', 'Neuropathy', 1, 3], ['60-74', 'Cardiovascular disease', 1, 3]]);
+  assert.deepStrictEqual([...new Set(r.by_age_band.map((x) => x.age_band))], ['40-59', '60-74']); ok('dm2_complications V4 by age band: only the 2 bands with V4 patients (d4 is out), 60-74 CKD 2 of 3');
+
   // ---- C5: safety (own small database, so the planted data above stay untouched) ----
   // dm2 s1..s10 (s10 is diagnosed after the as-of date: V2 only). htn k1..k7 (k7 diagnosed after the as-of date).
   const db2 = new PGlite();
@@ -308,7 +324,7 @@ async function main() {
   assert.deepStrictEqual([r.any_flag[0].cohort, r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [7, 6, 85.7]); ok('htn_safety V2 any flag: 6 of 7 (85.7%)');
   await db2.close();
 
-  // ---- later tasks add their check below this line (C6 complications, C7 care gaps, C8 overlap) ----
+  // ---- later tasks add their check below this line (C7 care gaps, C8 overlap) ----
 
   console.log(n + ' checks passed on real Postgres (PGlite)');
   await db.close();
