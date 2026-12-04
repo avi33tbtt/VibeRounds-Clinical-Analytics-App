@@ -416,6 +416,41 @@ const BUILDERS = {
       description: `Share of ${p.title} patients with each monitoring item of the profile (labs and procedures) recorded. V2 counts an item if it was ever recorded. V4 counts it only within the item's window (in days, from the profile) before the as-of date, and also shows how many had it recorded at any time up to the as-of date. Demo thresholds, clinician review needed.`,
       v3: sec('v2'), v4: sec('v4')
     };
+  },
+  safety(S, p) {
+    const rules = p.safety || [];
+    if (!rules.length) return null;
+    const classes = [...new Set(rules.flatMap(r => [r.drugClass, r.withDrugClass]).filter(Boolean))];
+    const labs = [...new Set(rules.flatMap(r => [r.lab, r.riskGroup && r.riskGroup.egfrThreshold !== undefined ? 'egfr' : null]).filter(Boolean))];   // a riskGroup eGFR test reads the profile lab named egfr
+    const th = n => p.thresholds[n].value;
+    // Patients flagged by one rule. Lab rule: on the drug class and the latest lab result passes the comparator (a missing result never flags);
+    // with a riskGroup the patient must also be at least ageThreshold years old at the as-of date, or have a latest eGFR below egfrThreshold.
+    // Drug combination rule (withDrugClass): a record of both classes.
+    const flag = (r, q) => {
+      const u = `rx_${ident(r.drugClass)} r`;
+      if (r.withDrugClass) return `SELECT r.patient_id FROM ${u} JOIN rx_${ident(r.withDrugClass)} w ON w.patient_id = r.patient_id`;
+      const rg = r.riskGroup, parts = [];
+      if (rg && rg.ageThreshold !== undefined) parts.push(`extract(year FROM age((SELECT d FROM ref), pp.birth_date)) >= ${q.add(th(rg.ageThreshold), 'int')}`);
+      if (rg && rg.egfrThreshold !== undefined) parts.push(`r.patient_id IN (SELECT patient_id FROM lab_egfr WHERE v < ${q.add(th(rg.egfrThreshold), 'float8')})`);
+      return `SELECT r.patient_id FROM ${u} JOIN lab_${ident(r.lab)} l ON l.patient_id = r.patient_id${rg && rg.ageThreshold !== undefined ? ' JOIN p pp ON pp.patient_id = r.patient_id' : ''} WHERE l.v ${r.comparator} ${q.add(th(r.threshold), 'float8')}${parts.length ? ` AND (${parts.join(' OR ')})` : ''}`;
+    };
+    const sec = mode => (a, c0) => {
+      const head = q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${[...classes.map(k => drugUse(p, k, mode, q)), ...labs.map(l => latestLab(p, l, mode, q))].join(',\n    ')}`;
+      const pc = n => `round(100.0 * ${n} / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8`;
+      return [
+        S('by_rule', `Patients flagged by each safety rule (drug class record plus the latest lab result${dated(mode) ? ' up to the as-of date' : ''}; a missing result never flags)`, q => {
+          const rows = rules.map((r, i) => `SELECT ${i} AS ord, ${q.add(r.message, 'text')} AS rule, ${q.add(r.drugClass, 'text')} AS drug_class, (SELECT count(*) FROM rx_${ident(r.drugClass)})::int AS patients_on_drug_class, (SELECT count(*) FROM (${flag(r, q)}) x)::int AS patients_flagged`).join('\n      UNION ALL ');
+          return `${head(q)}\n    SELECT rule, drug_class, patients_on_drug_class, patients_flagged, ${pc('patients_flagged')} AS pct_of_cohort, round(100.0 * patients_flagged / NULLIF(patients_on_drug_class, 0), 1)::float8 AS pct_of_drug_users FROM (\n      ${rows}) t ORDER BY ord`;
+        }),
+        S('any_flag', 'Patients flagged by at least one rule', q => `${head(q)}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, count(DISTINCT patient_id)::int AS patients_flagged, ${pc('count(DISTINCT patient_id)')} AS pct_of_cohort FROM (${rules.map(r => flag(r, q)).join('\n      UNION ALL ')}) f`),
+        thresholdsSection(S, p, c0)
+      ];
+    };
+    return {
+      title: `${p.title}: safety`,
+      description: `Patients in the ${p.title} cohort flagged by each safety rule of the profile: a drug class record together with a latest lab result that passes the rule's comparator (some rules apply only to an age or eGFR risk group), or two drug classes recorded together. A patient with no result for the lab is never flagged. V2 uses the latest dated result with no date cut. V4 cuts drugs and labs at the as-of date. Rules and thresholds come from the profile (demo, clinician review needed).`,
+      v3: sec('v2'), v4: sec('v4')
+    };
   }
 };
 
@@ -561,7 +596,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const FS = (name, title, sql) => ({ name, title, sql });
   const defs = [];
   const idsReg = register({ def: a => defs.push(a), S: FS }, real);
-  ok([...idsReg].sort().join() === 'dm2_control,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_treatment,htn_control,htn_monitoring,htn_overview,htn_treatment', 'register ids: ' + idsReg.join());
+  ok([...idsReg].sort().join() === 'dm2_control,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_safety,dm2_treatment,htn_control,htn_monitoring,htn_overview,htn_safety,htn_treatment', 'register ids: ' + idsReg.join());
   const byId = Object.fromEntries(defs.map(d => [d.id, d]));
   ok(byId.dm2_overview.category === 'Disease: Type 2 diabetes' && byId.htn_overview.category === 'Disease: Hypertension' && byId.dm2_htn_overview.category === 'Disease: DM2 + HTN', 'categories (DM-2)');
   ok(byId.dm2_control.category === 'Disease: Type 2 diabetes' && byId.htn_control.category === 'Disease: Hypertension' && !byId.dm2_htn_control, 'control: dm2 and htn only (combined profile lists no control)');
@@ -629,6 +664,17 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(!m2.sqls[0].includes('effective_date') && !m2.sqls[0].includes('performed_date'), 'monitoring V2 uses no dates');
   ok(m4.sqls[0].includes('performed_date::date <= (SELECT d FROM ref)') && m4.sqls[0].includes('FILTER (WHERE effective_date::date > (SELECT d FROM ref)::date - $') && m4.q.params.includes(365), 'monitoring V4 cuts at the as-of date and uses the profile window in days');
   ok(run(byId.htn_monitoring, 'v4').q.params.includes('2823-3'), 'htn monitoring uses htn codes');
+  // C5: safety analytic
+  ok(!byId.dm2_htn_safety && byId.dm2_safety.category === 'Disease: Type 2 diabetes' && byId.htn_safety.category === 'Disease: Hypertension', 'safety: dm2 and htn only');
+  const s2 = run(byId.dm2_safety, 'v3'), s4 = run(byId.dm2_safety, 'v4'), sh = run(byId.htn_safety, 'v4');
+  ok(s2.secs.map(x => x.name).join() === 'by_rule,any_flag,thresholds' && s4.secs.map(x => x.name).join() === 'by_rule,any_flag,thresholds', 'safety sections: by_rule, any_flag, thresholds');
+  ok(s2.sqls[0].split('UNION ALL').length === 4 && sh.sqls[0].split('UNION ALL').length === 5, 'safety: one row per profile rule (dm2 4, htn 5)');
+  ok([30, 45, 6.5, 75, 60].every(v => s2.q.params.includes(v)) && s2.q.params.includes('Metformin with latest eGFR below the stop line (contraindicated)'), 'safety dm2 uses profile thresholds (stop, review, hypo HbA1c, age, CKD eGFR) and messages');
+  ok(s2.sqls[0].includes('extract(year FROM age((SELECT d FROM ref), pp.birth_date)) >= $') && s2.sqls[0].includes('lab_egfr WHERE v < $') && s2.sqls[0].includes('l.v < $'), 'safety riskGroup: age at the as-of date or latest eGFR below the line');
+  ok(!s2.sqls[0].includes('prescribed_date') && !s2.sqls[0].includes('effective_date::date <= (SELECT d FROM ref)'), 'safety V2 uses no date cut');
+  ok(s4.sqls[0].includes('prescribed_date::date <= (SELECT d FROM ref)') && s4.sqls[0].includes('effective_date::date <= (SELECT d FROM ref)'), 'safety V4 cuts drugs and labs at the as-of date');
+  ok(sh.sqls[0].includes('JOIN rx_arb w ON w.patient_id = r.patient_id') && sh.q.params.includes(5.5) && sh.q.params.includes('Dual RAAS blockade: ACE inhibitor and ARB together (review)'), 'safety htn: potassium and eGFR lines, dual RAAS is a drug combination');
+  ok(sh.sqls[0].includes('l.v > $') && !sh.sqls[0].includes('birth_date'), 'safety htn: comparator > for potassium, no riskGroup');
   const none = []; register({ def: a => none.push(a), S: FS }, new Map([['x', { ...base(), key: 'x', analytics: ['care_gaps'] }]]));
   ok(none.length === 0, 'analytics without a builder are skipped for now');
   console.log(`disease-module selftest: ${n} checks passed`);

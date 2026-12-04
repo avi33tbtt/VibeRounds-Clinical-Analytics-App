@@ -26,12 +26,7 @@ const WITH = `WITH p AS (SELECT patient_id, gender, birth_date, '{}'::jsonb AS p
   im AS (SELECT patient_id, code, occurrence_date, j FROM t_im),
   ref AS (SELECT DATE '${AS_OF}' AS d)`;
 
-class Q { constructor() { this.params = []; } add(v, cast) { this.params.push(v); return `$${this.params.length}${cast ? '::' + cast : ''}`; } }
-const S = (name, title, sql, drill) => (drill ? { name, title, sql, drill } : { name, title, sql });
-
-async function main() {
-  const db = new PGlite();
-  await db.exec(`
+const SCHEMA = `
     CREATE TABLE t_p (patient_id text, gender text, birth_date date);
     CREATE TABLE t_dx (patient_id text, code text, code_system text, onset_date date, j jsonb);
     CREATE TABLE t_ob (patient_id text, code text, code_system text, value numeric, unit text, effective_date date, j jsonb);
@@ -39,7 +34,14 @@ async function main() {
     CREATE TABLE t_pr (patient_id text, code text, performed_date date, j jsonb);
     CREATE TABLE t_en (patient_id text, cls text, start_date date, end_date date, j jsonb);
     CREATE TABLE t_al (patient_id text, substance text, reaction text, severity text, j jsonb);
-    CREATE TABLE t_im (patient_id text, code text, occurrence_date date, j jsonb);`);
+    CREATE TABLE t_im (patient_id text, code text, occurrence_date date, j jsonb);`;
+
+class Q { constructor() { this.params = []; } add(v, cast) { this.params.push(v); return `$${this.params.length}${cast ? '::' + cast : ''}`; } }
+const S = (name, title, sql, drill) => (drill ? { name, title, sql, drill } : { name, title, sql });
+
+async function main() {
+  const db = new PGlite();
+  await db.exec(SCHEMA);
   const q = (sql, params) => db.query(sql, params);
   const patient = (id, gender, birth) => q('INSERT INTO t_p VALUES ($1,$2,$3::date)', [id, gender, birth]);
   const dx = (id, code, date) => q('INSERT INTO t_dx VALUES ($1,$2,$3,$4::date,$5::jsonb)', [id, code, 'x', date, '{}']);
@@ -248,7 +250,65 @@ async function main() {
   assert.deepStrictEqual(r.items.map((x) => [x.patients_done_in_window, x.pct_in_window, x.patients_done_ever]), [[3, 100, 3], [1, 33.3, 2], [0, 0, 0], [2, 66.7, 2]]);
   ok('htn_monitoring V4: BP 3 of 3, potassium 1 in window (d5 2023 is outside, 2 ever), creatinine 0 (h2 is not in the V4 cohort), eGFR 2');
 
-  // ---- later tasks add their check below this line (C5 safety, C6 complications, C7 care gaps, C8 overlap) ----
+  // ---- C5: safety (own small database, so the planted data above stay untouched) ----
+  // dm2 s1..s10 (s10 is diagnosed after the as-of date: V2 only). htn k1..k7 (k7 diagnosed after the as-of date).
+  const db2 = new PGlite();
+  await db2.exec(SCHEMA);
+  const q2 = (sql, params) => db2.query(sql, params);
+  const P2 = (id, birth) => q2('INSERT INTO t_p VALUES ($1,$2,$3::date)', [id, 'F', birth]);
+  const D2 = (id, code, date) => q2('INSERT INTO t_dx VALUES ($1,$2,$3,$4::date,$5::jsonb)', [id, code, 'x', date, '{}']);
+  const L2 = (id, code, value, date) => q2('INSERT INTO t_ob VALUES ($1,$2,$3,$4::numeric,$5,$6::date,$7::jsonb)', [id, code, 'x', value, 'u', date, '{}']);
+  const R2 = (id, code, date) => q2('INSERT INTO t_rx VALUES ($1,$2,$3::date,$4::jsonb)', [id, code, date, '{}']);
+  const MET = '861007', SU = '310488', INS = '311041', ACEI = '314077', ARB = '979492', EGFR = '33914-3', HBA = '4548-4', K = '2823-3';
+  for (const [id, b] of [['s1', '1950-01-01'], ['s2', '1960-01-01'], ['s3', '1960-01-01'], ['s4', '1960-01-01'], ['s5', '1960-01-01'], ['s6', '1945-01-01'], ['s7', '1975-01-01'], ['s8', '1975-01-01'], ['s9', '1940-01-01'], ['s10', '1960-01-01'],
+    ['k1', '1960-01-01'], ['k2', '1960-01-01'], ['k3', '1960-01-01'], ['k4', '1960-01-01'], ['k5', '1960-01-01'], ['k6', '1960-01-01'], ['k7', '1960-01-01']]) await P2(id, b);
+  for (let i = 1; i <= 9; i++) await D2('s' + i, '44054006', '2018-01-01');
+  await D2('s10', '44054006', '2025-06-01');
+  for (let i = 1; i <= 6; i++) await D2('k' + i, 'I10', '2019-01-01');
+  await D2('k7', 'I10', '2025-01-01');
+  // metformin: s1 eGFR 25, s2 eGFR 40, s3 eGFR 20 then 90 after the as-of date, s4 eGFR 50, s5 no eGFR, s10 eGFR 10
+  for (const id of ['s1', 's2', 's3', 's4', 's5', 's10']) await R2(id, MET, '2020-01-01');
+  await L2('s1', EGFR, 25, '2024-05-01'); await L2('s2', EGFR, 40, '2024-02-02'); await L2('s3', EGFR, 20, '2024-06-01'); await L2('s3', EGFR, 90, '2025-03-01');
+  await L2('s4', EGFR, 50, '2024-01-01'); await L2('s10', EGFR, 10, '2024-01-01');
+  // insulin / sulfonylurea with low HbA1c: s6 age 79 (flagged), s7 eGFR 50 (flagged), s8 young and eGFR 80 (not in the risk group), s9 age 84 but HbA1c 7.5
+  await R2('s6', INS, '2022-01-01'); await L2('s6', HBA, 6.0, '2024-03-01');
+  await R2('s7', SU, '2021-01-01'); await L2('s7', HBA, 6.2, '2024-03-01'); await L2('s7', EGFR, 50, '2024-03-01');
+  await R2('s8', INS, '2022-01-01'); await L2('s8', HBA, 6.0, '2024-03-01'); await L2('s8', EGFR, 80, '2024-03-01');
+  await R2('s9', INS, '2022-01-01'); await L2('s9', HBA, 7.5, '2024-03-01');
+  // htn: k1 ACEi + K 6.0; k2 ARB + eGFR 25; k3 ACEi + ARB; k4 ACEi + eGFR 28 (old K 5.6, latest 4.0); k5 ACEi, K 6.2 only after the as-of date; k6 no drug K 7.0; k7 ARB K 6.0 (V2 only)
+  await R2('k1', ACEI, '2020-01-01'); await L2('k1', K, 6.0, '2024-03-01');
+  await R2('k2', ARB, '2020-01-01'); await L2('k2', K, 5.0, '2024-03-01'); await L2('k2', EGFR, 25, '2024-03-01');
+  await R2('k3', ACEI, '2020-01-01'); await R2('k3', ARB, '2021-01-01'); await L2('k3', K, 4.5, '2024-03-01'); await L2('k3', EGFR, 70, '2024-03-01');
+  await R2('k4', ACEI, '2020-01-01'); await L2('k4', K, 5.6, '2023-01-01'); await L2('k4', K, 4.0, '2024-01-01'); await L2('k4', EGFR, 28, '2024-02-02');
+  await R2('k5', ACEI, '2020-01-01'); await L2('k5', K, 4.0, '2024-01-01'); await L2('k5', K, 6.2, '2025-03-01');
+  await L2('k6', K, 7.0, '2024-03-01');
+  await R2('k7', ARB, '2025-02-01'); await L2('k7', K, 6.0, '2024-06-01');
+  async function runOn(id, mode) {
+    const a = get(id), out = {};
+    for (const s of a[mode === 'v4' ? 'v4' : 'v3']({}, ctx)) { const qq = new Q(); out[s.name] = (await q2(s.sql(qq), qq.params)).rows; }
+    return out;
+  }
+  const rule = (rows) => rows.map((x) => [x.drug_class, x.patients_on_drug_class, x.patients_flagged]);
+  r = await runOn('dm2_safety', 'v4');
+  assert.deepStrictEqual(rule(r.by_rule), [['metformin', 5, 2], ['metformin', 5, 3], ['insulin', 3, 1], ['sulfonylurea', 1, 1]]);
+  ok('dm2_safety V4 by_rule: metformin eGFR<30 s1 s3 (s3 latest at the as-of date is 20), eGFR<45 s1 s2 s3 (s4 50 no, s5 no result), insulin s6 only (age), sulfonylurea s7 (eGFR 50)');
+  assert.deepStrictEqual([r.by_rule[0].pct_of_cohort, r.by_rule[1].pct_of_drug_users], [22.2, 60]); ok('dm2_safety V4 percentages: 2 of 9 patients (22.2), 3 of 5 metformin users (60)');
+  assert.deepStrictEqual([r.any_flag[0].cohort, r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [9, 5, 55.6]); ok('dm2_safety V4 any flag: s1 s2 s3 s6 s7 = 5 of 9 (55.6%), counted once each; s8 (not in risk group) and s9 (HbA1c 7.5) not flagged');
+  r = await runOn('dm2_safety', 'v2');
+  assert.deepStrictEqual(rule(r.by_rule), [['metformin', 6, 2], ['metformin', 6, 3], ['insulin', 3, 1], ['sulfonylurea', 1, 1]]);
+  ok('dm2_safety V2 by_rule: no date cut, so s3 latest eGFR is 90 (not flagged) and s10 (diagnosed 2025, eGFR 10) is flagged by both metformin rules');
+  assert.deepStrictEqual([r.any_flag[0].cohort, r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [10, 5, 50]); ok('dm2_safety V2 any flag: s1 s2 s6 s7 s10 = 5 of 10 (50%)');
+  r = await runOn('htn_safety', 'v4');
+  assert.deepStrictEqual(rule(r.by_rule), [['acei', 4, 1], ['arb', 2, 0], ['acei', 4, 1], ['arb', 2, 1], ['acei', 4, 1]]);
+  ok('htn_safety V4 by_rule: ACEi K>5.5 k1 only (k4 latest K 4.0, k5 K 6.2 is after the as-of date), ARB K none, ACEi eGFR<30 k4, ARB eGFR<30 k2, dual RAAS k3');
+  assert.deepStrictEqual([r.any_flag[0].cohort, r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [6, 4, 66.7]); ok('htn_safety V4 any flag: k1 k2 k3 k4 = 4 of 6 (66.7%); k6 has K 7.0 but no drug');
+  r = await runOn('htn_safety', 'v2');
+  assert.deepStrictEqual(rule(r.by_rule), [['acei', 4, 2], ['arb', 3, 1], ['acei', 4, 1], ['arb', 3, 1], ['acei', 4, 1]]);
+  ok('htn_safety V2 by_rule: k5 (K 6.2) and k7 (ARB, diagnosed 2025) are flagged because dates do not filter');
+  assert.deepStrictEqual([r.any_flag[0].cohort, r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [7, 6, 85.7]); ok('htn_safety V2 any flag: 6 of 7 (85.7%)');
+  await db2.close();
+
+  // ---- later tasks add their check below this line (C6 complications, C7 care gaps, C8 overlap) ----
 
   console.log(n + ' checks passed on real Postgres (PGlite)');
   await db.close();
