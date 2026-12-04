@@ -10,13 +10,14 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. All thres
 
 ## PROGRESS SNAPSHOT (Claude updates this at the end of every task)
 
-- Last task delivered: B3 (2026-12-04)
-- Next task: C0
+- Last task delivered: C0 (2026-12-04)
+- Next task: D1
 - Base commit of the repo when work started: 228083dcae7666806eb6597b39d602c52c5f423d
 - Open questions for the owner: none
 
 ## PROGRESS LOG (newest first, one line per delivered task)
 
+- 2026-12-04 C0 DONE: `register(h)` (h = { def, S }), `cohortCte`, `latestLab`, `drugUse`, `<key>_overview` placeholder (denominator + thresholds sections) for dm2, htn, dm2_htn; one hook line in `analytics.js` after the `analyticsExt` line (the last point where defs are added). `only` is ['v2','v3','v4','v5'] (see note). node --check passed on both files; selftest not run yet.
 - 2026-12-04 B3 DONE: `disease-modules/dm2-htn.json` (includes dm2, htn; overlap rules). Validator checks the `overlap` shape; `loadProfiles` checks overlap names against the included profiles. Selftest extended. node --check passed; selftest not run yet. Phase B complete.
 - 2026-12-04 B2 DONE: `disease-modules/htn.json` (codes from case app). Validator extended: optional `lab2` + `goalThreshold2` on `control` (BP needs systolic and diastolic), and safety rules with `withDrugClass` (drug combination, for dual RAAS blockade). Selftest extended. node --check passed; selftest not run yet.
 - 2026-12-04 B1 DONE: `disease-modules/dm2.json` (codes from case app). In `disease-module.js`: added case-app LOINC codes 33914-3, 18262-6, 38483-4 to the range table, and an optional `riskGroup` on safety rules (age or eGFR risk group); selftest extended. node --check passed; selftest not run yet.
@@ -129,7 +130,7 @@ Copy codes from the case app's `case-dm-htn.js` and `profiles/*.json`. Mark ever
 
 | ID | Needs | Task | Files touched | Size | Status |
 |----|-------|------|---------------|------|--------|
-| C0 | B1 | In `disease-module.js` add `register(h)` where `h = { def, S, pct, ... }` (pass only helpers actually used). Add the shared SQL blocks used by every analytic: `cohortCte(profile, mode)` (patients with the disease, with index date in V4), `latestLab(profile, labName, mode)`, `drugUse(profile, className)`. Hook in `analytics.js`: one `require('./disease-module').register({...})` line placed after the last `def(...)`. Register only a placeholder analytic `<key>_overview` returning the denominator, for each loaded profile. Selftest: register into a fake `def`, check ids, categories and `only`. | `disease-module.js`, `analytics.js` (hook only) | M | TODO |
+| C0 | B1 | In `disease-module.js` add `register(h)` where `h = { def, S, pct, ... }` (pass only helpers actually used). Add the shared SQL blocks used by every analytic: `cohortCte(profile, mode)` (patients with the disease, with index date in V4), `latestLab(profile, labName, mode)`, `drugUse(profile, className)`. Hook in `analytics.js`: one `require('./disease-module').register({...})` line placed after the last `def(...)`. Register only a placeholder analytic `<key>_overview` returning the denominator, for each loaded profile. Selftest: register into a fake `def`, check ids, categories and `only`. | `disease-module.js`, `analytics.js` (hook only) | M | DONE 2026-12-04 |
 | D1 | C0 | `disease-sql-check.js`: copy the PGlite harness from `patterns-sql-check.js` (stand-in views p, dx, ob, rx, pr, en, ref). Plant 6 DM2 patients and 4 HTN patients with known answers. First check: the `_overview` denominator for dm2 and htn. Later tasks add one check each. `npm install --no-save @electric-sql/pglite` (optional, not a dependency). | `disease-sql-check.js` | S | TODO |
 
 ## PHASE C: Analytics (one per task; each adds its SQL builder plus one PGlite check)

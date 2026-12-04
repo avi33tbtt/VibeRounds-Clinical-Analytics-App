@@ -197,7 +197,108 @@ function loadProfiles(dir = DIR) {
   return out;
 }
 
-module.exports = { SCHEMA, validateProfile, loadProfiles, LOINC_RANGE };
+
+// ---------------------------------------------------------------- SQL blocks (task C0)
+// Shared by every disease analytic. They return CTE text (no leading comma), written against the scoped views
+// dx, ob, rx and ref (see VIEWS in analytics.js). `q` is the engine's parameter collector: q.add(value, cast) -> "$n::cast".
+// Modes: 'v2' (also v3) = coded, no dates used to filter; 'v4' (also v5) = coded and dated, cut at the as-of date.
+const ident = s => String(s).replace(/[^A-Za-z0-9_]/g, '_');
+const idOf = key => ident(key);                              // 'dm2-htn' -> 'dm2_htn' (DM-1: underscores)
+const partsOf = p => p.resolved || [p];                       // a combined profile reads its included profiles
+const dated = mode => mode === 'v4' || mode === 'v5';
+const cutDate = col => `${col} IS NOT NULL AND ${col}::date <= (SELECT d FROM ref)`;   // q kept for symmetry
+
+// SNOMED (and other) codes match exactly; ICD10 codes in a profile are prefixes ("E11.3" matches E11.3x).
+function codeMatch(codes, q, col = 'code') {
+  const exact = codes.filter(c => c.system !== 'ICD10').map(c => c.code);
+  const icd = codes.filter(c => c.system === 'ICD10').map(c => c.code);
+  const parts = [];
+  if (exact.length) parts.push(`${col} IN (${exact.map(c => q.add(c, 'text')).join(', ')})`);
+  for (const c of icd) parts.push(`${col} LIKE ${q.add(c + '%', 'text')}`);
+  return parts.length ? `(${parts.join(' OR ')})` : 'FALSE';
+}
+
+// Patients with the disease. Columns: patient_id (+ index_date in V4 = first dated diagnosis on or before the as-of date).
+// V4 counts only dated diagnoses (undated ones are left out). A combined profile needs every included disease;
+// its index_date is the latest of their index dates (the day the patient first had both).
+function cohortCte(profile, mode, q) {
+  const one = (p, name) => `${name} AS (SELECT patient_id${dated(mode) ? ', MIN(onset_date::date) AS index_date' : ''} FROM dx WHERE ${codeMatch(p.condition.codes, q)}${dated(mode) ? ` AND ${cutDate('onset_date')}` : ''} GROUP BY patient_id)`;
+  if (!profile.resolved) return one(profile, 'dcohort');
+  const names = profile.resolved.map(p => `dc_${idOf(p.key)}`);
+  const ctes = profile.resolved.map((p, i) => one(p, names[i]));
+  const joins = names.slice(1).map(n => `JOIN ${n} USING (patient_id)`).join(' ');
+  const idx = dated(mode) ? `, GREATEST(${names.map(n => `${n}.index_date`).join(', ')}) AS index_date` : '';
+  return `${ctes.join(',\n    ')},\n    dcohort AS (SELECT patient_id${idx} FROM ${names[0]} ${joins})`;
+}
+
+const labOf = (profile, name) => partsOf(profile).flatMap(p => p.labs || []).find(l => l.name === name);
+const classOf = (profile, name) => {
+  const found = partsOf(profile).flatMap(p => p.drugClasses || []).filter(d => d.name === name);
+  return found.length ? { name, rxnorm: [...new Set(found.flatMap(d => d.rxnorm))] } : null;
+};
+
+// Latest result per cohort patient for one profile lab. CTE name: lab_<name>. Columns: patient_id, v, d.
+// V4: results dated on or before the as-of date. V2: dates do not filter; where a patient has several results the one with
+// the latest date is taken (undated last), so "latest" is still defined.
+function latestLab(profile, labName, mode, q) {
+  const l = labOf(profile, labName);
+  if (!l) throw new Error(`disease-module: profile "${profile.key}" has no lab "${labName}"`);
+  return `lab_${ident(labName)} AS (SELECT DISTINCT ON (patient_id) patient_id, value::float8 AS v, effective_date::date AS d FROM ob WHERE value IS NOT NULL AND patient_id IN (SELECT patient_id FROM dcohort) AND code = ${q.add(l.loinc, 'text')}${dated(mode) ? ` AND ${cutDate('effective_date')}` : ''} ORDER BY patient_id, effective_date DESC NULLS LAST)`;
+}
+
+// Cohort patients with a record of a drug class. CTE name: rx_<class>. Columns: patient_id (+ first_date, last_date, n in V4).
+function drugUse(profile, className, mode, q) {
+  const d = classOf(profile, className);
+  if (!d) throw new Error(`disease-module: profile "${profile.key}" has no drug class "${className}"`);
+  const codes = d.rxnorm.map(c => q.add(c, 'text')).join(', ');
+  const where = `code IN (${codes}) AND patient_id IN (SELECT patient_id FROM dcohort)`;
+  return dated(mode)
+    ? `rx_${ident(className)} AS (SELECT patient_id, MIN(prescribed_date::date) AS first_date, MAX(prescribed_date::date) AS last_date, COUNT(*)::int AS n FROM rx WHERE ${where} AND ${cutDate('prescribed_date')} GROUP BY patient_id)`
+    : `rx_${ident(className)} AS (SELECT DISTINCT patient_id FROM rx WHERE ${where})`;
+}
+
+// R6: every analytic shows the thresholds it relies on. A combined profile shows the thresholds of its included profiles.
+function thresholdsSection(S, profile, c) {
+  const rows = partsOf(profile).flatMap(p => Object.entries(p.thresholds || {}).filter(([k]) => !k.startsWith('_')).map(([k, t]) => [partsOf(profile).length > 1 ? `${p.key}: ${k}` : k, t]));
+  return S('thresholds', 'Thresholds used (demo, clinician review needed)', q => {
+    if (!rows.length) return `${c.with} SELECT 'none' AS threshold, NULL::float8 AS value, NULL::text AS unit, 'demo' AS status`;
+    return `${c.with} SELECT * FROM (VALUES ${rows.map(([k, t]) => `(${q.add(k, 'text')}, ${q.add(t.value, 'float8')}, ${q.add(t.unit || '', 'text')}, ${q.add(t.demo === true ? 'demo' : 'reviewed', 'text')})`).join(', ')}) AS t(threshold, value, unit, status)`;
+  });
+}
+
+// ---------------------------------------------------------------- analytic builders (one per analytic name; later tasks add more)
+// Each returns { title, description, v3, v4 }: v3 serves V2 and V3 (coded, no dates), v4 serves V4 and V5 (coded, dated).
+const BUILDERS = {
+  overview(S, p) {
+    const sec = mode => (a, c) => [
+      S('denominator', `Patients with ${p.title}`, q => `${c.with}, ${cohortCte(p, mode, q)}\n    SELECT count(*)::int AS patients${dated(mode) ? ', min(index_date)::text AS first_index_date, max(index_date)::text AS last_index_date' : ''} FROM dcohort`),
+      thresholdsSection(S, p, c)
+    ];
+    return {
+      title: `${p.title}: overview`,
+      description: `Patients with ${p.title} (coded diagnosis${p.resolved ? 's, all of them' : ''}). V2 counts any coded record; V4 counts only dated records up to the as-of date and shows the first and last index date. Placeholder: more sections follow in later tasks. Demo thresholds, clinician review needed.`,
+      v3: sec('v2'), v4: sec('v4')
+    };
+  }
+};
+
+// h = { def, S } from analytics.js (rule R4: this file never requires analytics.js). Throws at startup on a bad profile file (DM-5).
+function register(h, profiles = loadProfiles()) {
+  const ids = [];
+  for (const p of profiles.values()) {
+    for (const name of p.analytics || []) {
+      const build = BUILDERS[name];
+      if (!build) continue;                       // not built yet
+      const b = build(h.S, p);
+      const id = `${idOf(p.key)}_${name}`;
+      h.def({ id, category: `Disease: ${p.title}`, title: b.title, description: b.description, only: ['v2', 'v3', 'v4', 'v5'], v3: b.v3, v4: b.v4 });
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+module.exports = { SCHEMA, validateProfile, loadProfiles, LOINC_RANGE, register, cohortCte, latestLab, drugUse, codeMatch, BUILDERS };
 
 // ---------------------------------------------------------------- selftest
 if (require.main === module && process.argv.includes('--selftest')) {
@@ -316,5 +417,45 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ov(c3 => { c3.includes = ['dm2', 'nope']; }, 'no such profile');
   // the real folder must load 
   ok(loadProfiles() instanceof Map, 'real disease-modules/ folder loads');
+
+  // C0: registration and SQL blocks
+  class FakeQ { constructor() { this.params = []; } add(v, cast) { this.params.push(v); return `$${this.params.length}${cast ? '::' + cast : ''}`; } }
+  const FS = (name, title, sql) => ({ name, title, sql });
+  const defs = [];
+  const idsReg = register({ def: a => defs.push(a), S: FS }, real);
+  ok(idsReg.join() === 'dm2_overview,htn_overview,dm2_htn_overview', 'register ids: ' + idsReg.join());
+  const byId = Object.fromEntries(defs.map(d => [d.id, d]));
+  ok(byId.dm2_overview.category === 'Disease: Type 2 diabetes' && byId.htn_overview.category === 'Disease: Hypertension' && byId.dm2_htn_overview.category === 'Disease: DM2 + HTN', 'categories (DM-2)');
+  ok(defs.every(d => d.only.join() === 'v2,v3,v4,v5' && typeof d.v3 === 'function' && typeof d.v4 === 'function' && d.v1 === undefined), 'modes: V2 to V5, no V1');
+  const fakeCtx = { with: 'WITH ref AS (SELECT DATE \'2024-01-01\' AS d)' };
+  const run = (d, fn) => { const q = new FakeQ(); const secs = d[fn]({}, fakeCtx); return { secs, sqls: secs.map(x => x.sql(q)), q }; };
+  const r2 = run(byId.dm2_overview, 'v3');
+  ok(r2.secs.map(x => x.name).join() === 'denominator,thresholds', 'sections: denominator then thresholds');
+  ok(r2.secs[1].title === 'Thresholds used (demo, clinician review needed)', 'thresholds section title (R6)');
+  ok(r2.sqls[0].includes('FROM dx WHERE (code IN ($1::text)') && r2.sqls[0].includes('code LIKE $2::text'), 'V2 cohort: SNOMED exact, ICD10 prefix: ' + r2.sqls[0]);
+  ok(!r2.sqls[0].includes('onset_date') && !r2.sqls[0].includes('index_date'), 'V2 uses no dates');
+  ok(r2.q.params[0] === '44054006' && r2.q.params[1] === 'E11%', 'V2 params are the profile codes');
+  ok(r2.sqls[1].includes('VALUES') && r2.q.params.includes('hba1cGoal') && r2.q.params.includes(7), 'thresholds come from the profile');
+  const r4 = run(byId.dm2_overview, 'v4');
+  ok(r4.sqls[0].includes('MIN(onset_date::date) AS index_date') && r4.sqls[0].includes('onset_date::date <= (SELECT d FROM ref)'), 'V4 cohort has an index date and is cut at the as-of date');
+  const rb = run(byId.dm2_htn_overview, 'v4');
+  ok(rb.sqls[0].includes('dc_dm2 AS') && rb.sqls[0].includes('dc_htn AS') && rb.sqls[0].includes('JOIN dc_htn USING (patient_id)') && rb.sqls[0].includes('GREATEST(dc_dm2.index_date, dc_htn.index_date)'), 'combined cohort joins both diseases');
+  ok(rb.q.params.includes('I10%') && rb.q.params.includes('E11%') && rb.q.params.includes('38341003'), 'combined params use both profiles codes');
+  ok(rb.sqls[1].includes('VALUES') && rb.q.params.includes('dm2: hba1cGoal') && rb.q.params.includes('htn: sbpGoal'), 'combined thresholds are listed with their profile key');
+  // blocks on their own
+  const qa = new FakeQ();
+  const ll = latestLab(real.get('dm2'), 'hba1c', 'v4', qa);
+  ok(ll.startsWith('lab_hba1c AS (SELECT DISTINCT ON (patient_id)') && ll.includes('effective_date::date <= (SELECT d FROM ref)') && qa.params[0] === '4548-4', 'latestLab V4');
+  ok(!latestLab(real.get('dm2'), 'hba1c', 'v2', new FakeQ()).includes('(SELECT d FROM ref)'), 'latestLab V2 does not filter by date');
+  ok(latestLab(real.get('dm2-htn'), 'sbp', 'v4', new FakeQ()).includes('lab_sbp'), 'latestLab finds a lab of an included profile');
+  const du4 = drugUse(real.get('dm2'), 'metformin', 'v4', new FakeQ());
+  ok(du4.includes('MIN(prescribed_date::date) AS first_date') && du4.includes('rx_metformin'), 'drugUse V4 has first and last dates');
+  ok(drugUse(real.get('dm2'), 'metformin', 'v2', new FakeQ()).startsWith('rx_metformin AS (SELECT DISTINCT patient_id FROM rx'), 'drugUse V2 has no dates');
+  const dual = new FakeQ(); drugUse(real.get('dm2-htn'), 'acei', 'v2', dual);
+  ok(dual.params.join() === '314077', 'drugUse on a combined profile merges the same class once');
+  let threw = ''; try { latestLab(real.get('dm2'), 'nope', 'v2', new FakeQ()); } catch (e) { threw = e.message; }
+  ok(threw.includes('no lab "nope"'), 'latestLab throws for an unknown lab');
+  const none = []; register({ def: a => none.push(a), S: FS }, new Map([['x', { ...base(), key: 'x', analytics: ['care_gaps'] }]]));
+  ok(none.length === 0, 'analytics without a builder are skipped for now');
   console.log(`disease-module selftest: ${n} checks passed`);
 }
