@@ -388,6 +388,34 @@ const BUILDERS = {
       description: `Drug treatment in ${p.title} by the profile's drug classes: patients per class, number of classes per patient, and no drug / monotherapy / combination. A class counts when a coded prescription record exists (not that the patient is on it today), so combination means 2 or more classes ever recorded. V2 uses any record. V4 cuts at the as-of date and adds the first class started and days from diagnosis to the first drug. Demo thresholds, clinician review needed.`,
       v3: sec('v2'), v4: sec('v4')
     };
+  },
+  monitoring(S, p) {
+    const items = p.monitoring || [];
+    if (!items.length) return null;
+    const TBL = { lab: ['ob', 'effective_date'], procedure: ['pr', 'performed_date'] };   // where each kind of item is recorded
+    const sec = mode => (a, c0) => {
+      const d = dated(mode);
+      const per = (m, i, q) => {
+        const [t, col] = TBL[m.kind], base = `FROM ${t} WHERE code = ${q.add(m.code, 'text')} AND patient_id IN (SELECT patient_id FROM dcohort)`;
+        const head = `SELECT ${i} AS ord, ${q.add(m.item, 'text')} AS item, ${q.add(m.kind, 'text')} AS kind`;
+        return d
+          ? `${head}, ${q.add(m.windowDays, 'int')} AS window_days, count(DISTINCT patient_id) FILTER (WHERE ${col}::date > (SELECT d FROM ref)::date - ${q.add(m.windowDays, 'int')})::int AS patients_done_in_window, count(DISTINCT patient_id)::int AS patients_done_ever ${base} AND ${cutDate(col)}`
+          : `${head}, count(DISTINCT patient_id)::int AS patients_done ${base}`;
+      };
+      const pc = n => `round(100.0 * ${n} / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8`;
+      return [
+        S('items', d ? 'Monitoring items done in their window before the as-of date (share of the cohort)' : 'Monitoring items ever recorded (share of the cohort)', q => {
+          const union = items.map((m, i) => per(m, i, q)).join('\n      UNION ALL ');
+          return `${c0.with}, ${cohortCte(p, mode, q)}\n    SELECT item, kind, ${d ? `window_days, patients_done_in_window, ${pc('patients_done_in_window')} AS pct_in_window, patients_done_ever, ${pc('patients_done_ever')} AS pct_ever` : `patients_done, ${pc('patients_done')} AS pct_done`} FROM (\n      ${union}) t ORDER BY ord`;
+        }),
+        thresholdsSection(S, p, c0)
+      ];
+    };
+    return {
+      title: `${p.title}: monitoring`,
+      description: `Share of ${p.title} patients with each monitoring item of the profile (labs and procedures) recorded. V2 counts an item if it was ever recorded. V4 counts it only within the item's window (in days, from the profile) before the as-of date, and also shows how many had it recorded at any time up to the as-of date. Demo thresholds, clinician review needed.`,
+      v3: sec('v2'), v4: sec('v4')
+    };
   }
 };
 
@@ -533,7 +561,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const FS = (name, title, sql) => ({ name, title, sql });
   const defs = [];
   const idsReg = register({ def: a => defs.push(a), S: FS }, real);
-  ok([...idsReg].sort().join() === 'dm2_control,dm2_htn_overview,dm2_overview,dm2_treatment,htn_control,htn_overview,htn_treatment', 'register ids: ' + idsReg.join());
+  ok([...idsReg].sort().join() === 'dm2_control,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_treatment,htn_control,htn_monitoring,htn_overview,htn_treatment', 'register ids: ' + idsReg.join());
   const byId = Object.fromEntries(defs.map(d => [d.id, d]));
   ok(byId.dm2_overview.category === 'Disease: Type 2 diabetes' && byId.htn_overview.category === 'Disease: Hypertension' && byId.dm2_htn_overview.category === 'Disease: DM2 + HTN', 'categories (DM-2)');
   ok(byId.dm2_control.category === 'Disease: Type 2 diabetes' && byId.htn_control.category === 'Disease: Hypertension' && !byId.dm2_htn_control, 'control: dm2 and htn only (combined profile lists no control)');
@@ -592,6 +620,15 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(t2.sqls[0].includes('rx_metformin AS (SELECT DISTINCT patient_id') && !t2.sqls[0].includes('prescribed_date'), 'treatment V2 uses no dates');
   ok(t4.sqls[0].includes('prescribed_date::date <= (SELECT d FROM ref)') && t4.sqls[4].includes('first_date - c.index_date'), 'treatment V4 is cut at the as-of date and uses the index date');
   ok(th4.q.params.includes('197361') && th4.q.params.includes('310798') && !th4.q.params.includes('861007'), 'htn treatment uses htn drug class codes only');
+  // C4: monitoring analytic
+  ok(!byId.dm2_htn_monitoring, 'monitoring: not for the combined profile');
+  const m2 = run(byId.dm2_monitoring, 'v3'), m4 = run(byId.dm2_monitoring, 'v4');
+  ok(m2.secs.map(x => x.name).join() === 'items,thresholds' && m4.secs.map(x => x.name).join() === 'items,thresholds', 'monitoring sections: items then thresholds');
+  ok(['9318-7', '33914-3', '18262-6', '274795007', '401191002'].every(c => m2.q.params.includes(c)), 'monitoring uses every dm2 monitoring code');
+  ok(m2.sqls[0].includes('FROM ob WHERE code = ') && m2.sqls[0].includes('FROM pr WHERE code = ') && m2.sqls[0].split('UNION ALL').length === 5, 'labs read ob, procedures read pr, one row per item');
+  ok(!m2.sqls[0].includes('effective_date') && !m2.sqls[0].includes('performed_date'), 'monitoring V2 uses no dates');
+  ok(m4.sqls[0].includes('performed_date::date <= (SELECT d FROM ref)') && m4.sqls[0].includes('FILTER (WHERE effective_date::date > (SELECT d FROM ref)::date - $') && m4.q.params.includes(365), 'monitoring V4 cuts at the as-of date and uses the profile window in days');
+  ok(run(byId.htn_monitoring, 'v4').q.params.includes('2823-3'), 'htn monitoring uses htn codes');
   const none = []; register({ def: a => none.push(a), S: FS }, new Map([['x', { ...base(), key: 'x', analytics: ['care_gaps'] }]]));
   ok(none.length === 0, 'analytics without a builder are skipped for now');
   console.log(`disease-module selftest: ${n} checks passed`);

@@ -45,6 +45,7 @@ async function main() {
   const dx = (id, code, date) => q('INSERT INTO t_dx VALUES ($1,$2,$3,$4::date,$5::jsonb)', [id, code, 'x', date, '{}']);
   const lab = (id, code, value, date) => q('INSERT INTO t_ob VALUES ($1,$2,$3,$4::numeric,$5,$6::date,$7::jsonb)', [id, code, 'x', value, 'u', date, '{}']);
   const rx = (id, code, date) => q('INSERT INTO t_rx VALUES ($1,$2,$3::date,$4::jsonb)', [id, code, date, '{}']);
+  const proc = (id, code, date) => q('INSERT INTO t_pr VALUES ($1,$2,$3::date,$4::jsonb)', [id, code, date, '{}']);
   let n = 0; const ok = (m) => { n++; console.log('  ok  ' + m); };
 
   // ---- planted patients (known answers). Codes: SNOMED 44054006 / ICD10 E11* = type 2 diabetes; SNOMED 38341003 / ICD10 I10 to I16 = hypertension.
@@ -74,6 +75,13 @@ async function main() {
   // treatment (C3): sglt2i 1545653, sulfonylurea 310488, insulin 311041, glp1ra 1551291; htn: ccb 197361, thiazide 310798
   await rx('d1', '1545653', '2021-06-01'); await rx('d2', '310488', '2020-05-01'); await rx('d2', '311041', '2023-01-01'); await rx('d5', '1551291', '2016-01-15');
   await rx('h1', '197361', '2019-02-01'); await rx('h1', '310798', '2023-02-01'); await rx('h2', '197361', '2025-03-01'); await rx('d5', '197361', '2016-05-05'); await rx('d6', '310798', '2023-10-01');
+  // monitoring (C4): potassium 2823-3, creatinine 38483-4, eGFR 33914-3, UACR 9318-7, LDL 18262-6; procedures retinal 274795007, foot 401191002
+  await lab('h1', '2823-3', 4.5, '2022-01-01'); await lab('h1', '2823-3', 4.1, '2024-03-01'); await lab('d5', '2823-3', 4.8, '2023-01-01');
+  await lab('h2', '38483-4', 1.0, '2024-07-07');
+  await lab('d6', '33914-3', 70, '2024-09-09'); await lab('d5', '33914-3', 60, '2024-12-31'); await lab('h2', '33914-3', 80, '2025-01-15');
+  await lab('d1', '9318-7', 30, '2024-04-04'); await lab('d2', '9318-7', 20, '2022-02-02'); await lab('d3', '9318-7', 50, '2025-01-01'); await lab('d4', '18262-6', 100, '2024-06-06');
+  await proc('d1', '274795007', '2024-02-02'); await proc('d2', '274795007', '2022-03-03'); await proc('x3', '274795007', '2024-01-15');
+  await proc('d1', '401191002', '2024-11-11'); await proc('d6', '401191002', '2025-06-06'); await proc('x3', '401191002', '2024-05-05');
   await rx('d1', '861007', '2019-01-01'); await rx('d1', '861007', '2024-10-01');               // metformin, two records
   await rx('d3', '861007', '2025-02-02');                                                       // after the as-of date
   await rx('x3', '861007', '2024-01-01');                                                       // not in the cohort
@@ -224,7 +232,23 @@ async function main() {
   const dh = r.days_to_first_drug[0];
   assert.deepStrictEqual([dh.patients_with_drug, dh.started_before_diagnosis, dh.mean_days, dh.median_days], [3, 0, 48.7, 31]); ok('htn_treatment V4 days to first drug: 31, 93 and 22 days (mean 48.7, median 31)');
 
-  // ---- later tasks add their check below this line (C4 monitoring, C5 safety, C6 complications, C7 care gaps, C8 overlap) ----
+  // ---- C4: monitoring (V2 ever recorded; V4 within the profile window, plus ever up to the as-of date) ----
+  const mrow = (rows, item) => rows.find((x) => x.item === item);
+  r = await runAnalytic('dm2_monitoring', 'v2');
+  assert.strictEqual(r.items.length, 5); assert.deepStrictEqual(r.items.map((x) => x.item), ['UACR', 'eGFR', 'Lipid panel (LDL)', 'Retinal exam', 'Foot exam']); ok('dm2_monitoring V2: 5 items in profile order');
+  assert.deepStrictEqual(r.items.map((x) => [x.patients_done, x.pct_done]), [[3, 50], [2, 33.3], [1, 16.7], [2, 33.3], [2, 33.3]]);
+  ok('dm2_monitoring V2 ever recorded: UACR 3 (d1 d2 d3), eGFR 2 (d5 d6), LDL 1 (d4), retinal 2, foot 2; x3 procedures and htn-only labs not counted');
+  r = await runAnalytic('dm2_monitoring', 'v4');
+  assert.deepStrictEqual(r.items.map((x) => [x.window_days, x.patients_done_in_window, x.pct_in_window, x.patients_done_ever, x.pct_ever]), [[365, 1, 25, 2, 50], [365, 2, 50, 2, 50], [365, 0, 0, 0, 0], [365, 1, 25, 2, 50], [365, 1, 25, 1, 25]]);
+  ok('dm2_monitoring V4: window is 365 days before 2024-12-31 (a result on the as-of date counts, 2025 results and d3/d4 outside the V4 cohort do not); in window vs ever differ for UACR and retinal exam');
+  r = await runAnalytic('htn_monitoring', 'v2');
+  assert.deepStrictEqual(r.items.map((x) => [x.item, x.patients_done, x.pct_done]), [['Blood pressure', 4, 100], ['Potassium', 2, 50], ['Creatinine', 1, 25], ['eGFR', 3, 75]]);
+  ok('htn_monitoring V2: BP 4, potassium 2, creatinine 1, eGFR 3 of 4 patients');
+  r = await runAnalytic('htn_monitoring', 'v4');
+  assert.deepStrictEqual(r.items.map((x) => [x.patients_done_in_window, x.pct_in_window, x.patients_done_ever]), [[3, 100, 3], [1, 33.3, 2], [0, 0, 0], [2, 66.7, 2]]);
+  ok('htn_monitoring V4: BP 3 of 3, potassium 1 in window (d5 2023 is outside, 2 ever), creatinine 0 (h2 is not in the V4 cohort), eGFR 2');
+
+  // ---- later tasks add their check below this line (C5 safety, C6 complications, C7 care gaps, C8 overlap) ----
 
   console.log(n + ' checks passed on real Postgres (PGlite)');
   await db.close();
