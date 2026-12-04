@@ -8,7 +8,8 @@
     "test": "node population.js --selftest && node security.js --selftest && node knowledge.js --selftest && node analytics.js --selftest && node evidence.js --selftest && node synthetic.js --selftest && node research.js --selftest && node pathways.js --selftest && node patterns.js --selftest && node pattern-ai.js --selftest && node disease-module.js --selftest",
     "smoke": "node evidence.js --smoke",
     "e2e:patterns": "node e2e-patterns.js",
-    "check:disease": "node disease-sql-check.js"
+    "check:disease": "node disease-sql-check.js",
+    "check:disease:e2e": "node disease-e2e-check.js"
   },
   "engines": {
     "node": ">=18"
