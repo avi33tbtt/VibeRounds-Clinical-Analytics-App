@@ -20,7 +20,7 @@ const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
 // Generator tuning. Chance that a patient with the condition gets a drug class (when no record of it exists yet), and the
 // complication rates. Keyed by profile key, then by the name used in the profile. Unlisted names use DEFAULT_RATE.
-const DEFAULT_RATE = 0.1;
+const DEFAULT_RATE = 0.1, SAFETY_RATE = 0.07, INERTIA_RATE = 0.35;   // chance per patient and rule / per patient for the planted safety and inertia cases
 const RATES = {
   dm2: {
     drug: { sulfonylurea: 0.18, dpp4: 0.15, sglt2i: 0.20, glp1ra: 0.10 },
@@ -53,21 +53,21 @@ function addDiseaseData(entries, rng2, ctx) {
 
   // one pass over the bundle: who has which condition (earliest onset), drug codes and lab codes
   const pts = {};
-  const P = id => pts[id] || (pts[id] = { onset: {}, rx: new Set(), ob: new Set(), pr: new Set(), dx: new Set() });
+  const P = id => pts[id] || (pts[id] = { onset: {}, rx: new Set(), ob: new Set(), pr: new Set(), dx: new Set(), rxFirst: {}, series: {} });
   const ref = x => (x.subject || x.patient || {}).reference;
   for (const e of entries) {
     const x = e.resource, r = ref(x), id = r && r.startsWith('Patient/') ? r.slice(8) : null;
     if (x.resourceType === 'Patient') { const p = P(x.id); p.birth = Date.parse(x.birthDate); p.dead = x.deceasedDateTime ? Date.parse(x.deceasedDateTime) : null; }
     else if (!id) continue;
     else if (x.resourceType === 'Condition' && x.code && x.code.coding) { const c = x.code.coding[0].code, t = Date.parse(x.onsetDateTime); P(id).dx.add(c); (P(id).onsets || (P(id).onsets = {}))[c] = Math.min(t, (P(id).onsets[c] ?? Infinity)); }
-    else if (x.resourceType === 'MedicationStatement' && x.medicationCodeableConcept) P(id).rx.add(x.medicationCodeableConcept.coding[0].code);
-    else if (x.resourceType === 'Observation' && x.code && x.code.coding) P(id).ob.add(x.code.coding[0].code);
+    else if (x.resourceType === 'MedicationStatement' && x.medicationCodeableConcept) { const c = x.medicationCodeableConcept.coding[0].code, t = Date.parse(x.effectiveDateTime); P(id).rx.add(c); P(id).rxFirst[c] = Math.min(t, P(id).rxFirst[c] ?? Infinity); }
+    else if (x.resourceType === 'Observation' && x.code && x.code.coding) { const c = x.code.coding[0].code; P(id).ob.add(c); if (x.valueQuantity) (P(id).series[c] || (P(id).series[c] = [])).push({ t: Date.parse(x.effectiveDateTime), v: x.valueQuantity.value }); }
     else if (x.resourceType === 'Procedure' && x.code && x.code.coding) P(id).pr.add(x.code.coding[0].code);
   }
 
   let seq = 0;
   const push = r => { r.id = `disease-${++seq}-${r.resourceType.toLowerCase()}`; entries.push({ fullUrl: `urn:uuid:${r.id}`, resource: r }); return r; };
-  const info = { profiles: mine.map(p => p.key), patients_with_condition: {}, drug_records: {}, lab_records: {}, exam_records: {}, complications: {}, hyperkalemia_patients: 0 };
+  const info = { profiles: mine.map(p => p.key), patients_with_condition: {}, drug_records: {}, lab_records: {}, exam_records: {}, complications: {}, hyperkalemia_patients: 0, safety_planted: {}, inertia_patients: 0 };
   const bump = (o, k, n = 1) => { o[k] = (o[k] || 0) + n; };
 
   for (const prof of mine) {
@@ -150,6 +150,69 @@ function addDiseaseData(entries, rng2, ctx) {
         stats.conditions++; bump(info.complications, `${prof.key}:${comp.name}`);
         codes.forEach(c => p.dx.add(c));
       }
+
+      // Safety and care-gap cases (S2): plant what the profile rules look for, so each rule has patients. Numbers come from the profile thresholds.
+      const T = name => (prof.thresholds[name] || {}).value;
+      const classOf = name => (prof.drugClasses || []).find(k => k.name === name);
+      const has = name => { const k = classOf(name); return !!k && k.rxnorm.some(c => p.rx.has(c)); };
+      const age = (end - p.birth) / YEAR, planted = {};
+      const lastAt = Math.min(end - 2 * DAY, p.dead ? p.dead - DAY : Infinity);
+      const putObs = (lab, t, v) => {
+        v = Math.round(v * 10) / 10;
+        push({ resourceType: 'Observation', status: 'final', category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'laboratory' }] }], code: coding(LOINC, lab.loinc, lab.name), subject, effectiveDateTime: iso(t), valueQuantity: { value: v, unit: lab.unit, system: 'http://unitsofmeasure.org', code: lab.unit }, text: div(`${lab.name}: ${v} ${lab.unit}`) });
+        stats.observations++; bump(info.lab_records, `${prof.key}:${lab.name}`);
+        (p.series[lab.loinc] || (p.series[lab.loinc] = [])).push({ t, v });
+      };
+      const putDrug = (name, t, renew) => {
+        const k = classOf(name), r = rng2(`${pid}:dis:${prof.key}:plant:${name}`), display = k.terms && k.terms[0] ? k.terms[0] : k.name;
+        do {
+          push({ resourceType: 'MedicationStatement', status: 'active', medicationCodeableConcept: coding(RXNORM, k.rxnorm[0], display), subject, effectiveDateTime: iso(t), text: div(`${display} prescribed`) });
+          stats.medications++; bump(info.drug_records, `${prof.key}:${k.name}`);
+          p.rxFirst[k.rxnorm[0]] = Math.min(t, p.rxFirst[k.rxnorm[0]] ?? Infinity);
+          t += (160 + 40 * r()) * DAY;
+        } while (renew && t < lastAt && r() < 0.93);
+        k.rxnorm.forEach(c => p.rx.add(c));
+      };
+      (prof.safety || []).forEach((rule, i) => {
+        const r = rng2(`${pid}:dis:${prof.key}:safety:${i}`), between = (x, y) => x + (y - x) * r();
+        if (r() >= SAFETY_RATE) return;
+        const key = `${prof.key}:${rule.drugClass}${rule.withDrugClass ? '+' + rule.withDrugClass : ':' + rule.lab + rule.comparator + rule.threshold}`;
+        if (!classOf(rule.drugClass)) return;
+        if (rule.withDrugClass) {   // two classes together (dual RAAS blockade): the second starts some months after the first
+          const k2 = classOf(rule.withDrugClass);
+          if (!k2 || !has(rule.drugClass) || has(rule.withDrugClass)) return;
+          const t = (p.rxFirst[classOf(rule.drugClass).rxnorm[0]] ?? onset) + between(30, 300) * DAY;
+          if (t >= lastAt - 30 * DAY) return;
+          putDrug(rule.withDrugClass, t, true); bump(info.safety_planted, key); return;
+        }
+        const lab = (prof.labs || []).find(l => l.name === rule.lab), thr = T(rule.threshold);
+        if (!lab || thr === undefined || planted[lab.name]) return;
+        if (rule.riskGroup && !(age >= T(rule.riskGroup.ageThreshold))) return;   // risk group: older (the CKD route is left to the eGFR series)
+        if (!has(rule.drugClass)) { const t0 = onset + between(30, 300) * DAY; if (t0 >= lastAt - 60 * DAY) return; putDrug(rule.drugClass, t0, true); }
+        const v = rule.comparator === '<' ? thr * (0.8 + 0.15 * r()) : thr * (1.05 + 0.12 * r());
+        putObs(lab, lastAt, v); planted[lab.name] = v; bump(info.safety_planted, key);
+      });
+
+      // Therapy inertia: above goal on 2 or more dates, latest still above goal, and no profile drug class first recorded on or after the second date.
+      const ctl = prof.control;
+      if (ctl && !ctl.lab2) {
+        const lab = (prof.labs || []).find(l => l.name === ctl.lab), goal = T(ctl.goalThreshold), minDays = T('inertiaMinDays') || 0;
+        const r = rng2(`${pid}:dis:${prof.key}:inertia`), between = (x, y) => x + (y - x) * r();
+        if (lab && goal !== undefined && !planted[lab.name] && r() < INERTIA_RATE) {
+          const above = v => ctl.goal === 'below' ? !(v < goal) : !(v > goal);
+          const seen = (p.series[lab.loinc] || []).filter(x => above(x.v)).map(x => x.t).sort((a, b) => a - b);
+          const dates = [...new Set(seen)];
+          const need = Math.max(0, 2 - dates.length), tAt = [end - 330 * DAY, end - 250 * DAY].slice(2 - need);
+          const second = need === 0 ? dates[1] : tAt[tAt.length - 1];
+          const firsts = (prof.drugClasses || []).flatMap(k => k.rxnorm.map(c => p.rxFirst[c])).filter(t => t !== undefined);
+          const bad = need && tAt[0] <= Math.max(...dates, 0);   // the planted dates must come after the real ones
+          if (!bad && second <= end - minDays * DAY && firsts.every(t => t < second) && onset < second - 30 * DAY) {
+            tAt.forEach(t => putObs(lab, t, ctl.goal === 'below' ? goal * (1.1 + 0.25 * r()) : goal * (0.8 - 0.1 * r())));
+            putObs(lab, lastAt, ctl.goal === 'below' ? goal * (1.1 + 0.3 * r()) : goal * (0.8 - 0.1 * r()));
+            planted[lab.name] = true; info.inertia_patients++;
+          }
+        }
+      }
     }
   }
   return info;
@@ -182,6 +245,29 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const missing = need.filter(([, c]) => c && !seen.has(c)).map(x => x.join('='));
   ok(!missing.length, 'profile codes with no generated record: ' + missing.join(', '));
   ok(d.summary.disease.hyperkalemia_patients > 0, 'some patients on an ACEi or ARB end with a high potassium');
+  // S2: every safety rule of every profile has at least one patient in the bundle itself (drug class recorded and latest lab past the line; two classes together)
+  const per = {}, lastLab = {}, gotRx = {};
+  for (const e of d.bundle.entry) { const r = e.resource, id = ((r.subject || {}).reference || '').slice(8);
+    if (r.resourceType === 'Observation' && r.valueQuantity) { const c = r.code.coding[0].code, t = Date.parse(r.effectiveDateTime), cur = (lastLab[id] || (lastLab[id] = {}))[c]; if (!cur || t >= cur.t) lastLab[id][c] = { t, v: r.valueQuantity.value }; }
+    if (r.resourceType === 'MedicationStatement') (gotRx[id] || (gotRx[id] = new Set())).add(r.medicationCodeableConcept.coding[0].code); }
+  const birth = {}; for (const e of d.bundle.entry) if (e.resource.resourceType === 'Patient') birth[e.resource.id] = Date.parse(e.resource.birthDate);
+  const endMs = Date.parse('2024-12-31'), noPlant = [];
+  for (const p of loadProfiles().values()) { if (p.includes) continue;
+    const code = name => p.drugClasses.find(k => k.name === name).rxnorm[0], th = name => p.thresholds[name].value;
+    for (const rule of p.safety || []) {
+      let hit = 0;
+      for (const id of Object.keys(gotRx)) {
+        if (!gotRx[id].has(code(rule.drugClass))) continue;
+        if (rule.withDrugClass) { if (gotRx[id].has(code(rule.withDrugClass))) hit++; continue; }
+        const lab = p.labs.find(l => l.name === rule.lab), x = (lastLab[id] || {})[lab.loinc];
+        if (!x) continue;
+        if (rule.riskGroup && !((endMs - birth[id]) / (365.25 * 86400000) >= th(rule.riskGroup.ageThreshold) || (lastLab[id][p.labs.find(l => l.name === 'egfr').loinc] || { v: 1e9 }).v < th(rule.riskGroup.egfrThreshold))) continue;
+        if (rule.comparator === '<' ? x.v < th(rule.threshold) : x.v > th(rule.threshold)) hit++;
+      }
+      if (!hit) noPlant.push(`${p.key}:${rule.message}`);
+    } }
+  ok(!noPlant.length, 'safety rules with no flagged patient: ' + noPlant.join(' | '));
+  ok(d.summary.disease.inertia_patients > 0, 'some patients have therapy inertia (above goal twice, no new class since)');
   const only = run({ disease: 'htn' });
   ok(only.summary.disease.profiles.join() === 'htn' && !only.summary.disease.drug_records['dm2:sglt2i'], 'disease: htn leaves dm2 alone');
   ok(d.bundle.entry.every(e => e.resource.id) && new Set(d.bundle.entry.map(e => e.resource.id)).size === d.bundle.entry.length, 'ids are unique');
