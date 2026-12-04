@@ -1,0 +1,72 @@
+{
+  "schema": "vibe-rounds-disease-module/1",
+  "key": "htn",
+  "title": "Hypertension",
+  "version": "0.1.0",
+  "status": "demo",
+  "_comment": "Codes copied from the case app (case-dm-htn.js, terminology.js). ICD10 codes are prefixes (case app uses I10 to I16). All numbers are DEMO values, clinician review needed. At goal = systolic AND diastolic below goal. Bands use sbpElevated, sbpStage1, sbpStage2 and dbpStage1, dbpStage2 in order.",
+  "condition": {
+    "codes": [
+      { "system": "SNOMED", "code": "38341003" },
+      { "system": "ICD10", "code": "I10" }, { "system": "ICD10", "code": "I11" }, { "system": "ICD10", "code": "I12" },
+      { "system": "ICD10", "code": "I13" }, { "system": "ICD10", "code": "I15" }, { "system": "ICD10", "code": "I16" }
+    ],
+    "terms": ["hypertension", "htn", "high blood pressure", "elevated bp"],
+    "icd10Pattern": "I1%"
+  },
+  "labs": [
+    { "name": "sbp", "loinc": "8480-6", "unit": "mm[Hg]" },
+    { "name": "dbp", "loinc": "8462-4", "unit": "mm[Hg]" },
+    { "name": "potassium", "loinc": "2823-3", "unit": "mmol/L" },
+    { "name": "creatinine", "loinc": "38483-4", "unit": "mg/dL" },
+    { "name": "egfr", "loinc": "33914-3", "unit": "mL/min/{1.73_m2}" }
+  ],
+  "drugClasses": [
+    { "name": "acei", "rxnorm": ["314077"], "terms": ["lisinopril", "zestril"] },
+    { "name": "arb", "rxnorm": ["979492"], "terms": ["losartan", "cozaar"] },
+    { "name": "ccb", "rxnorm": ["197361"], "terms": ["amlodipine", "norvasc"] },
+    { "name": "thiazide", "rxnorm": ["310798"], "terms": ["hydrochlorothiazide", "hctz", "thiazide"] },
+    { "name": "betablocker", "rxnorm": ["866427"], "terms": ["metoprolol", "toprol", "beta blocker"] },
+    { "name": "mra", "rxnorm": ["313096"], "terms": ["spironolactone", "aldactone", "eplerenone"] }
+  ],
+  "control": {
+    "lab": "sbp",
+    "goal": "below",
+    "goalThreshold": "sbpGoal",
+    "lab2": "dbp",
+    "goalThreshold2": "dbpGoal",
+    "bands": ["normal", "elevated", "stage 1", "stage 2"]
+  },
+  "monitoring": [
+    { "item": "Blood pressure", "kind": "lab", "code": "8480-6", "windowDays": 365 },
+    { "item": "Potassium", "kind": "lab", "code": "2823-3", "windowDays": 365 },
+    { "item": "Creatinine", "kind": "lab", "code": "38483-4", "windowDays": 365 },
+    { "item": "eGFR", "kind": "lab", "code": "33914-3", "windowDays": 365 }
+  ],
+  "safety": [
+    { "drugClass": "acei", "lab": "potassium", "comparator": ">", "threshold": "hyperK", "message": "ACE inhibitor with latest potassium above the high line (review)" },
+    { "drugClass": "arb", "lab": "potassium", "comparator": ">", "threshold": "hyperK", "message": "ARB with latest potassium above the high line (review)" },
+    { "drugClass": "acei", "lab": "egfr", "comparator": "<", "threshold": "raasLowEgfr", "message": "ACE inhibitor with latest eGFR below the low line (review)" },
+    { "drugClass": "arb", "lab": "egfr", "comparator": "<", "threshold": "raasLowEgfr", "message": "ARB with latest eGFR below the low line (review)" },
+    { "drugClass": "acei", "withDrugClass": "arb", "message": "Dual RAAS blockade: ACE inhibitor and ARB together (review)" }
+  ],
+  "thresholds": {
+    "sbpGoal": { "value": 130, "unit": "mmHg", "loinc": "8480-6", "demo": true },
+    "dbpGoal": { "value": 80, "unit": "mmHg", "loinc": "8462-4", "demo": true },
+    "sbpGoalRelaxed": { "value": 140, "unit": "mmHg", "loinc": "8480-6", "demo": true },
+    "dbpGoalRelaxed": { "value": 90, "unit": "mmHg", "loinc": "8462-4", "demo": true },
+    "sbpElevated": { "value": 120, "unit": "mmHg", "loinc": "8480-6", "demo": true },
+    "sbpStage1": { "value": 130, "unit": "mmHg", "loinc": "8480-6", "demo": true },
+    "sbpStage2": { "value": 140, "unit": "mmHg", "loinc": "8480-6", "demo": true },
+    "dbpStage1": { "value": 80, "unit": "mmHg", "loinc": "8462-4", "demo": true },
+    "dbpStage2": { "value": 90, "unit": "mmHg", "loinc": "8462-4", "demo": true },
+    "hyperK": { "value": 5.5, "unit": "mmol/L", "loinc": "2823-3", "demo": true },
+    "raasLowEgfr": { "value": 30, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
+    "raasMonitorMinDays": { "value": 14, "unit": "days", "demo": true },
+    "raasMonitorMaxDays": { "value": 90, "unit": "days", "demo": true },
+    "resistantClasses": { "value": 3, "unit": "classes", "demo": true },
+    "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
+    "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
+  },
+  "analytics": ["overview", "control", "treatment", "monitoring", "safety", "followup", "care_gaps"]
+}

@@ -10,13 +10,14 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. All thres
 
 ## PROGRESS SNAPSHOT (Claude updates this at the end of every task)
 
-- Last task delivered: B1 (2026-12-04)
-- Next task: B2
+- Last task delivered: B2 (2026-12-04)
+- Next task: B3
 - Base commit of the repo when work started: 228083dcae7666806eb6597b39d602c52c5f423d
 - Open questions for the owner: none
 
 ## PROGRESS LOG (newest first, one line per delivered task)
 
+- 2026-12-04 B2 DONE: `disease-modules/htn.json` (codes from case app). Validator extended: optional `lab2` + `goalThreshold2` on `control` (BP needs systolic and diastolic), and safety rules with `withDrugClass` (drug combination, for dual RAAS blockade). Selftest extended. node --check passed; selftest not run yet.
 - 2026-12-04 B1 DONE: `disease-modules/dm2.json` (codes from case app). In `disease-module.js`: added case-app LOINC codes 33914-3, 18262-6, 38483-4 to the range table, and an optional `riskGroup` on safety rules (age or eGFR risk group); selftest extended. node --check passed; selftest not run yet.
 - 2026-12-04 A2 DONE: `disease-module.js` (validateProfile, loadProfiles, --selftest) and `disease-modules/_template.json`. node --check passed; selftest not run yet.
 - 2026-12-04 A1 DONE: added `docs/DISEASE_MODULE_DESIGN.md`; landmarks confirmed in analytics.js; base commit 228083d.
@@ -120,7 +121,7 @@ Copy codes from the case app's `case-dm-htn.js` and `profiles/*.json`. Mark ever
 | ID | Needs | Task | Files touched | Size | Status |
 |----|-------|------|---------------|------|--------|
 | B1 | A2 | `disease-modules/dm2.json`: condition codes and terms, HbA1c / eGFR / UACR / LDL labs, drug classes (metformin, sulfonylurea, DPP4, SGLT2i, GLP1RA, insulin, statin, ACEi/ARB), annual monitoring items, safety rules (metformin with low eGFR, insulin or sulfonylurea with low HbA1c in older or CKD patients), complications (CKD, retinopathy, neuropathy, CVD), thresholds. Add its validation to the selftest. | `disease-modules/dm2.json`, `disease-module.js` (selftest only) | S | DONE 2026-12-04 |
-| B2 | A2 | `disease-modules/htn.json`: BP (systolic and diastolic LOINC), drug classes (ACEi, ARB, CCB, thiazide, beta blocker, MRA), monitoring (potassium, creatinine, eGFR, annual BP), safety (ACEi/ARB with high potassium or low eGFR, dual RAAS block), thresholds. Validate in selftest. | `disease-modules/htn.json`, selftest | S | TODO |
+| B2 | A2 | `disease-modules/htn.json`: BP (systolic and diastolic LOINC), drug classes (ACEi, ARB, CCB, thiazide, beta blocker, MRA), monitoring (potassium, creatinine, eGFR, annual BP), safety (ACEi/ARB with high potassium or low eGFR, dual RAAS block), thresholds. Validate in selftest. | `disease-modules/htn.json`, selftest | S | DONE 2026-12-04 |
 | B3 | B1, B2 | `disease-modules/dm2-htn.json`: `includes: ['dm2','htn']`, overlap rules (both controlled, ACEi/ARB use in both, shared monitoring). Selftest checks `includes` resolution. | `disease-modules/dm2-htn.json`, selftest | XS | TODO |
 
 ## PHASE C0: Registration hook (proves the wiring end to end)

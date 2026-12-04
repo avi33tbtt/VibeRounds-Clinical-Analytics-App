@@ -110,7 +110,12 @@ function validateProfile(p) {
     const c = p.control;
     if (!isObj(c)) errors.push('control: must be an object');
     else {
-      unknownKeys(c, ['lab', 'goal', 'goalThreshold', 'bands'], 'control', errors);
+      unknownKeys(c, ['lab', 'goal', 'goalThreshold', 'lab2', 'goalThreshold2', 'bands'], 'control', errors);
+      if ((c.lab2 === undefined) !== (c.goalThreshold2 === undefined)) errors.push('control.lab2 and control.goalThreshold2 go together (at goal = both labs at goal)');
+      else if (c.lab2 !== undefined) {
+        if (!labNames.has(c.lab2) || c.lab2 === c.lab) errors.push('control.lab2 must name a different lab in labs');
+        if (!thName(c.goalThreshold2)) errors.push('control.goalThreshold2 must name an entry in thresholds');
+      }
       if (!labNames.has(c.lab)) errors.push('control.lab must name a lab in labs');
       if (!['below', 'above'].includes(c.goal)) errors.push('control.goal must be "below" or "above"');
       if (!thName(c.goalThreshold)) errors.push('control.goalThreshold must name an entry in thresholds');
@@ -125,7 +130,7 @@ function validateProfile(p) {
     if (!isNum(m.windowDays) || m.windowDays < 1 || m.windowDays > 3650) errors.push(`${w}: windowDays must be a number from 1 to 3650`);
   });
   checkArr(p, 'safety', errors, (s, w) => {
-    unknownKeys(s, ['drugClass', 'lab', 'comparator', 'threshold', 'riskGroup', 'message'], w, errors);
+    unknownKeys(s, ['drugClass', 'withDrugClass', 'lab', 'comparator', 'threshold', 'riskGroup', 'message'], w, errors);
     if (s.riskGroup !== undefined) {   // optional: the rule only applies to patients aged at least ageThreshold, or with latest eGFR below egfrThreshold
       if (!isObj(s.riskGroup)) errors.push(`${w}: riskGroup must be an object`);
       else {
@@ -135,9 +140,14 @@ function validateProfile(p) {
       }
     }
     if (!classNames.has(s.drugClass)) errors.push(`${w}: drugClass must name a class in drugClasses`);
-    if (!labNames.has(s.lab)) errors.push(`${w}: lab must name a lab in labs`);
-    if (!COMPARATORS.includes(s.comparator)) errors.push(`${w}: comparator must be one of ${COMPARATORS.join(' ')}`);
-    if (!thName(s.threshold)) errors.push(`${w}: threshold must name an entry in thresholds (no number inline)`);
+    if (s.withDrugClass !== undefined) {   // drug combination rule (for example dual RAAS blockade): no lab, comparator, threshold or riskGroup
+      if (!classNames.has(s.withDrugClass) || s.withDrugClass === s.drugClass) errors.push(`${w}: withDrugClass must name a different class in drugClasses`);
+      for (const f of ['lab', 'comparator', 'threshold', 'riskGroup']) if (s[f] !== undefined) errors.push(`${w}: ${f} is not allowed with withDrugClass`);
+    } else {
+      if (!labNames.has(s.lab)) errors.push(`${w}: lab must name a lab in labs`);
+      if (!COMPARATORS.includes(s.comparator)) errors.push(`${w}: comparator must be one of ${COMPARATORS.join(' ')}`);
+      if (!thName(s.threshold)) errors.push(`${w}: threshold must name an entry in thresholds (no number inline)`);
+    }
     if (!nonEmpty(s.message)) errors.push(`${w}: message is missing`);
   });
   checkArr(p, 'complications', errors, (c, w) => {
@@ -251,6 +261,21 @@ if (require.main === module && process.argv.includes('--selftest')) {
   bad(p => { p.safety[0].riskGroup = { ageThreshold: 'nope' }; }, 'riskGroup.ageThreshold');
   bad(p => { p.safety[0].riskGroup = {}; }, 'riskGroup needs');
   ok(loadProfiles().has('dm2'), 'loader picks up dm2');
+  // B2: disease-modules/htn.json
+  const htn = JSON.parse(fs.readFileSync(path.join(DIR, 'htn.json'), 'utf8'));
+  const rhtn = validateProfile(htn);
+  ok(rhtn.ok, 'htn.json validates: ' + JSON.stringify(rhtn.errors));
+  ok(htn.key === 'htn' && htn.status === 'demo', 'htn key and status');
+  ok(Object.values(htn.thresholds).every(t => t.demo === true), 'every htn threshold is demo:true');
+  ok(['sbp', 'dbp', 'potassium', 'creatinine', 'egfr'].every(x => htn.labs.some(l => l.name === x)), 'htn has the five labs');
+  ok(['acei', 'arb', 'ccb', 'thiazide', 'betablocker', 'mra'].every(x => htn.drugClasses.some(d => d.name === x)), 'htn has the six drug classes');
+  ok(htn.control.lab === 'sbp' && htn.control.lab2 === 'dbp', 'htn control uses systolic and diastolic');
+  ok(htn.monitoring.length === 4 && htn.safety.length === 5, 'htn monitoring and safety counts');
+  ok(htn.safety.some(x => x.drugClass === 'acei' && x.withDrugClass === 'arb'), 'htn has the dual RAAS rule');
+  bad(p => { p.control.lab2 = 'examplelab'; p.control.goalThreshold2 = 'goal'; }, 'different lab');
+  bad(p => { p.control.lab2 = 'examplelab'; }, 'go together');
+  bad(p => { p.safety[0].withDrugClass = 'exampledrug'; }, 'withDrugClass must name a different class');
+  ok(loadProfiles().has('htn'), 'loader picks up htn');
   // the real folder must load 
   ok(loadProfiles() instanceof Map, 'real disease-modules/ folder loads');
   console.log(`disease-module selftest: ${n} checks passed`);
