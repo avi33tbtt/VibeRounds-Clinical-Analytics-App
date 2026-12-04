@@ -71,6 +71,9 @@ async function main() {
   await lab('h2', '8480-6', 145, '2024-06-01'); await lab('h2', '8462-4', 92, '2024-06-01');
   await lab('d5', '8480-6', 135, '2024-07-01'); await lab('d5', '8462-4', 70, '2024-07-01');
   await lab('d6', '8480-6', 118, '2024-08-01');
+  // treatment (C3): sglt2i 1545653, sulfonylurea 310488, insulin 311041, glp1ra 1551291; htn: ccb 197361, thiazide 310798
+  await rx('d1', '1545653', '2021-06-01'); await rx('d2', '310488', '2020-05-01'); await rx('d2', '311041', '2023-01-01'); await rx('d5', '1551291', '2016-01-15');
+  await rx('h1', '197361', '2019-02-01'); await rx('h1', '310798', '2023-02-01'); await rx('h2', '197361', '2025-03-01'); await rx('d5', '197361', '2016-05-05'); await rx('d6', '310798', '2023-10-01');
   await rx('d1', '861007', '2019-01-01'); await rx('d1', '861007', '2024-10-01');               // metformin, two records
   await rx('d3', '861007', '2025-02-02');                                                       // after the as-of date
   await rx('x3', '861007', '2024-01-01');                                                       // not in the cohort
@@ -198,7 +201,30 @@ async function main() {
   assert.deepStrictEqual([r.days_between_tests[0].patients_with_2_or_more_tests, r.days_between_tests[0].intervals, r.days_between_tests[0].mean_days, r.days_between_tests[0].median_days], [1, 1, 366, 366]);
   ok('htn_control V4 days between tests: h1 only, 366 days');
 
-  // ---- later tasks add their check below this line (C3 treatment, C4 monitoring, C5 safety, C6 complications, C7 care gaps, C8 overlap) ----
+  // ---- C3: treatment (per class, classes per patient, regimen, V4 first class and days to first drug) ----
+  const byCls = (rows) => Object.fromEntries(rows.filter((x) => x.patients > 0).map((x) => [x.drug_class, x.patients]));
+  r = await runAnalytic('dm2_treatment', 'v2');
+  assert.strictEqual(r.by_class.length, 9); ok('dm2_treatment V2 by_class lists all 9 profile classes (zeros included)');
+  assert.deepStrictEqual(byCls(r.by_class), { metformin: 2, sulfonylurea: 1, sglt2i: 1, glp1ra: 1, insulin: 1 });
+  ok('dm2_treatment V2 by_class: metformin d1 and d3 (2025 counted), sulfonylurea d2, sglt2i d1, glp1ra d5, insulin d2; htn drugs not counted');
+  assert.deepStrictEqual(named(r.classes_per_patient, 'classes', 'patients'), { '0': 2, '1': 2, '2': 2 }); ok('dm2_treatment V2 classes per patient: 2 none, 2 one, 2 two');
+  assert.deepStrictEqual(r.regimen.map((x) => [x.regimen, x.patients]), [['no drug', 2], ['monotherapy', 2], ['combination', 2]]); ok('dm2_treatment V2 regimen: 2 no drug, 2 monotherapy, 2 combination (in that order)');
+  r = await runAnalytic('dm2_treatment', 'v4');
+  assert.deepStrictEqual(byCls(r.by_class), { metformin: 1, sulfonylurea: 1, sglt2i: 1, glp1ra: 1, insulin: 1 });
+  assert.strictEqual(r.by_class.find((x) => x.drug_class === 'metformin').pct_of_cohort, 25); ok('dm2_treatment V4 by_class: d3 (2025) left out, each class 1 of 4 patients (25%)');
+  assert.deepStrictEqual(r.regimen.map((x) => [x.regimen, x.patients]), [['no drug', 1], ['monotherapy', 1], ['combination', 2]]); ok('dm2_treatment V4 regimen: d6 no drug, d5 monotherapy, d1 and d2 combination');
+  assert.deepStrictEqual(r.first_class.map((x) => [x.first_drug_class, x.patients]), [['glp1ra', 1], ['metformin', 1], ['sulfonylurea', 1]]); ok('dm2_treatment V4 first class: d5 glp1ra, d1 metformin, d2 sulfonylurea');
+  const dd = r.days_to_first_drug[0];
+  assert.deepStrictEqual([dd.patients_with_drug, dd.started_before_diagnosis, dd.mean_days, dd.median_days], [3, 1, 342.5, 342.5]); ok('dm2_treatment V4 days to first drug: 3 patients, d2 started 9 days before the diagnosis date, others 306 and 379 days (mean and median 342.5)');
+  r = await runAnalytic('htn_treatment', 'v2');
+  assert.deepStrictEqual(byCls(r.by_class), { ccb: 3, thiazide: 2 }); ok('htn_treatment V2 by_class: ccb 3 (h1, h2, d5), thiazide 2 (h1, d6)');
+  assert.deepStrictEqual(r.regimen.map((x) => [x.regimen, x.patients]), [['monotherapy', 3], ['combination', 1]]); ok('htn_treatment V2 regimen: 3 monotherapy, 1 combination (h1)');
+  r = await runAnalytic('htn_treatment', 'v4');
+  assert.deepStrictEqual(r.first_class.map((x) => [x.first_drug_class, x.patients]), [['ccb', 2], ['thiazide', 1]]); ok('htn_treatment V4 first class: ccb 2, thiazide 1');
+  const dh = r.days_to_first_drug[0];
+  assert.deepStrictEqual([dh.patients_with_drug, dh.started_before_diagnosis, dh.mean_days, dh.median_days], [3, 0, 48.7, 31]); ok('htn_treatment V4 days to first drug: 31, 93 and 22 days (mean 48.7, median 31)');
+
+  // ---- later tasks add their check below this line (C4 monitoring, C5 safety, C6 complications, C7 care gaps, C8 overlap) ----
 
   console.log(n + ' checks passed on real Postgres (PGlite)');
   await db.close();

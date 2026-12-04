@@ -359,6 +359,35 @@ const BUILDERS = {
       description: `How well ${p.title} is controlled, from the latest ${l1}${l2 ? ` and ${l2}` : ''} result of each patient: bands (by ${l1}), the share at goal${l2 ? ' (both readings must be at goal; a missing second reading counts as not at goal)' : ''}, and patients with no result. V2 uses the latest dated result with no date cut. V4 cuts at the as-of date and adds results in the last ${CONTROL_MONTHS} months, control rate by year and days between tests. Goals and band edges come from the profile (demo, clinician review needed).`,
       v3: sec('v2'), v4: sec('v4')
     };
+  },
+  treatment(S, p) {
+    const classes = p.drugClasses || [];
+    if (!classes.length) return null;
+    const sec = mode => (a, c0) => {
+      const d = dated(mode);
+      // one rx_<class> CTE per profile drug class, then pc = one row per patient and class (ord = position in the profile)
+      const head = q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${classes.map(k => drugUse(p, k.name, mode, q)).join(',\n    ')},\n    pc AS (${classes.map((k, i) => `SELECT patient_id, ${q.add(k.name, 'text')} AS cls, ${i} AS ord${d ? ', first_date' : ''} FROM rx_${ident(k.name)}`).join(' UNION ALL ')})`;
+      const perPatient = ',\n    k AS (SELECT c.patient_id, count(pc.cls)::int AS n FROM dcohort c LEFT JOIN pc ON pc.patient_id = c.patient_id GROUP BY c.patient_id)';
+      const out = [
+        S('by_class', 'Patients on each drug class (any record' + (d ? ' up to the as-of date)' : ')'), q => `${head(q)}\n    SELECT v.cls AS drug_class, count(pc.patient_id)::int AS patients, round(100.0 * count(pc.patient_id) / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8 AS pct_of_cohort FROM (VALUES ${classes.map((k, i) => `(${q.add(k.name, 'text')}, ${i})`).join(', ')}) v(cls, ord) LEFT JOIN pc ON pc.ord = v.ord GROUP BY v.cls, v.ord ORDER BY v.ord`),
+        S('classes_per_patient', 'Number of drug classes per patient (0, 1, 2, 3 or more)', q => `${head(q)}${perPatient}\n    SELECT CASE WHEN n >= 3 THEN '3 or more' ELSE n::text END AS classes, count(*)::int AS patients FROM k GROUP BY 1 ORDER BY 1`),
+        S('regimen', 'No drug, monotherapy or combination (2 or more classes ever recorded, not necessarily at the same time)', q => `${head(q)}${perPatient}\n    SELECT CASE WHEN n = 0 THEN 'no drug' WHEN n = 1 THEN 'monotherapy' ELSE 'combination' END AS regimen, count(*)::int AS patients FROM k GROUP BY 1 ORDER BY min(n)`)
+      ];
+      if (d) {
+        const first = ',\n    f AS (SELECT DISTINCT ON (patient_id) patient_id, cls, first_date FROM pc ORDER BY patient_id, first_date, ord)';
+        out.push(
+          S('first_class', 'First drug class started (a tie on the same day goes to the class listed first in the profile)', q => `${head(q)}${first}\n    SELECT cls AS first_drug_class, count(*)::int AS patients FROM f GROUP BY cls ORDER BY count(*) DESC, cls`),
+          S('days_to_first_drug', 'Days from diagnosis to the first drug (patients who started on or after the diagnosis date; earlier starts are counted separately)', q => `${head(q)}${first}\n    SELECT count(*)::int AS patients_with_drug, count(*) FILTER (WHERE days < 0)::int AS started_before_diagnosis, round((avg(days) FILTER (WHERE days >= 0))::numeric, 1)::float8 AS mean_days, (percentile_cont(0.5) WITHIN GROUP (ORDER BY days::float8) FILTER (WHERE days >= 0))::float8 AS median_days FROM (SELECT f.first_date - c.index_date AS days FROM f JOIN dcohort c USING (patient_id)) x`)
+        );
+      }
+      out.push(thresholdsSection(S, p, c0));
+      return out;
+    };
+    return {
+      title: `${p.title}: treatment`,
+      description: `Drug treatment in ${p.title} by the profile's drug classes: patients per class, number of classes per patient, and no drug / monotherapy / combination. A class counts when a coded prescription record exists (not that the patient is on it today), so combination means 2 or more classes ever recorded. V2 uses any record. V4 cuts at the as-of date and adds the first class started and days from diagnosis to the first drug. Demo thresholds, clinician review needed.`,
+      v3: sec('v2'), v4: sec('v4')
+    };
   }
 };
 
@@ -504,7 +533,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const FS = (name, title, sql) => ({ name, title, sql });
   const defs = [];
   const idsReg = register({ def: a => defs.push(a), S: FS }, real);
-  ok([...idsReg].sort().join() === 'dm2_control,dm2_htn_overview,dm2_overview,htn_control,htn_overview', 'register ids: ' + idsReg.join());
+  ok([...idsReg].sort().join() === 'dm2_control,dm2_htn_overview,dm2_overview,dm2_treatment,htn_control,htn_overview,htn_treatment', 'register ids: ' + idsReg.join());
   const byId = Object.fromEntries(defs.map(d => [d.id, d]));
   ok(byId.dm2_overview.category === 'Disease: Type 2 diabetes' && byId.htn_overview.category === 'Disease: Hypertension' && byId.dm2_htn_overview.category === 'Disease: DM2 + HTN', 'categories (DM-2)');
   ok(byId.dm2_control.category === 'Disease: Type 2 diabetes' && byId.htn_control.category === 'Disease: Hypertension' && !byId.dm2_htn_control, 'control: dm2 and htn only (combined profile lists no control)');
@@ -554,6 +583,15 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const vbad = (mut, frag) => { const z = JSON.parse(JSON.stringify(real.get('dm2'))); delete z.resolved; mut(z); const r = validateProfile(z); ok(!r.ok && r.errors.some(e => e.includes(frag)), `validate: expected \"${frag}\", got ${JSON.stringify(r.errors)}`); };
   vbad(z => { z.control.bandThresholds = ['hba1cBand1']; }, 'one threshold name fewer');
   vbad(z => { z.control.bandThresholds = ['hba1cBand1', 'hba1cBand2', 'nope']; }, 'one threshold name fewer');
+  // C3: treatment analytic
+  ok(byId.dm2_treatment.category === 'Disease: Type 2 diabetes' && byId.htn_treatment.category === 'Disease: Hypertension' && !byId.dm2_htn_treatment, 'treatment: dm2 and htn only');
+  const t2 = run(byId.dm2_treatment, 'v3'), t4 = run(byId.dm2_treatment, 'v4'), th4 = run(byId.htn_treatment, 'v4');
+  ok(t2.secs.map(x => x.name).join() === 'by_class,classes_per_patient,regimen,thresholds', 'treatment V2 sections: ' + t2.secs.map(x => x.name));
+  ok(t4.secs.map(x => x.name).join() === 'by_class,classes_per_patient,regimen,first_class,days_to_first_drug,thresholds', 'treatment V4 sections: ' + t4.secs.map(x => x.name));
+  ok(['861007', '310488', '665033', '1545653', '1551291', '311041', '617310', '314077', '979492'].every(c => t2.q.params.includes(c)), 'treatment uses every dm2 drug class code');
+  ok(t2.sqls[0].includes('rx_metformin AS (SELECT DISTINCT patient_id') && !t2.sqls[0].includes('prescribed_date'), 'treatment V2 uses no dates');
+  ok(t4.sqls[0].includes('prescribed_date::date <= (SELECT d FROM ref)') && t4.sqls[4].includes('first_date - c.index_date'), 'treatment V4 is cut at the as-of date and uses the index date');
+  ok(th4.q.params.includes('197361') && th4.q.params.includes('310798') && !th4.q.params.includes('861007'), 'htn treatment uses htn drug class codes only');
   const none = []; register({ def: a => none.push(a), S: FS }, new Map([['x', { ...base(), key: 'x', analytics: ['care_gaps'] }]]));
   ok(none.length === 0, 'analytics without a builder are skipped for now');
   console.log(`disease-module selftest: ${n} checks passed`);
