@@ -35,7 +35,7 @@ Shortcuts: `npm test` runs the self-tests of `population.js` and of every sectio
 ## Disease modules
 Prototype with **demo thresholds** (clinician review needed); not for clinical use.
 
-- **What you get:** catalog analytics for type 2 diabetes (overview, control, treatment, monitoring, safety, complications, care gaps), hypertension (the same without complications) and both together (overview, overlap), in V2 to V5. Care gaps list patient ids in the drill-down.
+- **What you get:** catalog analytics for type 2 diabetes (overview, control, treatment, monitoring, safety, complications, care gaps), hypertension (the same without complications) and both together (overview, overlap), in V2 to V5; control and treatment of the single diseases also in V1 (text). Care gaps list patient ids in the drill-down.
 - **Synthetic data:** tick *Disease modules (type 2 diabetes and hypertension)* in the generator form, or send `disease: true` (or `'dm2,htn'`) to `POST /api/synthetic/generate`. Off by default.
 - **Run a playbook:** import a batch, open the Dashboard, pick the `dm2`, `htn` or `dm2-htn` playbook and run it.
 - **Add a disease:** `docs/HOW_TO_ADD_A_DISEASE.md`.

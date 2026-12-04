@@ -3055,7 +3055,7 @@ const METHOD_INFO = {
 };
 
 const EXT = __s.analyticsExt({ def, P, S, Q, T, pct, num, validDate, codesOf, bandCase, RACE, ETHN, ombPath, hitsSql, conceptCte, entriesOf, customOr, TXT, label }) || {};
-require('./disease-module').register({ def, S });   // disease modules (disease-modules/*.json): one overview per profile, more in later tasks
+require('./disease-module').register({ def, S, TXT, POS, NEG });   // disease modules (disease-modules/*.json): one overview per profile, more in later tasks
 
 // ---------------------------------------------------------------- engine
 function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z0-9]/g, '_').replace(/^_+|_+$/g, '') } = {}) {

@@ -15,8 +15,8 @@
     "icd10Pattern": "I1%"
   },
   "labs": [
-    { "name": "sbp", "loinc": "8480-6", "unit": "mm[Hg]" },
-    { "name": "dbp", "loinc": "8462-4", "unit": "mm[Hg]" },
+    { "name": "sbp", "loinc": "8480-6", "unit": "mm[Hg]", "terms": ["systolic blood pressure", "systolic bp", "sbp"] },
+    { "name": "dbp", "loinc": "8462-4", "unit": "mm[Hg]", "terms": ["diastolic blood pressure", "diastolic bp", "dbp"] },
     { "name": "potassium", "loinc": "2823-3", "unit": "mmol/L" },
     { "name": "creatinine", "loinc": "38483-4", "unit": "mg/dL" },
     { "name": "egfr", "loinc": "33914-3", "unit": "mL/min/{1.73_m2}" }

@@ -10,13 +10,14 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. All thres
 
 ## PROGRESS SNAPSHOT (Claude updates this at the end of every task)
 
-- Last task delivered: S5 (2026-12-04), tests run and passing
-- Next task: F4, then G1; optional E4 and F5
+- Last task delivered: E4 and F5 (2026-12-04), not tested yet
+- Next task: run tests for E4 and F5, then F4, G1
 - Base commit of the repo when work started: 228083dcae7666806eb6597b39d602c52c5f423d (C1 session base: ccf779f4132a26247711c3090061c29ad953270d)
 - Open questions for the owner: none
 
 ## PROGRESS LOG (newest first, one line per delivered task)
 
+- 2026-12-04 E4 + F5 DONE (owner asked for both): E4: `dashDiseaseHtml` in `index.html` shows a "Disease summary" strip (patients, % at goal, % with a care gap; DM2+HTN: patients, both at goal) from results already run. F5: text mode V1 for `dm2_control`, `htn_control`, `dm2_treatment`, `htn_treatment`: condition, drugs and labs found by profile terms (`TXT`, `POS`, `NEG` passed by the hook line in `analytics.js`); a V1 result is the mean of all values; added `terms` to the hba1c, sbp and dbp labs (validator and template updated); `disease-e2e-check.js` also runs the V1 analytics. node --check passed; no tests run. Session base commit 8ec0148.
 - 2026-12-04 S5 DONE: tests run. FIXED in `synthetic-disease.js`: (1) added eGFR, LDL, HbA1c and creatinine results had values of 1 to 2 (now ranges in `TYPICAL`; a lab with no range is not generated); (2) ACEi + ARB together was created by accident, both by the missing-class step (also across dm2 and htn) and by planting lab rules (now only the plain story or the dual RAAS rule creates it); added eGFR, LDL and creatinine attendance rates. 2 new selftest checks. FIXED in `disease-module.js`: selftest expected 14 analytics (15 exist); care-gap drill-down SQL now ordered by gap (the PGlite check depended on row order). Results, 1500 patients seed 7: metformin below eGFR stop line 42 to 22 patients, dual RAAS 63 to 21. Passing: `npm test`, `check:disease` (87), `check:disease:e2e` (15 analytics). LEFT AS IS: dm2 at goal about 24% and htn 27% come mainly from the plain story in `synthetic.js` (R2). Seeds used with `disease: true` give a different bundle than before. Not tested: browser UI, real PostgreSQL.
 - 2026-12-04 S6 + F2 + F3 DONE: `package.json` test script includes `node synthetic-disease.js --selftest`; README Files rows and a "Disease modules" section; CHANGES entry; new `docs/HOW_TO_ADD_A_DISEASE.md`. Done before S4 was run (owner asked). S5 not started: it depends on the S4 results. package.json load checked; tests not run. Session base commit 4e92817 (S4).
 - 2026-12-04 S4 DONE: new `disease-e2e-check.js` and script `check:disease:e2e`: 1500 synthetic patients (seed 7, `disease: true`) loaded into in-memory `fhir_*_e2e` tables (copy of the import route's extraction, not the route), all disease analytics run in V2 and V4 through `createEngine`; fails on zero sections or listed rows; compares overview denominators, by_class and complication prevalence with counts from the bundle, and requires dm2 V4 inertia patients. node --check passed; the check itself has NOT been run, so some failures may be the script's own. Session base commit e3182f7 (S3).
@@ -179,7 +180,7 @@ Each analytic returns small sections via `S(...)`, in V2 and V4, with the "Thres
 | E1 | C2 | `index.html`: add three playbooks to `DASH_PLAYBOOKS` (`dm2`, `htn`, `dm2-htn`) listing that disease's analytic ids. Find the array with `grep -n DASH_PLAYBOOKS`. Playbooks are built from the catalog, so ids must match C1 to C8 (ids of not-yet-built analytics are skipped by the existing code; verify that, else add only built ids). | `index.html` (about 6 lines) | XS | DONE 2026-12-04 |
 | E2 | E1 | `index.html`: make the dashboard group list include category `Disease: *` as one group "Disease modules" (grep `key: 'quality'` for the pattern). | `index.html` (about 10 lines) | XS | DONE 2026-12-04 |
 | E3 | E2 | Check that Output tab, drill-down panel, session save and export work for a disease analytic. Fix only what breaks. Report in 5 lines. | `index.html` if needed | S | DONE 2026-12-04 |
-| E4 | E3 | OPTIONAL: a small "Disease summary" strip on the dashboard (denominator, % at goal, % with a care gap) read from the already-run analytics, no new query. | `index.html` | S | OPTIONAL |
+| E4 | E3 | OPTIONAL: a small "Disease summary" strip on the dashboard (denominator, % at goal, % with a care gap) read from the already-run analytics, no new query. | `index.html` | S | DONE 2026-12-04 |
 
 ## PHASE F: Hardening and docs
 
@@ -189,7 +190,7 @@ Each analytic returns small sections via `S(...)`, in V2 and V4, with the "Thres
 | F2 | F1 | README: add `disease-module.js`, `disease-modules/` and `disease-sql-check.js` to the Files table; add a short "Disease modules" section (what you get, how to run a playbook). `CHANGES.md`: one entry. | `README.md`, `CHANGES.md` | XS | DONE 2026-12-04 |
 | F3 | F2 | `docs/HOW_TO_ADD_A_DISEASE.md`: step list (copy `_template.json`, fill codes, validate, restart, run playbook), a review checklist for clinicians, the rule that thresholds are demo until reviewed. | `docs/HOW_TO_ADD_A_DISEASE.md` | XS | DONE 2026-12-04 |
 | F4 | F3 | Proof of the pattern: add `disease-modules/ckd.json` (data only). Success means it appears in the catalog with **no code change**. If code had to change, record why in the LOG and fix the builder. | `disease-modules/ckd.json` | S | TODO |
-| F5 | C9 | OPTIONAL: V1 (text) mode for control and treatment, using the profile's text terms. Add `v1` and drop `only` for those analytics. | `disease-module.js` | M | OPTIONAL |
+| F5 | C9 | OPTIONAL: V1 (text) mode for control and treatment, using the profile's text terms. Add `v1` and drop `only` for those analytics. | `disease-module.js` | M | DONE 2026-12-04 |
 | G1 | C9 | Docs only: a parity table of cohort analytic vs case analytic (same profile codes? same thresholds? what differs). Input for the later marketplace work. | `docs/CASE_COHORT_PARITY.md` | XS | TODO |
 
 ---

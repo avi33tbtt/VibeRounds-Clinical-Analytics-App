@@ -12,7 +12,7 @@
     "icd10Pattern": "X00%"
   },
   "labs": [
-    { "name": "examplelab", "loinc": "4548-4", "unit": "%" }
+    { "name": "examplelab", "loinc": "4548-4", "unit": "%", "terms": ["example lab"] }
   ],
   "drugClasses": [
     { "name": "exampledrug", "rxnorm": ["000000"], "terms": ["exampledrug"] }

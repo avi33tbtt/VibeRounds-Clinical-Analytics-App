@@ -103,7 +103,9 @@ async function main() {
   const problems = [];
   const same = (what, got, want) => { if (Number(got) !== want) problems.push(`${what}: analytic ${got}, bundle ${want}`); };
 
-  for (const id of ids) for (const mode of ['v2', 'v4']) {
+  const textIds = ids.filter(id => /^(dm2|htn)_(control|treatment)$/.test(id));
+  const runs = [...ids.flatMap(id => [[id, 'v2'], [id, 'v4']]), ...textIds.map(id => [id, 'v1'])];
+  for (const [id, mode] of runs) {
     const label = `${id} ${mode}`;
     let res;
     try { res = await engine.run({ id, mode, batchId: B, useCohort: false, asOf: END }); }
@@ -112,7 +114,8 @@ async function main() {
     checkSections(label, res.sections, problems);
     const p = [...profiles.values()].find(x => id.startsWith(x.key.replace(/-/g, '_') + '_') && dm.BUILDERS[id.slice(x.key.length + 1)]);
     const want = p && expected[`${p.key}:${mode}`];
-    if (!want) problems.push(`${label}: no profile found for this id`);
+    if (mode === 'v1') { /* text mode: only the zero checks above (text and codes need not agree) */ }
+    else if (!want) problems.push(`${label}: no profile found for this id`);
     else {
       const sec = n => (res.sections.find(s => s.name === n) || { rows: [] }).rows;
       const topic = id.slice(p.key.length + 1);
@@ -128,7 +131,7 @@ async function main() {
   }
   await db.close();
   if (problems.length) { console.error(`\n${problems.length} problem(s):\n- ${problems.join('\n- ')}`); process.exit(1); }
-  console.log(`disease end-to-end check passed (${ids.length} analytics, V2 and V4)`);
+  console.log(`disease end-to-end check passed (${ids.length} analytics in V2 and V4, ${textIds.length} in V1)`);
 }
 
 main().catch(e => { console.error(e); process.exit(1); });

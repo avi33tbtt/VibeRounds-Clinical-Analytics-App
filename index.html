@@ -9099,6 +9099,26 @@ function dashScoreHtml(run) {
     return `<h3 class="db-score-h">Executive scorecard</h3><div class="db-score">${tiles.join('')}</div><div class="db-note">Latest year in the data may be partial; arrows compare with the prior year and show direction only (no external targets are applied). An amber edge flags a small denominator or a care gap of 25% or more.</div>`;
 }
 
+// ---- disease summary strip (task E4): read from the disease analytics already in this run, no new query ----
+function dashDiseaseHtml(run) {
+    const rows = [['Type 2 diabetes', 'dm2'], ['Hypertension', 'htn'], ['DM2 + HTN', 'dm2_htn']].map(([title, k]) => {
+        const first = (topic, name) => { const s = dashSec(run, `${k}_${topic}`, name); return s && s.rows.length ? s.rows[0] : null; };
+        const mode = topic => { const r = run.results.find(x => x.success && x.id === `${k}_${topic}`); return r ? String(r.mode || '').toUpperCase() : ''; };
+        const tile = (label, value, sub) => `<div class="db-sc"><div class="l">${escapeHtml(label)}</div><div class="v">${value}</div><div class="s">${escapeHtml(sub)}</div></div>`;
+        const tiles = [];
+        const den = first('overview', 'denominator');
+        if (den) tiles.push(tile(`${title}: patients`, dashFmt(den.patients), mode('overview')));
+        const goal = first('control', 'at_goal');
+        if (goal) tiles.push(tile(`${title}: at goal`, dashFmt(goal.pct_at_goal, 'pct'), `${mode('control')}: ${dashFmt(goal.at_goal)} of ${dashFmt(goal.with_result)} with a result`));
+        const ov = dashSec(run, `${k}_overlap`, 'control'), both = ov && ov.rows.find(r => r.measure === 'Both at goal');
+        if (both) tiles.push(tile(`${title}: both at goal`, dashFmt(both.pct_of_cohort, 'pct'), `${mode('overlap')}: ${dashFmt(both.patients)} patients`));
+        const gap = first('care_gaps', 'any_gap');
+        if (gap) tiles.push(tile(`${title}: with a care gap`, dashFmt(gap.pct_of_cohort, 'pct'), `${mode('care_gaps')}: ${dashFmt(gap.patients_with_a_gap)} of ${dashFmt(gap.cohort)} patients`));
+        return tiles.join('');
+    }).join('');
+    return rows ? `<h3 class="db-score-h">Disease summary</h3><div class="db-score">${rows}</div><div class="db-note">Demo thresholds, clinician review needed.</div>` : '';
+}
+
 // ---- Step 4: rendering ----
 function dashSectionHtml(s) {
     const rows = s.rows || [], cols = s.columns || [];
@@ -9159,7 +9179,7 @@ function dashRender() {
         kpi(`${ok.length}`, `Analytics with results${run.cancelled ? ' (cancelled run)' : ''}`) +
         kpi(`${empty.length + failed.length + run.notAvail.length}`, 'No data, failed or not available') +
         kpi(`${(run.ms / 1000).toFixed(1)} s`, `Run time · ${run.choice === 'best' ? 'best available' : run.choice.toUpperCase()}${run.playbook && !/^Full/.test(run.playbook) ? ' · ' + run.playbook : ''}`);
-    dashEl('dbScore').innerHTML = dashScoreHtml(run);
+    dashEl('dbScore').innerHTML = dashDiseaseHtml(run) + dashScoreHtml(run);
     // group by clinical domain, in the fixed review order; inside a domain keep the order listed above
     const domains = [...DASH_DOMAINS, DASH_OTHER].map(d => ({ d, items: ok.filter(x => dashDomainOf(x.r.id) === d).sort((p, q) => d.ids.indexOf(p.r.id) - d.ids.indexOf(q.r.id)) })).filter(x => x.items.length);
     const head = d => `<div class="db-domain-head"><h3>${escapeHtml(d.title)}</h3>${d.q ? `<div class="q">${escapeHtml(d.q)}</div>` : ''}<button class="btn-secondary db-ins-btn" style="margin-top:6px;" onclick="event.preventDefault(); event.stopPropagation(); dashInsDomain('${escapeHtml(d.key)}', this)" title="Sends the result tables of this domain to the AI model (OpenRouter)">✨ Insights on this domain (AI)</button></div>`;

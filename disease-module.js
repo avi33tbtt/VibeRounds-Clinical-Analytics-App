@@ -100,7 +100,8 @@ function validateProfile(p) {
   }
   const labNames = new Set(), classNames = new Set();
   checkArr(p, 'labs', errors, (l, w) => {
-    unknownKeys(l, ['name', 'loinc', 'unit'], w, errors);
+    unknownKeys(l, ['name', 'loinc', 'unit', 'terms'], w, errors);
+    if (l.terms !== undefined && (!Array.isArray(l.terms) || l.terms.some(t => !nonEmpty(t)))) errors.push(`${w}: terms must be an array of words`);
     if (!nonEmpty(l.name)) errors.push(`${w}: name is missing`); else labNames.add(l.name);
     if (!nonEmpty(l.loinc)) errors.push(`${w}: loinc code is missing`);
     else if (!LOINC_RANGE[l.loinc]) errors.push(`${w}: no plausible range known for LOINC ${l.loinc}`);
@@ -209,6 +210,14 @@ const partsOf = p => p.resolved || [p];                       // a combined prof
 const dated = mode => mode === 'v4' || mode === 'v5';
 const cutDate = col => `${col} IS NOT NULL AND ${col}::date <= (SELECT d FROM ref)`;   // q kept for symmetry
 
+// Text mode (V1, task F5): analytics.js passes its text helpers to register (TXT = text expression per view, POS / NEG = regex builders).
+let text = null;
+function textMatch(view, terms, q, what) {
+  if (!text) throw new Error('disease-module: text mode needs the TXT, POS and NEG helpers');
+  if (!terms || !terms.length) throw new Error(`disease-module: ${what} has no text terms`);
+  return `(${text.TXT[view]} ~* ${q.add(text.POS(terms), 'text')} AND ${text.TXT[view]} !~* ${q.add(text.NEG(terms), 'text')})`;
+}
+
 // SNOMED (and other) codes match exactly; ICD10 codes in a profile are prefixes ("E11.3" matches E11.3x).
 function codeMatch(codes, q, col = 'code') {
   const exact = codes.filter(c => c.system !== 'ICD10').map(c => c.code);
@@ -223,7 +232,7 @@ function codeMatch(codes, q, col = 'code') {
 // V4 counts only dated diagnoses (undated ones are left out). A combined profile needs every included disease;
 // its index_date is the latest of their index dates (the day the patient first had both).
 function cohortCte(profile, mode, q) {
-  const one = (p, name) => `${name} AS (SELECT patient_id${dated(mode) ? ', MIN(onset_date::date) AS index_date' : ''} FROM dx WHERE ${codeMatch(p.condition.codes, q)}${dated(mode) ? ` AND ${cutDate('onset_date')}` : ''} GROUP BY patient_id)`;
+  const one = (p, name) => `${name} AS (SELECT patient_id${dated(mode) ? ', MIN(onset_date::date) AS index_date' : ''} FROM dx WHERE ${mode === 'v1' ? textMatch('dx', p.condition.terms, q, `condition of "${p.key}"`) : codeMatch(p.condition.codes, q)}${dated(mode) ? ` AND ${cutDate('onset_date')}` : ''} GROUP BY patient_id)`;
   if (!profile.resolved) return one(profile, 'dcohort');
   const names = profile.resolved.map(p => `dc_${idOf(p.key)}`);
   const ctes = profile.resolved.map((p, i) => one(p, names[i]));
@@ -235,7 +244,7 @@ function cohortCte(profile, mode, q) {
 const labOf = (profile, name) => partsOf(profile).flatMap(p => p.labs || []).find(l => l.name === name);
 const classOf = (profile, name) => {
   const found = partsOf(profile).flatMap(p => p.drugClasses || []).filter(d => d.name === name);
-  return found.length ? { name, rxnorm: [...new Set(found.flatMap(d => d.rxnorm))] } : null;
+  return found.length ? { name, rxnorm: [...new Set(found.flatMap(d => d.rxnorm))], terms: [...new Set(found.flatMap(d => d.terms || []))] } : null;
 };
 
 // Latest result per cohort patient for one profile lab. CTE name: lab_<name>. Columns: patient_id, v, d.
@@ -244,6 +253,7 @@ const classOf = (profile, name) => {
 function latestLab(profile, labName, mode, q) {
   const l = labOf(profile, labName);
   if (!l) throw new Error(`disease-module: profile "${profile.key}" has no lab "${labName}"`);
+  if (mode === 'v1') return `lab_${ident(labName)} AS (SELECT patient_id, avg(value)::float8 AS v FROM ob WHERE value IS NOT NULL AND patient_id IN (SELECT patient_id FROM dcohort) AND ${textMatch('ob', l.terms, q, `lab "${labName}"`)} GROUP BY patient_id)`;   // no dates in text mode: the mean of all results
   return `lab_${ident(labName)} AS (SELECT DISTINCT ON (patient_id) patient_id, value::float8 AS v, effective_date::date AS d FROM ob WHERE value IS NOT NULL AND patient_id IN (SELECT patient_id FROM dcohort) AND code = ${q.add(l.loinc, 'text')}${dated(mode) ? ` AND ${cutDate('effective_date')}` : ''} ORDER BY patient_id, effective_date DESC NULLS LAST)`;
 }
 
@@ -251,8 +261,8 @@ function latestLab(profile, labName, mode, q) {
 function drugUse(profile, className, mode, q) {
   const d = classOf(profile, className);
   if (!d) throw new Error(`disease-module: profile "${profile.key}" has no drug class "${className}"`);
-  const codes = d.rxnorm.map(c => q.add(c, 'text')).join(', ');
-  const where = `code IN (${codes}) AND patient_id IN (SELECT patient_id FROM dcohort)`;
+  const match = mode === 'v1' ? textMatch('rx', d.terms, q, `drug class "${className}"`) : `code IN (${d.rxnorm.map(c => q.add(c, 'text')).join(', ')})`;
+  const where = `${match} AND patient_id IN (SELECT patient_id FROM dcohort)`;
   return dated(mode)
     ? `rx_${ident(className)} AS (SELECT patient_id, MIN(prescribed_date::date) AS first_date, MAX(prescribed_date::date) AS last_date, COUNT(*)::int AS n FROM rx WHERE ${where} AND ${cutDate('prescribed_date')} GROUP BY patient_id)`
     : `rx_${ident(className)} AS (SELECT DISTINCT patient_id FROM rx WHERE ${where})`;
@@ -316,6 +326,10 @@ const classParam = (names, label) => names.length > 1 ? [{ name: 'drugClass', la
 const DEMO_SENTENCE = ' Demo thresholds, clinician review needed.';
 const METHOD_NOTE = ' Modes: V2 uses coded records and no dates (V3 runs the same query); V4 uses coded records with dates, cut at the as-of date (V5 runs the same query); text mode (V1) is not offered.' + DEMO_SENTENCE;
 
+// True when the condition and every named drug class and lab have text terms (needed for text mode).
+const hasTerms = (p, classes, labs) => partsOf(p).every(x => (x.condition.terms || []).length) && classes.every(n => (classOf(p, n).terms || []).length) && labs.every(n => (labOf(p, n).terms || []).length);
+const TEXT_NOTE = ' Modes: V1 finds the condition, drugs and results in text (no codes, no dates; simple negations only, so a term such as "diabetes" also matches other types; a result is the mean of all values); V2 uses coded records and no dates (V3 runs the same query); V4 uses coded records with dates, cut at the as-of date (V5 runs the same query).' + DEMO_SENTENCE;
+
 const BUILDERS = {
   overview(S, p) {
     const comps = partsOf(p).flatMap(x => x.complications || []);
@@ -356,11 +370,11 @@ const BUILDERS = {
     const sec = mode => (a, c0) => {
       const d = dated(mode);
       const out = [
-        S('bands', `Patients by ${l1} band (latest result${d ? ' up to the as-of date' : ''})`, q => {
+        S('bands', `Patients by ${l1} band (${mode === 'v1' ? 'mean of all results, found in text' : `latest result${d ? ' up to the as-of date' : ''}`})`, q => {
           const cases = sp.edges.map((e, i) => `WHEN v < ${q.add(e, 'float8')} THEN ${i}`).join(' ');
           return `${head(mode, q, c0)}\n    SELECT band, patients FROM (\n      SELECT band_no AS ord, (ARRAY[${c.bands.map(b => q.add(b, 'text')).join(', ')}]::text[])[band_no + 1] AS band, count(*)::int AS patients FROM (SELECT CASE ${cases} ELSE ${sp.edges.length} END AS band_no FROM ${A}) x GROUP BY band_no\n      UNION ALL SELECT 999, 'no result', count(*)::int FROM dcohort WHERE patient_id NOT IN (SELECT patient_id FROM ${A})) t WHERE patients > 0 ORDER BY ord`;
         }),
-        S('at_goal', `Patients at goal${l2 ? ' (both readings)' : ''} (latest result${d ? ' up to the as-of date' : ''})`, q => `${head(mode, q, c0)}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, count(*)::int AS with_result, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})`, 'count(*)')} AS pct_at_goal FROM ${join()}`)
+        S('at_goal', `Patients at goal${l2 ? ' (both readings)' : ''} (${mode === 'v1' ? 'mean of all results, found in text' : `latest result${d ? ' up to the as-of date' : ''}`})`, q => `${head(mode, q, c0)}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, count(*)::int AS with_result, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})`, 'count(*)')} AS pct_at_goal FROM ${join()}`)
       ];
       if (d) {
         const win = q => `(SELECT d FROM ref) - (${q.add(CONTROL_MONTHS, 'int')} * INTERVAL '1 month')`;
@@ -376,6 +390,7 @@ const BUILDERS = {
     return {
       title: `${p.title}: control`,
       description: `How well ${p.title} is controlled, from the latest ${l1}${l2 ? ` and ${l2}` : ''} result of each patient: bands (by ${l1}), the share at goal${l2 ? ' (both readings must be at goal; a missing second reading counts as not at goal)' : ''}, and patients with no result. V2 uses the latest dated result with no date cut. V4 cuts at the as-of date and adds results in the last ${CONTROL_MONTHS} months, control rate by year and days between tests. Goals and band edges come from the profile (demo, clinician review needed).`,
+      v1: text && hasTerms(p, [], [c.lab, c.lab2].filter(Boolean)) ? sec('v1') : undefined,
       v3: sec('v2'), v4: sec('v4')
     };
   },
@@ -408,6 +423,7 @@ const BUILDERS = {
       title: `${p.title}: treatment`,
       params: classParam(classes.map(k => k.name), 'Drug class (by-class table shows only this class)'),
       description: `Drug treatment in ${p.title} by the profile's drug classes: patients per class, number of classes per patient, and no drug / monotherapy / combination. A class counts when a coded prescription record exists (not that the patient is on it today), so combination means 2 or more classes ever recorded. V2 uses any record. V4 cuts at the as-of date and adds the first class started and days from diagnosis to the first drug. Demo thresholds, clinician review needed.`,
+      v1: text && hasTerms(p, classes.map(k => k.name), []) ? sec('v1') : undefined,
       v3: sec('v2'), v4: sec('v4')
     };
   },
@@ -613,6 +629,7 @@ const BUILDERS = {
 
 // h = { def, S } from analytics.js (rule R4: this file never requires analytics.js). Throws at startup on a bad profile file (DM-5).
 function register(h, profiles = loadProfiles()) {
+  text = h.TXT && h.POS && h.NEG ? { TXT: h.TXT, POS: h.POS, NEG: h.NEG } : null;
   const ids = [];
   for (const p of profiles.values()) {
     for (const name of p.analytics || []) {
@@ -621,7 +638,7 @@ function register(h, profiles = loadProfiles()) {
       const b = build(h.S, p);
       if (!b) continue;                           // this profile has nothing for it (for example no control section)
       const id = `${idOf(p.key)}_${name}`;
-      h.def({ id, category: `Disease: ${p.title}`, title: b.title, description: (b.description.endsWith(DEMO_SENTENCE) ? b.description.slice(0, -DEMO_SENTENCE.length) : b.description) + METHOD_NOTE, params: b.params || [], only: ['v2', 'v3', 'v4', 'v5'], v3: b.v3, v4: b.v4 });
+      h.def({ id, category: `Disease: ${p.title}`, title: b.title, description: (b.description.endsWith(DEMO_SENTENCE) ? b.description.slice(0, -DEMO_SENTENCE.length) : b.description) + (b.v1 ? TEXT_NOTE : METHOD_NOTE), params: b.params || [], ...(b.v1 ? { v1: b.v1 } : { only: ['v2', 'v3', 'v4', 'v5'] }), v3: b.v3, v4: b.v4 });
       ids.push(id);
     }
   }

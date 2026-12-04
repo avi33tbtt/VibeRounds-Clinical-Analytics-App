@@ -11,7 +11,7 @@
     "icd10Pattern": "E11%"
   },
   "labs": [
-    { "name": "hba1c", "loinc": "4548-4", "unit": "%" },
+    { "name": "hba1c", "loinc": "4548-4", "unit": "%", "terms": ["hba1c", "a1c", "glycated hemoglobin", "hemoglobin a1c"] },
     { "name": "egfr", "loinc": "33914-3", "unit": "mL/min/{1.73_m2}" },
     { "name": "uacr", "loinc": "9318-7", "unit": "mg/g" },
     { "name": "ldl", "loinc": "18262-6", "unit": "mg/dL" }
