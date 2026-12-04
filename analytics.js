@@ -3461,8 +3461,8 @@ function register(app, pool, helpers = {}) {
   require('./evidence').patientExplorer(app, readPool, engine, { fail });                              // patient data explorer: GET /api/explorer/patients, /api/explorer/patient
 
   app.post('/api/synthetic/generate', async (req, res) => {
-    try { const { count, seed, years, endDate, messy, inpatient, enrich, uncoded } = req.body || {};
-      const out = generateBundle({ count, seed: seed ?? Date.now() % 100000, years, messy, inpatient, enrich, uncoded, endDate: endDate || new Date().toISOString().slice(0, 10) }); res.json({ success: true, ...out }); }
+    try { const { count, seed, years, endDate, messy, inpatient, enrich, uncoded, disease } = req.body || {};
+      const out = generateBundle({ count, seed: seed ?? Date.now() % 100000, years, messy, inpatient, enrich, uncoded, disease, endDate: endDate || new Date().toISOString().slice(0, 10) }); res.json({ success: true, ...out }); }
     catch (err) { fail(res, 'Synthetic data generation', err); }
   });
 }

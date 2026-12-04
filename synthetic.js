@@ -699,6 +699,9 @@ function generateBundle(opts = {}) {
   const enrich = o.enrich === true || /^(1|true|on|yes)$/i.test(String(o.enrich));
   const enrichInfo = enrich ? addEnrichment(entries, rng2, { end, years: o.years, stats }) : null;
 
+  // Disease modules (off by default): adds the drug classes, labs, exams and complications that the disease profiles list and the story above never creates (synthetic-disease.js).
+  const diseaseInfo = o.disease && o.disease !== 'false' && o.disease !== '0' ? require('./synthetic-disease').addDiseaseData(entries, rng2, { end, years: o.years, stats, only: o.disease }) : null;
+
   // Inpatient detail (off by default; own random streams per encounter, applied before messy so messy can still corrupt it).
   const inpatient = o.inpatient === true || /^(1|true|on|yes)$/i.test(String(o.inpatient));
   const inpatientInfo = inpatient ? addInpatientDetail(entries, rng2, { end, seed: o.seed, stats }) : null;
@@ -713,7 +716,7 @@ function generateBundle(opts = {}) {
 
   return {
     bundle: { resourceType: 'Bundle', type: 'collection', meta: { tag: [{ code: 'synthetic', display: 'Synthetic data - not real patients' }] }, entry: entries },
-    summary: { ...stats, resources: entries.length, seed: o.seed, years: o.years, endDate: isoDate(end), ...(enrich ? { enrich: enrichInfo } : {}), ...(inpatient ? { inpatient: inpatientInfo } : {}), ...(messy ? { messy: messyInfo } : {}), ...(uncodedInfo ? { uncoded: uncodedInfo } : {}) },
+    summary: { ...stats, resources: entries.length, seed: o.seed, years: o.years, endDate: isoDate(end), ...(enrich ? { enrich: enrichInfo } : {}), ...(inpatient ? { inpatient: inpatientInfo } : {}), ...(diseaseInfo ? { disease: diseaseInfo } : {}), ...(messy ? { messy: messyInfo } : {}), ...(uncodedInfo ? { uncoded: uncodedInfo } : {}) },
   };
 }
 

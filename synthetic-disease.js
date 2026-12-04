@@ -1,0 +1,189 @@
+// Synthetic data for the disease modules (disease-modules/*.json), added on top of what synthetic.js already generates.
+//
+// synthetic.js already gives diabetes and hypertension patients metformin, insulin, a statin, ACE inhibitors, ARBs, calcium channel
+// blockers, HbA1c, eGFR, LDL, creatinine and blood pressure. It never produces the other drug classes, UACR, potassium, retinal and
+// foot exams, retinopathy or neuropathy, so the disease analytics (dm2_*, htn_*) would show zeros for them. This module fills those gaps.
+//
+// How it works: it reads the profiles (codes, drug classes, labs, monitoring items, complications) and, for every patient who already has
+// the profile's condition, adds what is missing. Adding a disease means adding a profile; only the RATES table below is generator tuning.
+// Off by default (option `disease`), own random streams per patient (`rng2`), so an existing seed without the option gives the same bundle.
+//
+//   generateBundle({ ..., disease: true })        all profiles with a condition
+//   generateBundle({ ..., disease: 'dm2,htn' })   only those keys
+//
+// Synthetic data only. Rates are demo values to give the analytics something to find, not epidemiology.
+'use strict';
+const DAY = 86400000, YEAR = 365.25 * DAY;
+const RXNORM = 'http://www.nlm.nih.gov/research/umls/rxnorm', LOINC = 'http://loinc.org', SNOMED = 'http://snomed.info/sct';
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+
+// Generator tuning. Chance that a patient with the condition gets a drug class (when no record of it exists yet), and the
+// complication rates. Keyed by profile key, then by the name used in the profile. Unlisted names use DEFAULT_RATE.
+const DEFAULT_RATE = 0.1;
+const RATES = {
+  dm2: {
+    drug: { sulfonylurea: 0.18, dpp4: 0.15, sglt2i: 0.20, glp1ra: 0.10 },
+    complication: { Retinopathy: 0.12, Neuropathy: 0.15 },
+    attend: { 'Retinal exam': 0.55, 'Foot exam': 0.60, UACR: 0.65 }
+  },
+  htn: {
+    drug: { thiazide: 0.25, betablocker: 0.15, mra: 0.06 },
+    complication: {},
+    attend: { Potassium: 0.70 }
+  }
+};
+const rate = (key, kind, name) => ((RATES[key] || {})[kind] || {})[name] ?? DEFAULT_RATE;
+
+function wanted(opt) {   // true / 'on' / 'all' -> null (every profile); 'dm2,htn' -> a Set of keys; anything else -> false
+  if (opt === true || /^(1|true|on|yes|all)$/i.test(String(opt))) return null;
+  const keys = String(opt || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  return keys.length ? new Set(keys) : false;
+}
+
+// ctx = { end, years, stats, only (the `disease` option), profiles (optional, for tests) }
+function addDiseaseData(entries, rng2, ctx) {
+  const { end, years, stats } = ctx;
+  const only = wanted(ctx.only);
+  const profiles = ctx.profiles || require('./disease-module').loadProfiles();
+  const iso = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
+  const div = txt => ({ status: 'generated', div: `<div xmlns="http://www.w3.org/1999/xhtml">${esc(txt)}</div>` });
+  const coding = (system, code, display) => ({ coding: [{ system, code, display }], text: display });
+  const mine = [...profiles.values()].filter(p => p.condition && !p.includes && (only === null || (only && only.has(p.key))));
+
+  // one pass over the bundle: who has which condition (earliest onset), drug codes and lab codes
+  const pts = {};
+  const P = id => pts[id] || (pts[id] = { onset: {}, rx: new Set(), ob: new Set(), pr: new Set(), dx: new Set() });
+  const ref = x => (x.subject || x.patient || {}).reference;
+  for (const e of entries) {
+    const x = e.resource, r = ref(x), id = r && r.startsWith('Patient/') ? r.slice(8) : null;
+    if (x.resourceType === 'Patient') { const p = P(x.id); p.birth = Date.parse(x.birthDate); p.dead = x.deceasedDateTime ? Date.parse(x.deceasedDateTime) : null; }
+    else if (!id) continue;
+    else if (x.resourceType === 'Condition' && x.code && x.code.coding) { const c = x.code.coding[0].code, t = Date.parse(x.onsetDateTime); P(id).dx.add(c); (P(id).onsets || (P(id).onsets = {}))[c] = Math.min(t, (P(id).onsets[c] ?? Infinity)); }
+    else if (x.resourceType === 'MedicationStatement' && x.medicationCodeableConcept) P(id).rx.add(x.medicationCodeableConcept.coding[0].code);
+    else if (x.resourceType === 'Observation' && x.code && x.code.coding) P(id).ob.add(x.code.coding[0].code);
+    else if (x.resourceType === 'Procedure' && x.code && x.code.coding) P(id).pr.add(x.code.coding[0].code);
+  }
+
+  let seq = 0;
+  const push = r => { r.id = `disease-${++seq}-${r.resourceType.toLowerCase()}`; entries.push({ fullUrl: `urn:uuid:${r.id}`, resource: r }); return r; };
+  const info = { profiles: mine.map(p => p.key), patients_with_condition: {}, drug_records: {}, lab_records: {}, exam_records: {}, complications: {}, hyperkalemia_patients: 0 };
+  const bump = (o, k, n = 1) => { o[k] = (o[k] || 0) + n; };
+
+  for (const prof of mine) {
+    const snomed = prof.condition.codes.filter(c => c.system === 'SNOMED').map(c => c.code);
+    const members = Object.keys(pts).filter(id => snomed.some(c => pts[id].dx.has(c)) && pts[id].birth !== undefined && !isNaN(pts[id].birth));
+    info.patients_with_condition[prof.key] = members.length;
+    for (const pid of members) {
+      const p = pts[pid], subject = { reference: 'Patient/' + pid };
+      const onset = Math.min(...snomed.filter(c => p.onsets && p.onsets[c] !== undefined).map(c => p.onsets[c]));
+      if (!isFinite(onset)) continue;
+      const stop = Math.min(end - 30 * DAY, p.dead ? p.dead - DAY : Infinity);
+      if (onset >= stop - 60 * DAY) continue;
+      const rr = topic => { const r = rng2(`${pid}:dis:${prof.key}:${topic}`); return { r, between: (a, b) => a + (b - a) * r() }; };
+
+      // drug classes with no record yet
+      for (const k of prof.drugClasses || []) {
+        if (k.rxnorm.some(c => p.rx.has(c))) continue;
+        const { r, between } = rr('rx:' + k.name);
+        if (r() >= rate(prof.key, 'drug', k.name)) continue;
+        let t = onset + between(30, 900) * DAY;
+        if (t >= stop) continue;
+        const display = k.terms && k.terms[0] ? k.terms[0] : k.name;
+        do {
+          push({ resourceType: 'MedicationStatement', status: 'active', medicationCodeableConcept: coding(RXNORM, k.rxnorm[0], display), subject, effectiveDateTime: iso(t), text: div(`${display} prescribed`) });
+          stats.medications++; bump(info.drug_records, `${prof.key}:${k.name}`);
+          t += between(160, 200) * DAY;
+        } while (t < stop && r() < 0.93);
+        k.rxnorm.forEach(c => p.rx.add(c));
+      }
+
+      // labs with no record yet (potassium, UACR): a series every 4 to 12 months from the onset
+      for (const lab of prof.labs || []) {
+        if (p.ob.has(lab.loinc)) continue;
+        const mon = (prof.monitoring || []).find(m => m.code === lab.loinc);
+        const { r, between } = rr('ob:' + lab.name);
+        if (r() >= (mon ? rate(prof.key, 'attend', mon.item) : DEFAULT_RATE)) continue;
+        const onRaas = ['acei', 'arb'].some(n => { const k = (prof.drugClasses || []).find(d => d.name === n); return k && k.rxnorm.some(c => p.rx.has(c)); }) || p.rx.has('314077') || p.rx.has('979492');
+        const hyperK = lab.name === 'potassium' && onRaas && r() < 0.08;   // some patients on ACEi/ARB end with a high potassium (feeds the htn safety rule)
+        if (hyperK) bump(info, 'hyperkalemia_patients', 1);
+        let t = onset + between(60, 400) * DAY, i = 0;
+        while (t < stop) {
+          let v;
+          if (lab.name === 'potassium') v = hyperK && t + 300 * DAY > stop ? between(5.6, 6.3) : 4.3 + (r() + r() - 1) * 0.5;
+          else if (lab.name === 'uacr') v = Math.exp(Math.log(18) + (r() + r() + r() - 1.5) * 1.6);
+          else v = 1 + r();
+          v = Math.round(v * 10) / 10;
+          push({ resourceType: 'Observation', status: 'final', category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'laboratory' }] }], code: coding(LOINC, lab.loinc, lab.name), subject, effectiveDateTime: iso(t), valueQuantity: { value: v, unit: lab.unit, system: 'http://unitsofmeasure.org', code: lab.unit }, text: div(`${lab.name}: ${v} ${lab.unit}`) });
+          stats.observations++; bump(info.lab_records, `${prof.key}:${lab.name}`); i++;
+          t += between(120, 400) * DAY;
+        }
+        p.ob.add(lab.loinc);
+      }
+
+      // procedures from the monitoring list (retinal exam, foot exam), about once a year for patients who attend
+      for (const m of prof.monitoring || []) {
+        if (m.kind !== 'procedure' || p.pr.has(m.code)) continue;
+        const { r, between } = rr('pr:' + m.item);
+        if (r() >= rate(prof.key, 'attend', m.item)) continue;
+        let t = onset + between(60, 500) * DAY;
+        while (t < stop) {
+          push({ resourceType: 'Procedure', status: 'completed', code: coding(SNOMED, m.code, m.item), subject, performedDateTime: iso(t), text: div(`${m.item} performed`) });
+          stats.procedures++; bump(info.exam_records, `${prof.key}:${m.item}`);
+          t += between(300, 460) * DAY;
+          if (r() < 0.15) t += between(200, 700) * DAY;   // some patients skip a year or more, which gives care gaps something to find
+        }
+        p.pr.add(m.code);
+      }
+
+      // complications the generator never creates (retinopathy, neuropathy): chance rises with years since the onset
+      for (const comp of prof.complications || []) {
+        const codes = comp.codes.filter(c => c.system === 'SNOMED').map(c => c.code);
+        if (!codes.length || codes.some(c => p.dx.has(c))) continue;
+        const base = rate(prof.key, 'complication', comp.name);
+        if (!(comp.name in ((RATES[prof.key] || {}).complication || {}))) continue;   // only the listed ones; CKD and CVD already come from synthetic.js
+        const { r, between } = rr('dx:' + comp.name);
+        const yrs = (stop - onset) / YEAR;
+        if (r() >= base * clamp(yrs / 6, 0.3, 2)) continue;
+        const at = onset + (stop - onset) * (0.3 + 0.65 * r());
+        push({ resourceType: 'Condition', clinicalStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-clinical', code: 'active' }] }, code: coding(SNOMED, codes[0], comp.name), subject, onsetDateTime: iso(at), recordedDate: iso(at), text: div(`${comp.name} - follow up`) });
+        stats.conditions++; bump(info.complications, `${prof.key}:${comp.name}`);
+        codes.forEach(c => p.dx.add(c));
+      }
+    }
+  }
+  return info;
+}
+
+module.exports = { addDiseaseData, RATES, wanted };
+
+// ---- self-test: node synthetic-disease.js --selftest (needs synthetic.js and the disease profiles; no database) ----
+if (require.main === module && process.argv.includes('--selftest')) {
+  const assert = require('assert');
+  const { generateBundle } = require('./synthetic');
+  const { loadProfiles } = require('./disease-module');
+  let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
+  const run = o => generateBundle({ count: 600, seed: 11, endDate: '2024-12-31', ...o });
+  const a = run({}), b = run({}), d = run({ disease: true }), d2 = run({ disease: true });
+  ok(JSON.stringify(a.bundle) === JSON.stringify(b.bundle), 'same seed, no option: identical');
+  ok(JSON.stringify(d.bundle) === JSON.stringify(d2.bundle), 'same seed with the option: identical');
+  ok(d.bundle.entry.length > a.bundle.entry.length && a.summary.disease === undefined && d.summary.disease, 'option adds records and a summary; off by default');
+  // everything the option adds is on top: the first entries (the plain story) are unchanged
+  ok(a.bundle.entry.every((e, i) => JSON.stringify(d.bundle.entry[i]) === JSON.stringify(e)), 'option only appends records');
+  // every code the profiles list appears at least once
+  const seen = new Set();
+  for (const e of d.bundle.entry) { const r = e.resource, c = (r.code && r.code.coding && r.code.coding[0]) || (r.medicationCodeableConcept && r.medicationCodeableConcept.coding[0]); if (c) seen.add(c.code); }
+  const need = [];
+  for (const p of loadProfiles().values()) { if (p.includes) continue;
+    (p.drugClasses || []).forEach(k => need.push(['drug ' + k.name, k.rxnorm[0]]));
+    (p.labs || []).forEach(l => need.push(['lab ' + l.name, l.loinc]));
+    (p.monitoring || []).forEach(m => need.push(['monitoring ' + m.item, m.code]));
+    (p.complications || []).forEach(c => need.push(['complication ' + c.name, (c.codes.find(x => x.system === 'SNOMED') || {}).code])); }
+  const missing = need.filter(([, c]) => c && !seen.has(c)).map(x => x.join('='));
+  ok(!missing.length, 'profile codes with no generated record: ' + missing.join(', '));
+  ok(d.summary.disease.hyperkalemia_patients > 0, 'some patients on an ACEi or ARB end with a high potassium');
+  const only = run({ disease: 'htn' });
+  ok(only.summary.disease.profiles.join() === 'htn' && !only.summary.disease.drug_records['dm2:sglt2i'], 'disease: htn leaves dm2 alone');
+  ok(d.bundle.entry.every(e => e.resource.id) && new Set(d.bundle.entry.map(e => e.resource.id)).size === d.bundle.entry.length, 'ids are unique');
+  console.log(`synthetic-disease selftest passed (${n} checks)`);
+}
