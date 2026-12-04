@@ -368,6 +368,20 @@ async function main() {
   assert.deepStrictEqual(rule(r.by_rule), [['acei', 4, 2], ['arb', 3, 1], ['acei', 4, 1], ['arb', 3, 1], ['acei', 4, 1]]);
   ok('htn_safety V2 by_rule: k5 (K 6.2) and k7 (ARB, diagnosed 2025) are flagged because dates do not filter');
   assert.deepStrictEqual([r.any_flag[0].cohort, r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [7, 6, 85.7]); ok('htn_safety V2 any flag: 6 of 7 (85.7%)');
+  // C9: the drugClass param (safety: the rules that involve the class; treatment: the by_class table)
+  async function runArgs(dbx, id, mode, args) {
+    const out = {};
+    for (const sc of get(id)[mode === 'v4' ? 'v4' : 'v3'](args, ctx)) { const qq = new Q(); out[sc.name] = (await dbx.query(sc.sql(qq), qq.params)).rows; }
+    return out;
+  }
+  r = await runArgs(db2, 'dm2_safety', 'v4', { drugClass: 'insulin' });
+  assert.deepStrictEqual(rule(r.by_rule), [['insulin', 3, 1]]); assert.deepStrictEqual([r.any_flag[0].cohort, r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [9, 1, 11.1]);
+  ok('dm2_safety drugClass=insulin: only the insulin rule (s6), any_flag 1 of 9 (11.1%)');
+  r = await runArgs(db2, 'htn_safety', 'v4', { drugClass: 'arb' });
+  assert.deepStrictEqual(rule(r.by_rule), [['arb', 2, 0], ['arb', 2, 1], ['acei', 4, 1]]); assert.deepStrictEqual([r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [2, 33.3]);
+  ok('htn_safety drugClass=arb: ARB potassium and eGFR rules plus the dual RAAS rule; any_flag k2 and k3 = 2 of 6 (33.3%)');
+  r = await runArgs(db2, 'dm2_safety', 'v4', { drugClass: 'nope' });
+  assert.strictEqual(r.by_rule.length, 4); ok('dm2_safety unknown drugClass: all 4 rules');
   await db2.close();
 
   // ---- C8: dm2_htn_overlap (combined profile) ----
@@ -409,6 +423,12 @@ async function main() {
   r = (await runDrill(db4, 'dm2_htn_overlap', 'v4')).out;
   assert.deepStrictEqual(grp(r.shared_monitoring, 'item', 'window_days', 'patients_done_in_window', 'pct_in_window', 'patients_done_ever'), [['eGFR', 365, 2, 40, 3]]); ok('dm2_htn_overlap V4 shared monitoring: eGFR in the 365-day window 2 (b1 b4; b5 is from 2023), ever 3');
   await db4.close();
+
+  // C9: treatment drugClass param on the main planted patients
+  r = await runArgs(db, 'dm2_treatment', 'v4', { drugClass: 'metformin' });
+  assert.deepStrictEqual(r.by_class.map((x) => [x.drug_class, x.patients, x.pct_of_cohort]), [['metformin', 1, 25]]);
+  assert.deepStrictEqual(r.regimen.map((x) => [x.regimen, x.patients]), [['no drug', 1], ['monotherapy', 1], ['combination', 2]]);
+  ok('dm2_treatment drugClass=metformin: by_class shows only metformin (1 of 4, 25%); regimen still uses every class');
 
   // ---- later tasks add their check below this line (C9 is wording only, no new check) ----
 

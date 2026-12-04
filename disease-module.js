@@ -311,6 +311,11 @@ function safetyFlag(part, r, q) {
   return `SELECT r.patient_id FROM ${u} JOIN lab_${ident(r.lab)} l ON l.patient_id = r.patient_id${rg && rg.ageThreshold !== undefined ? ' JOIN p pp ON pp.patient_id = r.patient_id' : ''} WHERE l.v ${r.comparator} ${q.add(th(r.threshold), 'float8')}${parts.length ? ` AND (${parts.join(' OR ')})` : ''}`;
 }
 
+// Catalog polish (C9). Param: pick one drug class where the profile has more than one (an unknown or empty value means all classes).
+const classParam = (names, label) => names.length > 1 ? [{ name: 'drugClass', label, type: 'select', default: '', options: [{ value: '', label: 'All classes' }, ...names.map(n => ({ value: n, label: n }))] }] : [];
+const DEMO_SENTENCE = ' Demo thresholds, clinician review needed.';
+const METHOD_NOTE = ' Modes: V2 uses coded records and no dates (V3 runs the same query); V4 uses coded records with dates, cut at the as-of date (V5 runs the same query); text mode (V1) is not offered.' + DEMO_SENTENCE;
+
 const BUILDERS = {
   overview(S, p) {
     const comps = partsOf(p).flatMap(x => x.complications || []);
@@ -379,11 +384,13 @@ const BUILDERS = {
     if (!classes.length) return null;
     const sec = mode => (a, c0) => {
       const d = dated(mode);
+      const pick = a && a.drugClass ? classes.map((k, i) => [k, i]).filter(([k]) => k.name === a.drugClass) : [];
+      const shown = pick.length ? pick : classes.map((k, i) => [k, i]);   // param drugClass: the by_class table shows only that class (the other sections still use every class)
       // one rx_<class> CTE per profile drug class, then pc = one row per patient and class (ord = position in the profile)
       const head = q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${classes.map(k => drugUse(p, k.name, mode, q)).join(',\n    ')},\n    pc AS (${classes.map((k, i) => `SELECT patient_id, ${q.add(k.name, 'text')} AS cls, ${i} AS ord${d ? ', first_date' : ''} FROM rx_${ident(k.name)}`).join(' UNION ALL ')})`;
       const perPatient = ',\n    k AS (SELECT c.patient_id, count(pc.cls)::int AS n FROM dcohort c LEFT JOIN pc ON pc.patient_id = c.patient_id GROUP BY c.patient_id)';
       const out = [
-        S('by_class', 'Patients on each drug class (any record' + (d ? ' up to the as-of date)' : ')'), q => `${head(q)}\n    SELECT v.cls AS drug_class, count(pc.patient_id)::int AS patients, round(100.0 * count(pc.patient_id) / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8 AS pct_of_cohort FROM (VALUES ${classes.map((k, i) => `(${q.add(k.name, 'text')}, ${i})`).join(', ')}) v(cls, ord) LEFT JOIN pc ON pc.ord = v.ord GROUP BY v.cls, v.ord ORDER BY v.ord`),
+        S('by_class', 'Patients on each drug class (any record' + (d ? ' up to the as-of date)' : ')'), q => `${head(q)}\n    SELECT v.cls AS drug_class, count(pc.patient_id)::int AS patients, round(100.0 * count(pc.patient_id) / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8 AS pct_of_cohort FROM (VALUES ${shown.map(([k, i]) => `(${q.add(k.name, 'text')}, ${i})`).join(', ')}) v(cls, ord) LEFT JOIN pc ON pc.ord = v.ord GROUP BY v.cls, v.ord ORDER BY v.ord`),
         S('classes_per_patient', 'Number of drug classes per patient (0, 1, 2, 3 or more)', q => `${head(q)}${perPatient}\n    SELECT CASE WHEN n >= 3 THEN '3 or more' ELSE n::text END AS classes, count(*)::int AS patients FROM k GROUP BY 1 ORDER BY 1`),
         S('regimen', 'No drug, monotherapy or combination (2 or more classes ever recorded, not necessarily at the same time)', q => `${head(q)}${perPatient}\n    SELECT CASE WHEN n = 0 THEN 'no drug' WHEN n = 1 THEN 'monotherapy' ELSE 'combination' END AS regimen, count(*)::int AS patients FROM k GROUP BY 1 ORDER BY min(n)`)
       ];
@@ -399,6 +406,7 @@ const BUILDERS = {
     };
     return {
       title: `${p.title}: treatment`,
+      params: classParam(classes.map(k => k.name), 'Drug class (by-class table shows only this class)'),
       description: `Drug treatment in ${p.title} by the profile's drug classes: patients per class, number of classes per patient, and no drug / monotherapy / combination. A class counts when a coded prescription record exists (not that the patient is on it today), so combination means 2 or more classes ever recorded. V2 uses any record. V4 cuts at the as-of date and adds the first class started and days from diagnosis to the first drug. Demo thresholds, clinician review needed.`,
       v3: sec('v2'), v4: sec('v4')
     };
@@ -432,12 +440,14 @@ const BUILDERS = {
     };
   },
   safety(S, p) {
-    const rules = p.safety || [];
-    if (!rules.length) return null;
-    const classes = [...new Set(rules.flatMap(r => [r.drugClass, r.withDrugClass]).filter(Boolean))];
-    const labs = [...new Set(rules.flatMap(r => [r.lab, r.riskGroup && r.riskGroup.egfrThreshold !== undefined ? 'egfr' : null]).filter(Boolean))];   // a riskGroup eGFR test reads the profile lab named egfr
+    const allRules = p.safety || [];
+    if (!allRules.length) return null;
+    const classesOf = rs => [...new Set(rs.flatMap(r => [r.drugClass, r.withDrugClass]).filter(Boolean))];
+    const labsOf = rs => [...new Set(rs.flatMap(r => [r.lab, r.riskGroup && r.riskGroup.egfrThreshold !== undefined ? 'egfr' : null]).filter(Boolean))];   // a riskGroup eGFR test reads the profile lab named egfr
     const flag = (r, q) => safetyFlag(p, r, q);
     const sec = mode => (a, c0) => {
+      const only = a && a.drugClass ? allRules.filter(r => r.drugClass === a.drugClass || r.withDrugClass === a.drugClass) : allRules;   // param drugClass: rules that involve that class
+      const rules = only.length ? only : allRules, classes = classesOf(rules), labs = labsOf(rules);
       const head = q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${[...classes.map(k => drugUse(p, k, mode, q)), ...labs.map(l => latestLab(p, l, mode, q))].join(',\n    ')}`;
       const pc = n => `round(100.0 * ${n} / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8`;
       return [
@@ -451,6 +461,7 @@ const BUILDERS = {
     };
     return {
       title: `${p.title}: safety`,
+      params: classParam(classesOf(allRules), 'Drug class (show only the rules that involve it)'),
       description: `Patients in the ${p.title} cohort flagged by each safety rule of the profile: a drug class record together with a latest lab result that passes the rule's comparator (some rules apply only to an age or eGFR risk group), or two drug classes recorded together. A patient with no result for the lab is never flagged. V2 uses the latest dated result with no date cut. V4 cuts drugs and labs at the as-of date. Rules and thresholds come from the profile (demo, clinician review needed).`,
       v3: sec('v2'), v4: sec('v4')
     };
@@ -610,7 +621,7 @@ function register(h, profiles = loadProfiles()) {
       const b = build(h.S, p);
       if (!b) continue;                           // this profile has nothing for it (for example no control section)
       const id = `${idOf(p.key)}_${name}`;
-      h.def({ id, category: `Disease: ${p.title}`, title: b.title, description: b.description, params: [], only: ['v2', 'v3', 'v4', 'v5'], v3: b.v3, v4: b.v4 });
+      h.def({ id, category: `Disease: ${p.title}`, title: b.title, description: (b.description.endsWith(DEMO_SENTENCE) ? b.description.slice(0, -DEMO_SENTENCE.length) : b.description) + METHOD_NOTE, params: b.params || [], only: ['v2', 'v3', 'v4', 'v5'], v3: b.v3, v4: b.v4 });
       ids.push(id);
     }
   }
@@ -810,6 +821,19 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(!m2.sqls[0].includes('effective_date') && !m2.sqls[0].includes('performed_date'), 'monitoring V2 uses no dates');
   ok(m4.sqls[0].includes('performed_date::date <= (SELECT d FROM ref)') && m4.sqls[0].includes('FILTER (WHERE effective_date::date > (SELECT d FROM ref)::date - $') && m4.q.params.includes(365), 'monitoring V4 cuts at the as-of date and uses the profile window in days');
   ok(run(byId.htn_monitoring, 'v4').q.params.includes('2823-3'), 'htn monitoring uses htn codes');
+  // C9: catalog polish (params, method wording)
+  const catAll = []; register({ def: a => catAll.push(a), S: FS }, real);
+  ok(catAll.length === 14 && catAll.every(a => Array.isArray(a.params)), 'every disease analytic has a params array');
+  const sel = id => catAll.find(a => a.id === id).params;
+  ok(['dm2_treatment', 'dm2_safety', 'htn_treatment', 'htn_safety'].every(id => sel(id).length === 1 && sel(id)[0].name === 'drugClass' && sel(id)[0].type === 'select' && sel(id)[0].default === '' && sel(id)[0].options[0].value === ''), 'treatment and safety offer a drugClass select (default all)');
+  ok(sel('dm2_treatment')[0].options.length === 10 && sel('htn_treatment')[0].options.length === 7, 'treatment options: every profile class plus all');
+  ok(sel('dm2_safety')[0].options.map(o => o.value).join() === ',metformin,insulin,sulfonylurea' && sel('htn_safety')[0].options.map(o => o.value).join() === ',acei,arb', 'safety options: only classes that have a rule');
+  ok(['dm2_overview', 'dm2_control', 'dm2_monitoring', 'dm2_complications', 'dm2_care_gaps', 'dm2_htn_overlap'].every(id => sel(id).length === 0), 'other analytics have no params (one control measure per profile)');
+  ok(catAll.every(a => a.description.endsWith('V4 uses coded records with dates, cut at the as-of date (V5 runs the same query); text mode (V1) is not offered. Demo thresholds, clinician review needed.') && a.description.split('Demo thresholds, clinician review needed').length === 2), 'every description ends with the method note and the demo sentence once');
+  const sArg = (id, args, fn) => { const q = new FakeQ(); const secs = catAll.find(a => a.id === id)[fn](args, fakeCtx); return { secs, sqls: secs.map(x => x.sql(q)), q }; };
+  ok(sArg('dm2_safety', {}, 'v3').sqls[0].split('UNION ALL').length === 4 && sArg('dm2_safety', { drugClass: 'metformin' }, 'v3').sqls[0].split('UNION ALL').length === 2 && sArg('dm2_safety', { drugClass: 'nope' }, 'v3').sqls[0].split('UNION ALL').length === 4, 'safety drugClass: metformin keeps its 2 rules, an unknown class means all rules');
+  ok(sArg('htn_safety', { drugClass: 'arb' }, 'v4').sqls[0].split('UNION ALL').length === 3 && sArg('htn_safety', { drugClass: 'arb' }, 'v4').sqls[0].includes('rx_acei AS'), 'safety drugClass arb: its 2 rules plus the dual RAAS rule (which needs the ACEi CTE)');
+  ok(/\(VALUES \(\$\d+::text, 3\)\) v\(cls, ord\)/.test(sArg('dm2_treatment', { drugClass: 'sglt2i' }, 'v3').sqls[0]) && /\(VALUES \(\$\d+::text, 0\), \(/.test(sArg('dm2_treatment', {}, 'v3').sqls[0]), 'treatment drugClass: by_class keeps only that class (position kept)');
   // C8: overlap analytic (combined profile only)
   ok(byId.dm2_htn_overlap && byId.dm2_htn_overlap.category === 'Disease: DM2 + HTN' && !byId.dm2_overlap && !byId.htn_overlap, 'overlap: combined profile only');
   const o2 = run(byId.dm2_htn_overlap, 'v3'), o4 = run(byId.dm2_htn_overlap, 'v4');
