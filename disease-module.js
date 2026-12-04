@@ -525,7 +525,7 @@ const BUILDERS = {
     const sec = mode => (a, c0) => {
       const pc = n => `round(100.0 * ${n} / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8`;
       const one = (q, drill) => { const b = base(mode, q, c0); return { b, tail: drill
-        ? `SELECT v.gap, (array_agg(g.patient_id::text ORDER BY g.patient_id) FILTER (WHERE g.patient_id IS NOT NULL))[1:${DRILL_CAP}] AS __dd_ids, count(g.patient_id)::int AS __dd_n FROM ${b.names()} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord`
+        ? `SELECT v.gap, (array_agg(g.patient_id::text ORDER BY g.patient_id) FILTER (WHERE g.patient_id IS NOT NULL))[1:${DRILL_CAP}] AS __dd_ids, count(g.patient_id)::int AS __dd_n FROM ${b.names()} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord ORDER BY v.ord`
         : `SELECT v.gap, count(g.patient_id)::int AS patients, ${pc('count(g.patient_id)')} AS pct_of_cohort FROM ${b.names()} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord ORDER BY v.ord` }; };
       const any = (q, drill) => { const b = base(mode, q, c0); return `${b.head}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, ${drill ? `(array_agg(DISTINCT patient_id::text))[1:${DRILL_CAP}] AS __dd_ids, count(DISTINCT patient_id)::int AS __dd_n` : `count(DISTINCT patient_id)::int AS patients_with_a_gap, ${pc('count(DISTINCT patient_id)')} AS pct_of_cohort`} FROM g`; };
       return [
@@ -823,7 +823,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(run(byId.htn_monitoring, 'v4').q.params.includes('2823-3'), 'htn monitoring uses htn codes');
   // C9: catalog polish (params, method wording)
   const catAll = []; register({ def: a => catAll.push(a), S: FS }, real);
-  ok(catAll.length === 14 && catAll.every(a => Array.isArray(a.params)), 'every disease analytic has a params array');
+  ok(catAll.length === 15 && catAll.every(a => Array.isArray(a.params)), 'every disease analytic has a params array');
   const sel = id => catAll.find(a => a.id === id).params;
   ok(['dm2_treatment', 'dm2_safety', 'htn_treatment', 'htn_safety'].every(id => sel(id).length === 1 && sel(id)[0].name === 'drugClass' && sel(id)[0].type === 'select' && sel(id)[0].default === '' && sel(id)[0].options[0].value === ''), 'treatment and safety offer a drugClass select (default all)');
   ok(sel('dm2_treatment')[0].options.length === 10 && sel('htn_treatment')[0].options.length === 7, 'treatment options: every profile class plus all');

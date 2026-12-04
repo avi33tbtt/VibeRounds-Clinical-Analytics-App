@@ -25,14 +25,17 @@ const RATES = {
   dm2: {
     drug: { sulfonylurea: 0.18, dpp4: 0.15, sglt2i: 0.20, glp1ra: 0.10 },
     complication: { Retinopathy: 0.12, Neuropathy: 0.15 },
-    attend: { 'Retinal exam': 0.55, 'Foot exam': 0.60, UACR: 0.65 }
+    attend: { 'Retinal exam': 0.55, 'Foot exam': 0.60, UACR: 0.65, eGFR: 0.75, 'Lipid panel (LDL)': 0.70 }
   },
   htn: {
     drug: { thiazide: 0.25, betablocker: 0.15, mra: 0.06 },
     complication: {},
-    attend: { Potassium: 0.70 }
+    attend: { Potassium: 0.70, Creatinine: 0.65, eGFR: 0.65 }
   }
 };
+// Usual range of an added result, by lab name (generator tuning, not clinical limits). potassium and uacr have their own shapes below.
+// A lab with no entry is not generated: a made-up scale would put nonsense values in front of the analytics.
+const TYPICAL = { hba1c: [6, 10], egfr: [50, 105], ldl: [60, 170], creatinine: [0.6, 1.4] };
 const rate = (key, kind, name) => ((RATES[key] || {})[kind] || {})[name] ?? DEFAULT_RATE;
 
 function wanted(opt) {   // true / 'on' / 'all' -> null (every profile); 'dm2,htn' -> a Set of keys; anything else -> false
@@ -50,6 +53,12 @@ function addDiseaseData(entries, rng2, ctx) {
   const div = txt => ({ status: 'generated', div: `<div xmlns="http://www.w3.org/1999/xhtml">${esc(txt)}</div>` });
   const coding = (system, code, display) => ({ coding: [{ system, code, display }], text: display });
   const mine = [...profiles.values()].filter(p => p.condition && !p.includes && (only === null || (only && only.has(p.key))));
+
+  // code sets of every combination safety rule, across profiles (the classes are shared: dm2 also lists acei and arb)
+  const codesOf = (p, name) => new Set(((p.drugClasses || []).find(d => d.name === name) || { rxnorm: [] }).rxnorm);
+  const pairs = mine.flatMap(p => (p.safety || []).filter(s => s.withDrugClass).map(s => [codesOf(p, s.drugClass), codesOf(p, s.withDrugClass)]));
+
+  const wouldPair = (k, rx) => pairs.some(([x, y]) => (k.rxnorm.some(c => x.has(c)) && [...y].some(c => rx.has(c))) || (k.rxnorm.some(c => y.has(c)) && [...x].some(c => rx.has(c))));
 
   // one pass over the bundle: who has which condition (earliest onset), drug codes and lab codes
   const pts = {};
@@ -85,6 +94,8 @@ function addDiseaseData(entries, rng2, ctx) {
       // drug classes with no record yet
       for (const k of prof.drugClasses || []) {
         if (k.rxnorm.some(c => p.rx.has(c))) continue;
+        // a class that a combination safety rule pairs with one the patient already has (dual RAAS) is left to the planted cases below
+        if (wouldPair(k, p.rx)) continue;
         const { r, between } = rr('rx:' + k.name);
         if (r() >= rate(prof.key, 'drug', k.name)) continue;
         let t = onset + between(30, 900) * DAY;
@@ -100,7 +111,7 @@ function addDiseaseData(entries, rng2, ctx) {
 
       // labs with no record yet (potassium, UACR): a series every 4 to 12 months from the onset
       for (const lab of prof.labs || []) {
-        if (p.ob.has(lab.loinc)) continue;
+        if (p.ob.has(lab.loinc) || !(TYPICAL[lab.name] || lab.name === 'potassium' || lab.name === 'uacr')) continue;
         const mon = (prof.monitoring || []).find(m => m.code === lab.loinc);
         const { r, between } = rr('ob:' + lab.name);
         if (r() >= (mon ? rate(prof.key, 'attend', mon.item) : DEFAULT_RATE)) continue;
@@ -112,7 +123,7 @@ function addDiseaseData(entries, rng2, ctx) {
           let v;
           if (lab.name === 'potassium') v = hyperK && t + 300 * DAY > stop ? between(5.6, 6.3) : 4.3 + (r() + r() - 1) * 0.5;
           else if (lab.name === 'uacr') v = Math.exp(Math.log(18) + (r() + r() + r() - 1.5) * 1.6);
-          else v = 1 + r();
+          else v = between(...TYPICAL[lab.name]);
           v = Math.round(v * 10) / 10;
           push({ resourceType: 'Observation', status: 'final', category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'laboratory' }] }], code: coding(LOINC, lab.loinc, lab.name), subject, effectiveDateTime: iso(t), valueQuantity: { value: v, unit: lab.unit, system: 'http://unitsofmeasure.org', code: lab.unit }, text: div(`${lab.name}: ${v} ${lab.unit}`) });
           stats.observations++; bump(info.lab_records, `${prof.key}:${lab.name}`); i++;
@@ -188,6 +199,7 @@ function addDiseaseData(entries, rng2, ctx) {
         const lab = (prof.labs || []).find(l => l.name === rule.lab), thr = T(rule.threshold);
         if (!lab || thr === undefined || planted[lab.name]) return;
         if (rule.riskGroup && !(age >= T(rule.riskGroup.ageThreshold))) return;   // risk group: older (the CKD route is left to the eGFR series)
+        if (!has(rule.drugClass) && wouldPair(classOf(rule.drugClass), p.rx)) return;   // adding it would create the combination by accident
         if (!has(rule.drugClass)) { const t0 = onset + between(30, 300) * DAY; if (t0 >= lastAt - 60 * DAY) return; putDrug(rule.drugClass, t0, true); }
         const v = rule.comparator === '<' ? thr * (0.8 + 0.15 * r()) : thr * (1.05 + 0.12 * r());
         putObs(lab, lastAt, v); planted[lab.name] = v; bump(info.safety_planted, key);
@@ -268,6 +280,12 @@ if (require.main === module && process.argv.includes('--selftest')) {
     } }
   ok(!noPlant.length, 'safety rules with no flagged patient: ' + noPlant.join(' | '));
   ok(d.summary.disease.inertia_patients > 0, 'some patients have therapy inertia (above goal twice, no new class since)');
+  const { LOINC_RANGE } = require('./disease-module');
+  const added = d.bundle.entry.slice(a.bundle.entry.length).map(e => e.resource).filter(x => x.resourceType === 'Observation');
+  const odd = added.filter(x => { const g = LOINC_RANGE[x.code.coding[0].code]; return g && (x.valueQuantity.value < g[0] || x.valueQuantity.value > g[1]); });
+  ok(added.length > 0 && odd.length === 0, 'every added result is inside the plausible range of its LOINC code');
+  const dual = bundle => { const on = code => new Set(bundle.entry.map(e => e.resource).filter(x => x.resourceType === 'MedicationStatement' && x.medicationCodeableConcept.coding[0].code === code).map(x => x.subject.reference)); const arb = on('979492'); return [...on('314077')].filter(id => arb.has(id)).length; };
+  ok(dual(d.bundle) - dual(a.bundle) === Object.entries(d.summary.disease.safety_planted).filter(([k]) => k.endsWith('acei+arb')).reduce((t, [, v]) => t + v, 0), 'ACEi and ARB together only come from the plain story or the planted rule');
   const only = run({ disease: 'htn' });
   ok(only.summary.disease.profiles.join() === 'htn' && !only.summary.disease.drug_records['dm2:sglt2i'], 'disease: htn leaves dm2 alone');
   ok(d.bundle.entry.every(e => e.resource.id) && new Set(d.bundle.entry.map(e => e.resource.id)).size === d.bundle.entry.length, 'ids are unique');

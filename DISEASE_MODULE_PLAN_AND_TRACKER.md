@@ -10,13 +10,14 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. All thres
 
 ## PROGRESS SNAPSHOT (Claude updates this at the end of every task)
 
-- Last task delivered: S6 with F2 and F3 (2026-12-04)
-- Next task: run `npm run check:disease:e2e`, then S5 if it shows odd numbers; F4, G1
+- Last task delivered: S5 (2026-12-04), tests run and passing
+- Next task: F4, then G1; optional E4 and F5
 - Base commit of the repo when work started: 228083dcae7666806eb6597b39d602c52c5f423d (C1 session base: ccf779f4132a26247711c3090061c29ad953270d)
 - Open questions for the owner: none
 
 ## PROGRESS LOG (newest first, one line per delivered task)
 
+- 2026-12-04 S5 DONE: tests run. FIXED in `synthetic-disease.js`: (1) added eGFR, LDL, HbA1c and creatinine results had values of 1 to 2 (now ranges in `TYPICAL`; a lab with no range is not generated); (2) ACEi + ARB together was created by accident, both by the missing-class step (also across dm2 and htn) and by planting lab rules (now only the plain story or the dual RAAS rule creates it); added eGFR, LDL and creatinine attendance rates. 2 new selftest checks. FIXED in `disease-module.js`: selftest expected 14 analytics (15 exist); care-gap drill-down SQL now ordered by gap (the PGlite check depended on row order). Results, 1500 patients seed 7: metformin below eGFR stop line 42 to 22 patients, dual RAAS 63 to 21. Passing: `npm test`, `check:disease` (87), `check:disease:e2e` (15 analytics). LEFT AS IS: dm2 at goal about 24% and htn 27% come mainly from the plain story in `synthetic.js` (R2). Seeds used with `disease: true` give a different bundle than before. Not tested: browser UI, real PostgreSQL.
 - 2026-12-04 S6 + F2 + F3 DONE: `package.json` test script includes `node synthetic-disease.js --selftest`; README Files rows and a "Disease modules" section; CHANGES entry; new `docs/HOW_TO_ADD_A_DISEASE.md`. Done before S4 was run (owner asked). S5 not started: it depends on the S4 results. package.json load checked; tests not run. Session base commit 4e92817 (S4).
 - 2026-12-04 S4 DONE: new `disease-e2e-check.js` and script `check:disease:e2e`: 1500 synthetic patients (seed 7, `disease: true`) loaded into in-memory `fhir_*_e2e` tables (copy of the import route's extraction, not the route), all disease analytics run in V2 and V4 through `createEngine`; fails on zero sections or listed rows; compares overview denominators, by_class and complication prevalence with counts from the bundle, and requires dm2 V4 inertia patients. node --check passed; the check itself has NOT been run, so some failures may be the script's own. Session base commit e3182f7 (S3).
 - 2026-12-04 S3 DONE: `index.html`: checkbox `synDisease` "Disease modules (type 2 diabetes and hypertension)" in the synthetic data form (after "Extra volume", off by default); `synGenerate` sends `disease: true/false`, so it applies to both import and bundle download. Session base commit 776367f. `node --check` does not apply to index.html; not tested, not opened in a browser.
@@ -119,6 +120,7 @@ index.html               <- small edit only: playbooks for each disease (no new 
 | DM-3 | Codes | reuse the demo codes from `case-dm-htn.js` (top 60 lines) so both apps agree |
 | DM-4 | Modes first | V2 and V4 |
 | DM-6 | Synthetic data for diseases | Owner override of R2 for `synthetic.js` only (hook of 3 lines); the logic lives in `synthetic-disease.js`, driven by the profiles, off unless option `disease` is set |
+| DM-7 | ICD10 in non-messy synthetic data | Not added: analytics already match the SNOMED code, and the import keeps only the first coding of a record, so a second code would need a duplicate diagnosis |
 | DM-5 | Where profiles live | `disease-modules/` folder, loaded at startup, a bad file fails loudly at startup |
 
 ---
@@ -202,7 +204,7 @@ Goal: a generated bundle that gives every disease analytic (dm2_*, htn_*, dm2_ht
 | S2 | S1 | Plant the cases the safety and care-gap analytics look for, at known rates, so each has patients: metformin with a low eGFR, insulin or sulfonylurea with a low HbA1c in patients over the profile's age line, dual RAAS (ACEi and ARB together), ACEi/ARB with a low eGFR, and therapy inertia (HbA1c above goal on 2 or more dates and no new drug class after the second). Read the numbers from the profile thresholds (no new constants). Selftest: each rule of each profile has at least one patient, counted in the bundle itself. | `synthetic-disease.js` | M | DONE 2026-12-04 |
 | S3 | S1 | `index.html`: add a checkbox "Disease modules (type 2 diabetes and hypertension)" to the synthetic data form and send `disease: true`. Find the form with `grep -n synthetic/generate index.html`. | `index.html` (about 6 lines) | XS | DONE 2026-12-04 |
 | S4 | S2 | `disease-e2e-check.js` (optional, PGlite, not in `npm test`): generate a bundle with `disease: true`, load it into stand-in `fhir_*` tables, run all 15 disease analytics in V2 and V4 through the real engine, assert that no section that should have patients is all zeros and that dm2 and htn counts match the bundle. Reuse the harness approach of E3 (see the E3 log line). | `disease-e2e-check.js`, `package.json` (script `check:disease:e2e`) | M | DONE 2026-12-04 |
-| S5 | S4 | Realism pass, only if S4 shows odd numbers: overlap of dm2 and htn, share at goal, share with a care gap, ICD10 codes outside messy mode (the profiles list ICD10 codes that today appear only in messy data; decide whether to add ICD10 alongside SNOMED). | `synthetic-disease.js` | S | TODO |
+| S5 | S4 | Realism pass, only if S4 shows odd numbers: overlap of dm2 and htn, share at goal, share with a care gap, ICD10 codes outside messy mode (the profiles list ICD10 codes that today appear only in messy data; decide whether to add ICD10 alongside SNOMED). | `synthetic-disease.js` | S | DONE 2026-12-04 |
 | S6 | S4 | Add `node synthetic-disease.js --selftest` to the `test` script; README Files table and "Disease modules" section mention the `disease` option; CHANGES entry; note in `docs/HOW_TO_ADD_A_DISEASE.md` (F3) that a new disease may need a `RATES` entry. Merge with F1 to F3 if they are not done yet. | `package.json`, `README.md`, `CHANGES.md` | XS | DONE 2026-12-04 |
 
 ## PHASE Z: Marketplace and Studio integration (LOCKED, much later)
