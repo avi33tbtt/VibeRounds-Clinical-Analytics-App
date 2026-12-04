@@ -10,13 +10,14 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. All thres
 
 ## PROGRESS SNAPSHOT (Claude updates this at the end of every task)
 
-- Last task delivered: A1 (2026-12-04)
-- Next task: A2
+- Last task delivered: A2 (2026-12-04)
+- Next task: B1
 - Base commit of the repo when work started: 228083dcae7666806eb6597b39d602c52c5f423d
 - Open questions for the owner: none
 
 ## PROGRESS LOG (newest first, one line per delivered task)
 
+- 2026-12-04 A2 DONE: `disease-module.js` (validateProfile, loadProfiles, --selftest) and `disease-modules/_template.json`. node --check passed; selftest not run yet.
 - 2026-12-04 A1 DONE: added `docs/DISEASE_MODULE_DESIGN.md`; landmarks confirmed in analytics.js; base commit 228083d.
 
 ---
@@ -109,7 +110,7 @@ Size: XS under 60 lines, S 60 to 150, M 150 to 250 new lines. No task is larger 
 | ID | Needs | Task (one chunk) | Files touched | Size | Status |
 |----|-------|------------------|---------------|------|--------|
 | A1 | none | Clone, record base commit, put this plan in the repo root. Write `docs/DISEASE_MODULE_DESIGN.md` (1 page): the architecture and rules above, the profile shape, the analytic list, the "do not touch" list. Confirm in 3 lines that `analytics.js` has the landmarks in the Protocol. Docs only. | this file, `docs/DISEASE_MODULE_DESIGN.md` | XS | DONE 2026-12-04 |
-| A2 | A1 | `disease-module.js` part 1: `validateProfile(p)` returning `{ ok, errors }` (reject unknown fields, bad key, missing codes, thresholds without `demo`, number outside a plausible range per LOINC), `loadProfiles()` (reads `disease-modules/*.json`, throws on an invalid file, resolves `includes`). Add `disease-modules/_template.json` (the annotated empty profile, skipped by the loader). Include `--selftest`. | `disease-module.js`, `disease-modules/_template.json` | M | TODO |
+| A2 | A1 | `disease-module.js` part 1: `validateProfile(p)` returning `{ ok, errors }` (reject unknown fields, bad key, missing codes, thresholds without `demo`, number outside a plausible range per LOINC), `loadProfiles()` (reads `disease-modules/*.json`, throws on an invalid file, resolves `includes`). Add `disease-modules/_template.json` (the annotated empty profile, skipped by the loader). Include `--selftest`. | `disease-module.js`, `disease-modules/_template.json` | M | DONE 2026-12-04 |
 
 ## PHASE B: Profiles (data only, no SQL)
 

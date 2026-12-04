@@ -1,0 +1,40 @@
+{
+  "_comment": "Annotated empty profile. Files starting with _ are skipped by the loader. Keys starting with _ are comments and ignored. All numbers are DEMO values until a named clinician reviews them.",
+  "schema": "vibe-rounds-disease-module/1",
+  "key": "example",
+  "title": "Example disease",
+  "version": "0.1.0",
+  "status": "demo",
+  "condition": {
+    "_comment": "codes: [{system, code}] (system: ICD10, SNOMED); terms: free-text words; icd10Pattern: SQL LIKE pattern",
+    "codes": [{ "system": "ICD10", "code": "X00" }],
+    "terms": ["example disease"],
+    "icd10Pattern": "X00%"
+  },
+  "labs": [
+    { "name": "examplelab", "loinc": "4548-4", "unit": "%" }
+  ],
+  "drugClasses": [
+    { "name": "exampledrug", "rxnorm": ["000000"], "terms": ["exampledrug"] }
+  ],
+  "control": {
+    "lab": "examplelab",
+    "goal": "below",
+    "goalThreshold": "goal",
+    "bands": ["goal", "high"]
+  },
+  "monitoring": [
+    { "item": "examplelab", "kind": "lab", "code": "4548-4", "windowDays": 365 }
+  ],
+  "safety": [
+    { "drugClass": "exampledrug", "lab": "examplelab", "comparator": "<", "threshold": "goal", "message": "Example safety message" }
+  ],
+  "complications": [
+    { "name": "example complication", "codes": [{ "system": "ICD10", "code": "Y00" }] }
+  ],
+  "thresholds": {
+    "_comment": "Every number lives here. Each entry needs demo:true. Add loinc to range-check the value.",
+    "goal": { "value": 7, "loinc": "4548-4", "demo": true }
+  },
+  "analytics": ["overview"]
+}
