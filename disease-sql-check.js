@@ -370,7 +370,47 @@ async function main() {
   assert.deepStrictEqual([r.any_flag[0].cohort, r.any_flag[0].patients_flagged, r.any_flag[0].pct_of_cohort], [7, 6, 85.7]); ok('htn_safety V2 any flag: 6 of 7 (85.7%)');
   await db2.close();
 
-  // ---- later tasks add their check below this line (C8 overlap) ----
+  // ---- C8: dm2_htn_overlap (combined profile) ----
+  const grp = (rows, k, ...cols) => rows.map((x) => [x[k], ...cols.map((c) => x[c])]);
+  r = (await runDrill(db, 'dm2_htn_overlap', 'v2')).out;
+  assert.deepStrictEqual(grp(r.both_conditions, 'grp', 'patients', 'pct_with_both'), [['With Type 2 diabetes', 6, 33.3], ['With Hypertension', 4, 50], ['With both', 2, null]]);
+  ok('dm2_htn_overlap V2 both_conditions: 6 dm2, 4 htn, 2 with both (d5 d6); 33.3% of dm2 and 50% of htn patients have both');
+  r = (await runDrill(db, 'dm2_htn_overlap', 'v4')).out;
+  assert.deepStrictEqual(grp(r.both_conditions, 'grp', 'patients', 'pct_with_both'), [['With Type 2 diabetes', 4, 50], ['With Hypertension', 3, 66.7], ['With both', 2, null]]);
+  ok('dm2_htn_overlap V4 both_conditions: only dated diagnoses up to the as-of date (4 dm2, 3 htn, 2 both)');
+  assert.deepStrictEqual(grp(r.control, 'measure', 'patients', 'pct_of_cohort'), [['Type 2 diabetes at goal', 1, 50], ['Hypertension at goal', 0, 0], ['Both at goal', 0, 0], ['Neither at goal', 1, 50], ['No result for one or both', 1, 50]]);
+  ok('dm2_htn_overlap V4 control: d5 HbA1c 6.5 at goal but BP 135/70 not; d6 has no HbA1c and no diastolic reading, so neither at goal; 0 with both at goal');
+  // shared classes, shared monitoring and safety flags on their own small database: b1..b5 have both conditions, a1 dm2 only, a2 htn only
+  const db4 = new PGlite(); await db4.exec(SCHEMA);
+  const P4 = (id) => db4.query('INSERT INTO t_p VALUES ($1,$2,$3::date)', [id, 'F', '1960-01-01']);
+  const D4 = (id, code, date) => db4.query('INSERT INTO t_dx VALUES ($1,$2,$3,$4::date,$5::jsonb)', [id, code, 'x', date, '{}']);
+  const L4 = (id, code, v, date) => db4.query('INSERT INTO t_ob VALUES ($1,$2,$3,$4::numeric,$5,$6::date,$7::jsonb)', [id, code, 'x', v, 'u', date, '{}']);
+  const R4 = (id, code) => db4.query('INSERT INTO t_rx VALUES ($1,$2,$3::date,$4::jsonb)', [id, code, '2020-01-01', '{}']);
+  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5', 'a1', 'a2']) await P4(id);
+  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5', 'a1']) await D4(id, '44054006', '2018-01-01');
+  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5', 'a2']) await D4(id, 'I10', '2019-01-01');
+  await R4('b1', '314077'); await R4('b1', '861007'); await L4('b1', '33914-3', 25, '2024-05-01');
+  await R4('b2', '979492'); await L4('b2', '2823-3', 6.0, '2024-03-01');
+  await R4('b3', '314077'); await R4('b3', '979492');
+  await R4('b4', '861007'); await L4('b4', '33914-3', 40, '2024-02-02');
+  await L4('b5', '33914-3', 70, '2023-01-01');
+  await R4('a1', '314077'); await L4('a1', '33914-3', 10, '2024-01-01');
+  await R4('a2', '979492'); await L4('a2', '2823-3', 9, '2024-01-01');
+  for (const mode of ['v2', 'v4']) {
+    r = (await runDrill(db4, 'dm2_htn_overlap', mode)).out;
+    assert.deepStrictEqual(grp(r.both_conditions, 'grp', 'patients', 'pct_with_both'), [['With Type 2 diabetes', 6, 83.3], ['With Hypertension', 6, 83.3], ['With both', 5, null]]);
+    assert.deepStrictEqual(grp(r.shared_classes, 'drug_class', 'patients', 'pct_of_cohort'), [['acei', 2, 40], ['arb', 2, 40], ['Any of: acei, arb', 3, 60]]);
+    ok('dm2_htn_overlap ' + mode + ' both 5 of 6 each; shared classes: ACEi b1 b3, ARB b2 b3, either 3 of 5 (60%); a1 and a2 (one condition only) not counted');
+    assert.deepStrictEqual(grp(r.safety_flag, 'flagged_by', 'patients', 'pct_of_cohort'), [['Type 2 diabetes: at least one rule', 2, 40], ['Hypertension: at least one rule', 3, 60], ['Rules of either profile', 4, 80], ['Rules of both profiles', 1, 20]]);
+    ok('dm2_htn_overlap ' + mode + ' safety: dm2 rules b1 b4 (metformin with low eGFR), htn rules b1 (ACEi, eGFR 25) b2 (ARB, K 6.0) b3 (dual RAAS); either 4, both 1 (b1)');
+  }
+  r = (await runDrill(db4, 'dm2_htn_overlap', 'v2')).out;
+  assert.deepStrictEqual(grp(r.shared_monitoring, 'item', 'patients_done', 'pct_done'), [['eGFR', 3, 60]]); ok('dm2_htn_overlap V2 shared monitoring: eGFR ever recorded in b1 b4 b5 (a1 is not in the combined cohort)');
+  r = (await runDrill(db4, 'dm2_htn_overlap', 'v4')).out;
+  assert.deepStrictEqual(grp(r.shared_monitoring, 'item', 'window_days', 'patients_done_in_window', 'pct_in_window', 'patients_done_ever'), [['eGFR', 365, 2, 40, 3]]); ok('dm2_htn_overlap V4 shared monitoring: eGFR in the 365-day window 2 (b1 b4; b5 is from 2023), ever 3');
+  await db4.close();
+
+  // ---- later tasks add their check below this line (C9 is wording only, no new check) ----
 
   console.log(n + ' checks passed on real Postgres (PGlite)');
   await db.close();

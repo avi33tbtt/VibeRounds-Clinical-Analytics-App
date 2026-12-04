@@ -298,6 +298,19 @@ function controlSpec(p) {
 const DRILL_CAP = 500;   // same cap as DD_CAP in analytics.js (ids listed per count)
 const CONTROL_MONTHS = 12;   // "recent result" window for V4 (a display choice of the analytic, not a clinical threshold)
 
+// Patients flagged by one safety rule of `part` (a single-disease profile, whose thresholds the rule names). Needs CTEs rx_<class> for the rule's
+// class(es) and lab_<lab> (and lab_egfr for an eGFR risk group). Lab rule: on the drug class and the latest lab result passes the comparator
+// (a missing result never flags); with a riskGroup the patient must also be at least ageThreshold years old at the as-of date, or have a latest
+// eGFR below egfrThreshold. Drug combination rule (withDrugClass): a record of both classes.
+function safetyFlag(part, r, q) {
+  const th = n => part.thresholds[n].value, u = `rx_${ident(r.drugClass)} r`;
+  if (r.withDrugClass) return `SELECT r.patient_id FROM ${u} JOIN rx_${ident(r.withDrugClass)} w ON w.patient_id = r.patient_id`;
+  const rg = r.riskGroup, parts = [];
+  if (rg && rg.ageThreshold !== undefined) parts.push(`extract(year FROM age((SELECT d FROM ref), pp.birth_date)) >= ${q.add(th(rg.ageThreshold), 'int')}`);
+  if (rg && rg.egfrThreshold !== undefined) parts.push(`r.patient_id IN (SELECT patient_id FROM lab_egfr WHERE v < ${q.add(th(rg.egfrThreshold), 'float8')})`);
+  return `SELECT r.patient_id FROM ${u} JOIN lab_${ident(r.lab)} l ON l.patient_id = r.patient_id${rg && rg.ageThreshold !== undefined ? ' JOIN p pp ON pp.patient_id = r.patient_id' : ''} WHERE l.v ${r.comparator} ${q.add(th(r.threshold), 'float8')}${parts.length ? ` AND (${parts.join(' OR ')})` : ''}`;
+}
+
 const BUILDERS = {
   overview(S, p) {
     const comps = partsOf(p).flatMap(x => x.complications || []);
@@ -423,18 +436,7 @@ const BUILDERS = {
     if (!rules.length) return null;
     const classes = [...new Set(rules.flatMap(r => [r.drugClass, r.withDrugClass]).filter(Boolean))];
     const labs = [...new Set(rules.flatMap(r => [r.lab, r.riskGroup && r.riskGroup.egfrThreshold !== undefined ? 'egfr' : null]).filter(Boolean))];   // a riskGroup eGFR test reads the profile lab named egfr
-    const th = n => p.thresholds[n].value;
-    // Patients flagged by one rule. Lab rule: on the drug class and the latest lab result passes the comparator (a missing result never flags);
-    // with a riskGroup the patient must also be at least ageThreshold years old at the as-of date, or have a latest eGFR below egfrThreshold.
-    // Drug combination rule (withDrugClass): a record of both classes.
-    const flag = (r, q) => {
-      const u = `rx_${ident(r.drugClass)} r`;
-      if (r.withDrugClass) return `SELECT r.patient_id FROM ${u} JOIN rx_${ident(r.withDrugClass)} w ON w.patient_id = r.patient_id`;
-      const rg = r.riskGroup, parts = [];
-      if (rg && rg.ageThreshold !== undefined) parts.push(`extract(year FROM age((SELECT d FROM ref), pp.birth_date)) >= ${q.add(th(rg.ageThreshold), 'int')}`);
-      if (rg && rg.egfrThreshold !== undefined) parts.push(`r.patient_id IN (SELECT patient_id FROM lab_egfr WHERE v < ${q.add(th(rg.egfrThreshold), 'float8')})`);
-      return `SELECT r.patient_id FROM ${u} JOIN lab_${ident(r.lab)} l ON l.patient_id = r.patient_id${rg && rg.ageThreshold !== undefined ? ' JOIN p pp ON pp.patient_id = r.patient_id' : ''} WHERE l.v ${r.comparator} ${q.add(th(r.threshold), 'float8')}${parts.length ? ` AND (${parts.join(' OR ')})` : ''}`;
-    };
+    const flag = (r, q) => safetyFlag(p, r, q);
     const sec = mode => (a, c0) => {
       const head = q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${[...classes.map(k => drugUse(p, k, mode, q)), ...labs.map(l => latestLab(p, l, mode, q))].join(',\n    ')}`;
       const pc = n => `round(100.0 * ${n} / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8`;
@@ -525,6 +527,74 @@ const BUILDERS = {
     return {
       title: `${p.title}: care gaps`,
       description: `Patients with a care gap in ${p.title}, with their patient ids in the drill-down. A patient is above goal when the latest ${l1}${l2 ? ` or ${l2}` : ''} result misses the profile goal (same rule as the control analytic). V2 (no dates) shows above goal and patients with no ${l1} result. V4 cuts at the as-of date and adds no result in the last ${CONTROL_MONTHS} months, above goal and not tested in that window, and therapy inertia: above goal on 2 or more dates, the latest still above goal, the second above-goal result at least the profile's inertiaMinDays before the as-of date, and no drug class of the profile first recorded on or after that second result. Demo thresholds, clinician review needed.`,
+      v3: sec('v2'), v4: sec('v4')
+    };
+  },
+  overlap(S, p) {
+    if (!p.resolved) return null;   // combined profiles only
+    const o = p.overlap || {}, parts = p.resolved, dcn = x => `dc_${idOf(x.key)}`;
+    const uniq = a => [...new Set(a)];
+    const sec = mode => (a, c0) => {
+      const d = dated(mode);
+      const pc = n => `round(100.0 * ${n} / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8`;
+      const base = q => `${c0.with}, ${cohortCte(p, mode, q)}`;
+      const out = [S('both_conditions', 'Patients with each condition and with both (share of each condition group who have both)', q => {
+        const rows = [...parts.map((x, i) => `SELECT ${i} AS ord, ${q.add('With ' + x.title, 'text')} AS grp, (SELECT count(*) FROM ${dcn(x)})::int AS patients, round(100.0 * (SELECT count(*) FROM dcohort) / NULLIF((SELECT count(*) FROM ${dcn(x)}), 0), 1)::float8 AS pct_with_both`),
+          `SELECT ${parts.length} AS ord, ${q.add('With both', 'text')} AS grp, (SELECT count(*) FROM dcohort)::int AS patients, NULL::float8 AS pct_with_both`];
+        return `${base(q)}\n    SELECT grp, patients, pct_with_both FROM (\n      ${rows.join('\n      UNION ALL ')}) t ORDER BY ord`;
+      })];
+      if (o.bothControlled) {
+        const sps = parts.map(x => ({ x, sp: controlSpec(x) }));
+        out.push(S('control', `Control in patients with both conditions (latest result${d ? ' up to the as-of date' : ''}; a missing result is not at goal)`, q => {
+          const labs = uniq(sps.flatMap(({ sp }) => [sp.c.lab, sp.c.lab2].filter(Boolean)));
+          const cg = sps.map(({ x, sp }) => {
+            const c = sp.c, A = `lab_${ident(c.lab)}`, B = c.lab2 ? `lab_${ident(c.lab2)}` : null;
+            const g = `(a.v ${sp.op} ${q.add(sp.goal1, 'float8')}${B ? ` AND b.v IS NOT NULL AND b.v ${sp.op} ${q.add(sp.goal2, 'float8')}` : ''})`;
+            return `cg_${idOf(x.key)} AS (SELECT a.patient_id, ${g} AS ok FROM ${A} a${B ? ` LEFT JOIN ${B} b ON b.patient_id = a.patient_id` : ''})`;
+          });
+          const ok = x => `(SELECT patient_id FROM cg_${idOf(x.key)} WHERE ok)`;
+          const rows = [...sps.map(({ x }, i) => `SELECT ${i} AS ord, ${q.add(x.title + ' at goal', 'text')} AS measure, (SELECT count(*) FROM ${ok(x)} z)::int AS patients`),
+            `SELECT ${parts.length} AS ord, ${q.add('Both at goal', 'text')}, (SELECT count(*) FROM dcohort WHERE ${parts.map(x => `patient_id IN ${ok(x)}`).join(' AND ')})::int`,
+            `SELECT ${parts.length + 1} AS ord, ${q.add('Neither at goal', 'text')}, (SELECT count(*) FROM dcohort WHERE ${parts.map(x => `patient_id NOT IN ${ok(x)}`).join(' AND ')})::int`,
+            `SELECT ${parts.length + 2} AS ord, ${q.add('No result for one or both', 'text')}, (SELECT count(*) FROM dcohort WHERE ${parts.map(x => `patient_id NOT IN (SELECT patient_id FROM cg_${idOf(x.key)})`).join(' OR ')})::int`];
+          return `${base(q)},\n    ${[...labs.map(l => latestLab(p, l, mode, q)), ...cg].join(',\n    ')}\n    SELECT measure, patients, ${pc('patients')} AS pct_of_cohort FROM (\n      ${rows.join('\n      UNION ALL ')}) t ORDER BY ord`;
+        }));
+      }
+      const shared = o.sharedClasses || [];
+      if (shared.length) out.push(S('shared_classes', `Shared drug classes in patients with both conditions (any record${d ? ' up to the as-of date' : ''})`, q => {
+        const rows = [...shared.map((k, i) => `SELECT ${i} AS ord, ${q.add(k, 'text')} AS drug_class, (SELECT count(*) FROM rx_${ident(k)})::int AS patients`),
+          `SELECT ${shared.length} AS ord, ${q.add('Any of: ' + shared.join(', '), 'text')}, (SELECT count(*) FROM (${shared.map(k => `SELECT patient_id FROM rx_${ident(k)}`).join(' UNION ')}) z)::int`];
+        return `${base(q)},\n    ${shared.map(k => drugUse(p, k, mode, q)).join(',\n    ')}\n    SELECT drug_class, patients, ${pc('patients')} AS pct_of_cohort FROM (\n      ${rows.join('\n      UNION ALL ')}) t ORDER BY ord`;
+      }));
+      const items = (o.sharedMonitoring || []).map(n => parts.flatMap(x => x.monitoring || []).find(m => m.item === n));   // window taken from the first included profile that lists the item
+      if (items.length) {
+        const TBL = { lab: ['ob', 'effective_date'], procedure: ['pr', 'performed_date'] };
+        out.push(S('shared_monitoring', d ? 'Shared monitoring items in patients with both conditions, done in their window before the as-of date' : 'Shared monitoring items in patients with both conditions, ever recorded', q => {
+          const per = (m, i) => {
+            const [t, col] = TBL[m.kind], from = `FROM ${t} WHERE code = ${q.add(m.code, 'text')} AND patient_id IN (SELECT patient_id FROM dcohort)`, head = `SELECT ${i} AS ord, ${q.add(m.item, 'text')} AS item`;
+            return d ? `${head}, ${q.add(m.windowDays, 'int')} AS window_days, count(DISTINCT patient_id) FILTER (WHERE ${col}::date > (SELECT d FROM ref)::date - ${q.add(m.windowDays, 'int')})::int AS patients_done_in_window, count(DISTINCT patient_id)::int AS patients_done_ever ${from} AND ${cutDate(col)}`
+              : `${head}, count(DISTINCT patient_id)::int AS patients_done ${from}`;
+          };
+          return `${base(q)}\n    SELECT item, ${d ? `window_days, patients_done_in_window, ${pc('patients_done_in_window')} AS pct_in_window, patients_done_ever, ${pc('patients_done_ever')} AS pct_ever` : `patients_done, ${pc('patients_done')} AS pct_done`} FROM (\n      ${items.map(per).join('\n      UNION ALL ')}) t ORDER BY ord`;
+        }));
+      }
+      const withRules = parts.filter(x => (x.safety || []).length);
+      if (o.safetyFlag && withRules.length) out.push(S('safety_flag', `Patients with both conditions flagged by the safety rules of the included profiles (drug class record plus latest lab${d ? ' up to the as-of date' : ''})`, q => {
+        const rules = withRules.flatMap(x => x.safety.map(r => ({ x, r })));
+        const classes = uniq(rules.flatMap(({ r }) => [r.drugClass, r.withDrugClass]).filter(Boolean));
+        const labs = uniq(rules.flatMap(({ r }) => [r.lab, r.riskGroup && r.riskGroup.egfrThreshold !== undefined ? 'egfr' : null]).filter(Boolean));
+        const fl = withRules.map(x => `fl_${idOf(x.key)} AS (SELECT DISTINCT patient_id FROM (${x.safety.map(r => safetyFlag(x, r, q)).join(' UNION ALL ')}) f)`);
+        const rows = [...withRules.map((x, i) => `SELECT ${i} AS ord, ${q.add(x.title + ': at least one rule', 'text')} AS flagged_by, (SELECT count(*) FROM fl_${idOf(x.key)})::int AS patients`),
+          `SELECT ${withRules.length} AS ord, ${q.add('Rules of either profile', 'text')}, (SELECT count(*) FROM (${withRules.map(x => `SELECT patient_id FROM fl_${idOf(x.key)}`).join(' UNION ')}) z)::int`,
+          ...(withRules.length > 1 ? [`SELECT ${withRules.length + 1} AS ord, ${q.add('Rules of both profiles', 'text')}, (SELECT count(*) FROM (${withRules.map(x => `SELECT patient_id FROM fl_${idOf(x.key)}`).join(' INTERSECT ')}) z)::int`] : [])];
+        return `${base(q)},\n    ${[...classes.map(k => drugUse(p, k, mode, q)), ...labs.map(l => latestLab(p, l, mode, q)), ...fl].join(',\n    ')}\n    SELECT flagged_by, patients, ${pc('patients')} AS pct_of_cohort FROM (\n      ${rows.join('\n      UNION ALL ')}) t ORDER BY ord`;
+      }));
+      out.push(thresholdsSection(S, p, c0));
+      return out;
+    };
+    return {
+      title: `${p.title}: overlap`,
+      description: `Patients who have both ${parts.map(x => x.title).join(' and ')}: how many, how many have each control measure at goal (both, neither, or a missing result), coverage of the shared drug classes (${(o.sharedClasses || []).join(', ') || 'none'}), shared monitoring (${(o.sharedMonitoring || []).join(', ') || 'none'}), and how many are flagged by the safety rules of the included profiles. V2 uses any coded record and the latest dated result. V4 cuts at the as-of date. Goals and rules come from the included profiles (demo, clinician review needed).`,
       v3: sec('v2'), v4: sec('v4')
     };
   }
@@ -672,7 +742,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const FS = (name, title, sql, drill) => (drill ? { name, title, sql, drill } : { name, title, sql });
   const defs = [];
   const idsReg = register({ def: a => defs.push(a), S: FS }, real);
-  ok([...idsReg].sort().join() === 'dm2_care_gaps,dm2_complications,dm2_control,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_safety,dm2_treatment,htn_care_gaps,htn_control,htn_monitoring,htn_overview,htn_safety,htn_treatment', 'register ids: ' + idsReg.join());
+  ok([...idsReg].sort().join() === 'dm2_care_gaps,dm2_complications,dm2_control,dm2_htn_overlap,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_safety,dm2_treatment,htn_care_gaps,htn_control,htn_monitoring,htn_overview,htn_safety,htn_treatment', 'register ids: ' + idsReg.join());
   const byId = Object.fromEntries(defs.map(d => [d.id, d]));
   ok(byId.dm2_overview.category === 'Disease: Type 2 diabetes' && byId.htn_overview.category === 'Disease: Hypertension' && byId.dm2_htn_overview.category === 'Disease: DM2 + HTN', 'categories (DM-2)');
   ok(byId.dm2_control.category === 'Disease: Type 2 diabetes' && byId.htn_control.category === 'Disease: Hypertension' && !byId.dm2_htn_control, 'control: dm2 and htn only (combined profile lists no control)');
@@ -740,6 +810,16 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(!m2.sqls[0].includes('effective_date') && !m2.sqls[0].includes('performed_date'), 'monitoring V2 uses no dates');
   ok(m4.sqls[0].includes('performed_date::date <= (SELECT d FROM ref)') && m4.sqls[0].includes('FILTER (WHERE effective_date::date > (SELECT d FROM ref)::date - $') && m4.q.params.includes(365), 'monitoring V4 cuts at the as-of date and uses the profile window in days');
   ok(run(byId.htn_monitoring, 'v4').q.params.includes('2823-3'), 'htn monitoring uses htn codes');
+  // C8: overlap analytic (combined profile only)
+  ok(byId.dm2_htn_overlap && byId.dm2_htn_overlap.category === 'Disease: DM2 + HTN' && !byId.dm2_overlap && !byId.htn_overlap, 'overlap: combined profile only');
+  const o2 = run(byId.dm2_htn_overlap, 'v3'), o4 = run(byId.dm2_htn_overlap, 'v4');
+  ok(o2.secs.map(x => x.name).join() === 'both_conditions,control,shared_classes,shared_monitoring,safety_flag,thresholds' && o4.secs.map(x => x.name).join() === o2.secs.map(x => x.name).join(), 'overlap sections: ' + o2.secs.map(x => x.name));
+  ok(o2.sqls[0].includes('dc_dm2') && o2.sqls[0].includes('dc_htn') && o2.sqls[0].includes('FROM dcohort'), 'overlap both_conditions reads both cohorts and the combined one');
+  ok(o2.sqls[1].includes('cg_dm2 AS') && o2.sqls[1].includes('cg_htn AS') && o2.sqls[1].includes('LEFT JOIN lab_dbp b') && o2.q.params.includes(7) && o2.q.params.includes(130) && o2.q.params.includes(80), 'overlap control: dm2 and htn goals from their own profiles, BP needs both readings');
+  ok(o2.sqls[2].includes('rx_acei') && o2.sqls[2].includes('rx_arb') && o2.q.params.includes('314077') && o2.q.params.includes('979492'), 'overlap shared classes: acei and arb codes');
+  ok(o2.sqls[3].includes('FROM ob WHERE code = ') && !o2.sqls[3].includes('effective_date') && o4.sqls[3].includes('effective_date::date > (SELECT d FROM ref)::date - $') && o4.q.params.includes(365), 'overlap shared monitoring: eGFR, V2 no dates, V4 window from the profile');
+  ok(o2.sqls[4].includes('fl_dm2 AS') && o2.sqls[4].includes('fl_htn AS') && o2.sqls[4].includes('INTERSECT') && o2.sqls[4].includes('lab_egfr') && o2.sqls[4].includes('lab_potassium') && o2.q.params.includes(45) && o2.q.params.includes(5.5), 'overlap safety: rules of both profiles with their own thresholds, shared eGFR lab once');
+  ok(o2.sqls[4].split('lab_egfr AS (').length === 2, 'overlap safety: lab_egfr defined once');
   // C7: care gaps analytic
   ok(byId.dm2_care_gaps && byId.htn_care_gaps && !byId.dm2_htn_care_gaps, 'care gaps: dm2 and htn only');
   const g2 = run(byId.dm2_care_gaps, 'v3'), g4 = run(byId.dm2_care_gaps, 'v4'), gh = run(byId.htn_care_gaps, 'v4');
