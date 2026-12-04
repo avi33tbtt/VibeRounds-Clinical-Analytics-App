@@ -1,0 +1,188 @@
+# Disease Module for the Cohort Analytics App: Plan and Tracker
+
+Repo (work here): https://github.com/avi33tbtt/VibeRounds-Clinical-Analytics-App
+Pattern to copy (read only): https://github.com/avi33tbtt/VibeRounds-Case-Based-Clinical-Analytics-App (`case-dm-htn.js`, `disease-profile.js`, `profiles/`, `templates/`)
+Studio / marketplace context (read only, later): https://github.com/avi33tbtt/Vibe-Rounds---Clinical-Intelligence-Studio
+
+Prototype. Synthetic or de-identified data only. Not for clinical use. All thresholds and codes are DEMO values until a named clinician reviews them (same rule as CD-8 in the case app).
+
+---
+
+## PROGRESS SNAPSHOT (Claude updates this at the end of every task)
+
+- Last task delivered: none yet
+- Next task: A1
+- Base commit of the repo when work started: (fill in at A1)
+- Open questions for the owner: none
+
+## PROGRESS LOG (newest first, one line per delivered task)
+
+(empty)
+
+---
+
+## PROTOCOL (instructions for Claude, built for small free-plan sessions)
+
+1. **One task per session.** Do only the next task whose Status is TODO and whose "Needs" tasks are DONE. Never start a second task unprompted.
+2. Clone the cohort repo (`git clone https://github.com/avi33tbtt/VibeRounds-Clinical-Analytics-App`). Read this file first. Record the base commit: `git rev-parse HEAD`.
+3. **Never open `index.html` (11k lines) or `analytics.js` (3.7k lines) whole.** Use `grep -n` to find a landmark, then `sed -n 'A,Bp'` on at most 60 lines. Landmarks (line numbers drift, so re-grep):
+   - `analytics.js`: `const VIEWS = [` (scoped views p, dx, ob, rx, pr, en, al, im, ref); `const pct =`; `const S = (name, title, sql, drill)`; `const def = a => CATALOG.push(a)`; `chronic_control` (best example of an analytic with V2 and V4); `hasMode` near line 23 (an analytic's `only: ['v2','v4']` limits its modes); `app.get('/api/analytics/catalog'` near the end.
+   - `index.html`: `DASH_PLAYBOOKS` (named sets of analytic ids, near line 8905); the dashboard groups list (`key: 'quality'`, near line 9038); `loadCatalogUI`.
+   - `patterns-sql-check.js`: the PGlite harness to copy for real-Postgres checks.
+4. Do the task. Touch only the files named in the task. Keep new code small and plain (see Architecture rules).
+5. Before zipping run only `node --check <each changed .js file>`. Do **not** run the full test suite unless the owner asks.
+6. **Deliver the zip FIRST**, then reply with 3 to 6 lines: what changed, what to check, and then ask: "Run tests, or do the next task (<ID>)?"
+7. Update this file in the same zip: set the task row to DONE with the date, update the SNAPSHOT, add one LOG line.
+8. Zip rule (changed and new files only, with their repo paths, nothing else):
+   ```bash
+   git add -A && git diff --cached --name-only --diff-filter=AMR <BASE> | zip ../task-<ID>.zip -@
+   git diff --cached --name-only --diff-filter=D <BASE> > DELETED.txt   # only if something was deleted; add it to the zip
+   ```
+   Then present the zip. The owner unzips over the repo and commits.
+9. If a task turns out too big for one session, stop at a natural point, deliver what exists, split the row into `<ID>a` and `<ID>b` in this file, and say so.
+10. When asked to "run tests": run the single selftest named in the task (`node <file>.js --selftest`), plus the PGlite check if the task names one (`npm install --no-save @electric-sql/pglite` first). Report pass or fail in 3 lines. Fix only what failed.
+
+---
+
+## ARCHITECTURE (decided up front, to keep complexity low)
+
+**Idea.** A disease is a **JSON profile** (data). One small generic builder turns a profile into catalog analytics. Adding CKD, COPD, etc. later means adding a JSON file, not code. That same JSON file is what the marketplace will publish later.
+
+```
+disease-modules/dm2.json  htn.json  dm2-htn.json  _template.json   <- profiles (codes, drug classes, screening, safety rules, DEMO thresholds)
+disease-module.js        <- NEW. validateProfile(), loadProfiles(), SQL builders, register(helpers)
+disease-sql-check.js     <- NEW, optional. PGlite real-Postgres check with planted patients
+analytics.js             <- ONE hook (about 8 lines): require('./disease-module').register({ def, S, pct, ... })
+index.html               <- small edit only: playbooks for each disease (no new tab)
+```
+
+**Rules**
+
+- **R1 No new tables, no new routes, no new tab.** The analytics appear in the existing catalog (`/api/analytics/catalog`, `/run`, `/run-all`) under category "Disease: <title>", so scope (batch, group, cohort), modes, drill-down, sessions and export all work as they already do.
+- **R2 Do not edit** `knowledge.js`, `terminology.js`, `security.js`, `synthetic.js`, `db-readonly.sql`. The case app copies these by hash (`sync-from-cohort.js`); editing them forces a re-sync and risks drift. All new codes live in the profile JSON.
+- **R3 Leave `diseases.js` alone.** It is an old profile validator for synthetic data and `server.js` does not load it. The new module is `disease-module.js` (a different, much smaller thing). Delete `diseases.js` yourself later if you want.
+- **R4 Dependency injection.** `disease-module.js` never requires `analytics.js`. `analytics.js` passes its helpers in. No circular requires.
+- **R5 Modes.** Build V2 (coded, no dates) and V4 (coded, dated, cut at the as-of date) first (`only: ['v2','v4']`; V3 and V5 follow V2 and V4 automatically). V1 (text) is an optional late task (F5).
+- **R6 Thresholds are data.** Every number (goal, band, window, eGFR cut-off) lives in the profile under `thresholds` with `"demo": true`. Each analytic shows a text section "Thresholds used (demo, clinician review needed)". No number is hard-coded in SQL builders.
+- **R7 Cohort level only.** Counts, rates, bands and distributions. Small cells follow the app's existing rules. Care gaps use the existing `drilldown: true` for patient ids.
+- **R8 Same names as the case app** where it makes sense, so the two apps and the marketplace line up later:
+
+| Case app analytic | Cohort analytic id (this plan) |
+|---|---|
+| `dm2-hba1c-control` | `dm2_control` |
+| `dm2-treatment` | `dm2_treatment` |
+| `dm2-screening` | `dm2_monitoring` |
+| `dm2-safety` | `dm2_safety` |
+| `dm2-complications` | `dm2_complications` |
+| `htn-bp-control` | `htn_control` |
+| `htn-treatment` | `htn_treatment` |
+| `htn-safety` | `htn_safety` |
+| `htn-risk-followup` | `htn_followup` |
+| `dm2-htn-bundle` | `dm2_htn_overlap` |
+| (new at cohort level) | `<key>_overview`, `<key>_care_gaps` |
+
+**Profile shape (target, finalised in A2).** `schema` (`vibe-rounds-disease-module/1`), `key`, `title`, `version`, `status` (`demo`), `condition` (codes + text terms + ICD-10 pattern), `labs[]` (name, LOINC, unit), `drugClasses[]` (name, RxNorm codes, terms), `control` (lab, goal direction, bands), `monitoring[]` (item, kind lab or procedure, code, window days), `safety[]` (drug class, lab, comparator, value, message), `complications[]` (name, codes), `thresholds` (all numbers, `demo: true`), `analytics[]` (which analytics this disease gets). Combined profiles (`dm2-htn`) list `includes: ['dm2','htn']`.
+
+---
+
+## DECISIONS (defaults chosen so nothing blocks; tell Claude if you want to change one)
+
+| ID | Decision | Default |
+|---|---|---|
+| DM-1 | Analytic id style | underscores, `<disease>_<topic>` (cohort catalog style), table in R8 |
+| DM-2 | Category label in catalog | `Disease: Type 2 diabetes`, `Disease: Hypertension`, `Disease: DM2 + HTN` |
+| DM-3 | Codes | reuse the demo codes from `case-dm-htn.js` (top 60 lines) so both apps agree |
+| DM-4 | Modes first | V2 and V4 |
+| DM-5 | Where profiles live | `disease-modules/` folder, loaded at startup, a bad file fails loudly at startup |
+
+---
+
+## STATUS LEGEND
+
+TODO, DONE, SPLIT (row was split), LOCKED (do not start until the owner unlocks), OPTIONAL.
+Size: XS under 60 lines, S 60 to 150, M 150 to 250 new lines. No task is larger than M.
+
+---
+
+## PHASE A: Decide and scaffold (docs and pure code, no database)
+
+| ID | Needs | Task (one chunk) | Files touched | Size | Status |
+|----|-------|------------------|---------------|------|--------|
+| A1 | none | Clone, record base commit, put this plan in the repo root. Write `docs/DISEASE_MODULE_DESIGN.md` (1 page): the architecture and rules above, the profile shape, the analytic list, the "do not touch" list. Confirm in 3 lines that `analytics.js` has the landmarks in the Protocol. Docs only. | this file, `docs/DISEASE_MODULE_DESIGN.md` | XS | TODO |
+| A2 | A1 | `disease-module.js` part 1: `validateProfile(p)` returning `{ ok, errors }` (reject unknown fields, bad key, missing codes, thresholds without `demo`, number outside a plausible range per LOINC), `loadProfiles()` (reads `disease-modules/*.json`, throws on an invalid file, resolves `includes`). Add `disease-modules/_template.json` (the annotated empty profile, skipped by the loader). Include `--selftest`. | `disease-module.js`, `disease-modules/_template.json` | M | TODO |
+
+## PHASE B: Profiles (data only, no SQL)
+
+Copy codes from the case app's `case-dm-htn.js` and `profiles/*.json`. Mark every threshold `demo: true`. A clinician reviews later.
+
+| ID | Needs | Task | Files touched | Size | Status |
+|----|-------|------|---------------|------|--------|
+| B1 | A2 | `disease-modules/dm2.json`: condition codes and terms, HbA1c / eGFR / UACR / LDL labs, drug classes (metformin, sulfonylurea, DPP4, SGLT2i, GLP1RA, insulin, statin, ACEi/ARB), annual monitoring items, safety rules (metformin with low eGFR, insulin or sulfonylurea with low HbA1c in older or CKD patients), complications (CKD, retinopathy, neuropathy, CVD), thresholds. Add its validation to the selftest. | `disease-modules/dm2.json`, `disease-module.js` (selftest only) | S | TODO |
+| B2 | A2 | `disease-modules/htn.json`: BP (systolic and diastolic LOINC), drug classes (ACEi, ARB, CCB, thiazide, beta blocker, MRA), monitoring (potassium, creatinine, eGFR, annual BP), safety (ACEi/ARB with high potassium or low eGFR, dual RAAS block), thresholds. Validate in selftest. | `disease-modules/htn.json`, selftest | S | TODO |
+| B3 | B1, B2 | `disease-modules/dm2-htn.json`: `includes: ['dm2','htn']`, overlap rules (both controlled, ACEi/ARB use in both, shared monitoring). Selftest checks `includes` resolution. | `disease-modules/dm2-htn.json`, selftest | XS | TODO |
+
+## PHASE C0: Registration hook (proves the wiring end to end)
+
+| ID | Needs | Task | Files touched | Size | Status |
+|----|-------|------|---------------|------|--------|
+| C0 | B1 | In `disease-module.js` add `register(h)` where `h = { def, S, pct, ... }` (pass only helpers actually used). Add the shared SQL blocks used by every analytic: `cohortCte(profile, mode)` (patients with the disease, with index date in V4), `latestLab(profile, labName, mode)`, `drugUse(profile, className)`. Hook in `analytics.js`: one `require('./disease-module').register({...})` line placed after the last `def(...)`. Register only a placeholder analytic `<key>_overview` returning the denominator, for each loaded profile. Selftest: register into a fake `def`, check ids, categories and `only`. | `disease-module.js`, `analytics.js` (hook only) | M | TODO |
+| D1 | C0 | `disease-sql-check.js`: copy the PGlite harness from `patterns-sql-check.js` (stand-in views p, dx, ob, rx, pr, en, ref). Plant 6 DM2 patients and 4 HTN patients with known answers. First check: the `_overview` denominator for dm2 and htn. Later tasks add one check each. `npm install --no-save @electric-sql/pglite` (optional, not a dependency). | `disease-sql-check.js` | S | TODO |
+
+## PHASE C: Analytics (one per task; each adds its SQL builder plus one PGlite check)
+
+Each analytic returns small sections via `S(...)`, in V2 and V4, with the "Thresholds used" text section. Each task adds about 30 lines to `disease-sql-check.js`.
+
+| ID | Needs | Task | Files touched | Size | Status |
+|----|-------|------|---------------|------|--------|
+| C1 | D1 | `<key>_overview`: denominator, age bands by sex, comorbidity count, V4 adds new cases per year and years since diagnosis. | `disease-module.js`, `disease-sql-check.js` | M | TODO |
+| C2 | C1 | `dm2_control` and `htn_control` (one builder, driven by profile `control`): V2 patients by band using the latest result, % at goal; V4 adds latest result within 12 months of the as-of date, control rate by year, days between tests. Model on `chronic_control`. | same | M | TODO |
+| C3 | C2 | `<key>_treatment`: patients per drug class, number of classes per patient, monotherapy vs combination; V4 adds first drug class started and days from diagnosis to first drug. | same | M | TODO |
+| C4 | C2 | `<key>_monitoring`: % of the disease cohort with each monitoring item done in the window (V2: ever done, V4: within the profile window of the as-of date). | same | S | TODO |
+| C5 | C3 | `<key>_safety`: counts of patients flagged by each profile safety rule (drug class plus latest lab comparator). V4 uses latest lab at the as-of date. | same | S | TODO |
+| C6 | C1 | `<key>_complications`: prevalence of each listed complication among the cohort, and by age band. | same | S | TODO |
+| C7 | C2, C3, C4 | `<key>_care_gaps`: above goal, and not tested in the window, and (V4) no treatment change after the second above-goal result. Section hooks into the existing drill-down so patient (case) ids come back with each count. Check that `drilldown: true` works for this analytic. | same | M | TODO |
+| C8 | B3, C2, C5 | `dm2_htn_overlap` for the combined profile: both conditions, both controlled, ACEi/ARB coverage, patients with both and a safety flag. | same | M | TODO |
+| C9 | C1 to C8 | Catalog polish: titles, descriptions, `params` (let the user pick the control measure or drug class where the profile has more than one), `methodInfo` wording for V2 and V4. No new logic. | `disease-module.js` | S | TODO |
+
+## PHASE E: UI (smallest possible, existing screens only)
+
+| ID | Needs | Task | Files touched | Size | Status |
+|----|-------|------|---------------|------|--------|
+| E1 | C2 | `index.html`: add three playbooks to `DASH_PLAYBOOKS` (`dm2`, `htn`, `dm2-htn`) listing that disease's analytic ids. Find the array with `grep -n DASH_PLAYBOOKS`. Playbooks are built from the catalog, so ids must match C1 to C8 (ids of not-yet-built analytics are skipped by the existing code; verify that, else add only built ids). | `index.html` (about 6 lines) | XS | TODO |
+| E2 | E1 | `index.html`: make the dashboard group list include category `Disease: *` as one group "Disease modules" (grep `key: 'quality'` for the pattern). | `index.html` (about 10 lines) | XS | TODO |
+| E3 | E2 | Check that Output tab, drill-down panel, session save and export work for a disease analytic. Fix only what breaks. Report in 5 lines. | `index.html` if needed | S | TODO |
+| E4 | E3 | OPTIONAL: a small "Disease summary" strip on the dashboard (denominator, % at goal, % with a care gap) read from the already-run analytics, no new query. | `index.html` | S | OPTIONAL |
+
+## PHASE F: Hardening and docs
+
+| ID | Needs | Task | Files touched | Size | Status |
+|----|-------|------|---------------|------|--------|
+| F1 | C9 | Add `node disease-module.js --selftest` to the `test` script in `package.json`. Add an npm script `check:disease` for the PGlite check. | `package.json` | XS | TODO |
+| F2 | F1 | README: add `disease-module.js`, `disease-modules/` and `disease-sql-check.js` to the Files table; add a short "Disease modules" section (what you get, how to run a playbook). `CHANGES.md`: one entry. | `README.md`, `CHANGES.md` | XS | TODO |
+| F3 | F2 | `docs/HOW_TO_ADD_A_DISEASE.md`: step list (copy `_template.json`, fill codes, validate, restart, run playbook), a review checklist for clinicians, the rule that thresholds are demo until reviewed. | `docs/HOW_TO_ADD_A_DISEASE.md` | XS | TODO |
+| F4 | F3 | Proof of the pattern: add `disease-modules/ckd.json` (data only). Success means it appears in the catalog with **no code change**. If code had to change, record why in the LOG and fix the builder. | `disease-modules/ckd.json` | S | TODO |
+| F5 | C9 | OPTIONAL: V1 (text) mode for control and treatment, using the profile's text terms. Add `v1` and drop `only` for those analytics. | `disease-module.js` | M | OPTIONAL |
+| G1 | C9 | Docs only: a parity table of cohort analytic vs case analytic (same profile codes? same thresholds? what differs). Input for the later marketplace work. | `docs/CASE_COHORT_PARITY.md` | XS | TODO |
+
+---
+
+## PHASE Z: Marketplace and Studio integration (LOCKED, much later)
+
+Do not start any row here until the owner says "unlock Z". Read the case repo's `docs/IR13-STUDIO-MAPPING.md` and Studio `docs/PACKAGE-DESIGN.md` first; both apps should publish the same kind of disease artefact.
+
+| ID | Needs | Task | Status |
+|----|-------|------|--------|
+| Z0 | F4 | Read Studio and CCIS package contracts. Decide how a profile maps to a pathway package, an analytics package and a **rule pack** (all numbers go to the rule pack, none in the profile body). Docs only. | LOCKED |
+| Z1 | Z0 | Split each profile into `profile body` (codes, classes, items) and `rule pack` (thresholds). Loader reads both. | LOCKED |
+| Z2 | Z1 | Export a profile as a package (manifest, checksum, `dataEgress` declaration). | LOCKED |
+| Z3 | Z2 | Import a package from the marketplace into `disease-modules/` after the same `validateProfile` check; reviewed-by field required for non-demo status. | LOCKED |
+| Z4 | Z3 | Marketplace tab (list, enable, disable). Shared design with the case app tab (its rows J1 to J4). | LOCKED |
+| Z5 | Z4 | Studio link: open a disease in Studio, publish edits back. | LOCKED |
+
+---
+
+## ORDER AT A GLANCE
+
+A1, A2, B1, B2, B3, C0, D1, C1, C2, C3, C4, C5, C6, C7, C8, C9, E1, E2, E3, F1, F2, F3, F4, G1, then optional E4 and F5. Z only when unlocked.
+
+First message to Claude in a new session: "Here is the plan file. Clone the repo and do the next TODO task. Zip first, then ask."
