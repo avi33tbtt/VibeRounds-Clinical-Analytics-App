@@ -31,7 +31,8 @@
     "lab": "hba1c",
     "goal": "below",
     "goalThreshold": "hba1cGoal",
-    "bands": ["<7.0", "7.0 to <8.0", "8.0 to 9.0", ">9.0"]
+    "bandThresholds": ["hba1cBand1", "hba1cBand2", "hba1cBand3"],
+    "bands": ["<7.0", "7.0 to <8.0", "8.0 to <9.0", "9.0 or more"]
   },
   "monitoring": [
     { "item": "UACR", "kind": "lab", "code": "9318-7", "windowDays": 365 },

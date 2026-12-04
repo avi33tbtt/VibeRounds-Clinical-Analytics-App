@@ -65,6 +65,12 @@ async function main() {
   // labs and drugs for the shared SQL blocks
   await lab('d1', '4548-4', 7.5, '2024-03-01'); await lab('d1', '4548-4', 6.8, '2024-09-01');
   await lab('d2', '4548-4', 8.2, '2024-02-02'); await lab('d2', '4548-4', 9.1, '2025-03-01');   // the 2025 result is after the as-of date
+  await lab('d1', '4548-4', 6.9, '2023-06-01'); await lab('d2', '4548-4', 7.7, '2023-02-02'); await lab('d5', '4548-4', 6.5, '2022-05-05');   // older results (C2)
+  // blood pressure for htn_control: sbp 8480-6, dbp 8462-4. h1 two visits, h2 after-as-of diagnosis, d5 high sbp, d6 no dbp
+  await lab('h1', '8480-6', 150, '2023-05-01'); await lab('h1', '8462-4', 95, '2023-05-01'); await lab('h1', '8480-6', 125, '2024-05-01'); await lab('h1', '8462-4', 78, '2024-05-01');
+  await lab('h2', '8480-6', 145, '2024-06-01'); await lab('h2', '8462-4', 92, '2024-06-01');
+  await lab('d5', '8480-6', 135, '2024-07-01'); await lab('d5', '8462-4', 70, '2024-07-01');
+  await lab('d6', '8480-6', 118, '2024-08-01');
   await rx('d1', '861007', '2019-01-01'); await rx('d1', '861007', '2024-10-01');               // metformin, two records
   await rx('d3', '861007', '2025-02-02');                                                       // after the as-of date
   await rx('x3', '861007', '2024-01-01');                                                       // not in the cohort
@@ -119,10 +125,10 @@ async function main() {
   // ---- shared SQL blocks (cohortCte is used by each; latestLab and drugUse are the helpers later analytics call) ----
   const dm2 = profiles.get('dm2');
   let rows = await runBlocks(dm2, 'v4', (qq) => dm.latestLab(dm2, 'hba1c', 'v4', qq), 'SELECT patient_id, v::float8 AS v, d::text AS d FROM lab_hba1c ORDER BY 1');
-  assert.deepStrictEqual(rows.map((x) => [x.patient_id, x.v, x.d]), [['d1', 6.8, '2024-09-01'], ['d2', 8.2, '2024-02-02']]);
-  ok('latestLab V4: latest result on or before the as-of date (d1 6.8, d2 8.2 not the 2025 value; x3 not in the cohort)');
+  assert.deepStrictEqual(rows.map((x) => [x.patient_id, x.v, x.d]), [['d1', 6.8, '2024-09-01'], ['d2', 8.2, '2024-02-02'], ['d5', 6.5, '2022-05-05']]);
+  ok('latestLab V4: latest result on or before the as-of date (d1 6.8, d2 8.2 not the 2025 value, d5 6.5; x3 not in the cohort)');
   rows = await runBlocks(dm2, 'v2', (qq) => dm.latestLab(dm2, 'hba1c', 'v2', qq), 'SELECT patient_id, v::float8 AS v FROM lab_hba1c ORDER BY 1');
-  assert.deepStrictEqual(rows.map((x) => [x.patient_id, x.v]), [['d1', 6.8], ['d2', 9.1]]);
+  assert.deepStrictEqual(rows.map((x) => [x.patient_id, x.v]), [['d1', 6.8], ['d2', 9.1], ['d5', 6.5]]);
   ok('latestLab V2: dates do not filter (d2 gives the 2025 result 9.1), the latest dated result is still the one taken');
   rows = await runBlocks(dm2, 'v4', (qq) => dm.drugUse(dm2, 'metformin', 'v4', qq), 'SELECT patient_id, first_date::text AS f, last_date::text AS l, n FROM rx_metformin ORDER BY 1');
   assert.deepStrictEqual(rows.map((x) => [x.patient_id, x.f, x.l, x.n]), [['d1', '2019-01-01', '2024-10-01', 2]]);
@@ -160,7 +166,39 @@ async function main() {
   assert.deepStrictEqual(pairs(r.new_cases_per_year, 'year', 'new_cases'), [[2016, 1], [2023, 1]]);
   ok('dm2_htn_overview V4 new cases per year: the later diagnosis date (2016 d5, 2023 d6)');
 
-  // ---- later tasks add their check below this line (C2 control, C3 treatment, C4 monitoring, C5 safety, C6 complications, C7 care gaps, C8 overlap) ----
+  // ---- C2: control (bands, at goal, V4 recent window, control rate by year, days between tests) ----
+  const named = (rows, k, v) => Object.fromEntries(rows.map((x) => [x[k], x[v]]));
+  r = await runAnalytic('dm2_control', 'v2');
+  assert.deepStrictEqual(named(r.bands, 'band', 'patients'), { '<7.0': 2, '9.0 or more': 1, 'no result': 3 });
+  ok('dm2_control V2 bands: d1 and d5 under 7, d2 latest result 9.1 (2025, no date cut), 3 with no result');
+  assert.deepStrictEqual(r.bands.map((x) => x.band), ['<7.0', '9.0 or more', 'no result']); ok('dm2_control V2 bands come in band order, "no result" last');
+  assert.deepStrictEqual([r.at_goal[0].cohort, r.at_goal[0].with_result, r.at_goal[0].at_goal, r.at_goal[0].pct_at_goal], [6, 3, 2, 66.7]);
+  ok('dm2_control V2 at goal: 2 of 3 with a result (66.7%), cohort 6');
+  r = await runAnalytic('dm2_control', 'v4');
+  assert.deepStrictEqual(named(r.bands, 'band', 'patients'), { '<7.0': 2, '8.0 to <9.0': 1, 'no result': 1 });
+  ok('dm2_control V4 bands: the 2025 result is cut (d2 is 8.2), d6 has no result');
+  assert.deepStrictEqual([r.at_goal[0].cohort, r.at_goal[0].with_result, r.at_goal[0].at_goal, r.at_goal[0].pct_at_goal], [4, 3, 2, 66.7]);
+  ok('dm2_control V4 at goal: 2 of 3 (66.7%), cohort 4');
+  assert.deepStrictEqual([r.recent[0].cohort, r.recent[0].with_recent_result, r.recent[0].at_goal, r.recent[0].pct_at_goal, r.recent[0].without_recent_result], [4, 2, 1, 50, 2]);
+  ok('dm2_control V4 recent (12 months): d1 and d2 only (d5 result is from 2022), 1 at goal (50%), 2 without a recent result');
+  assert.deepStrictEqual(r.control_by_year.map((x) => [x.year, x.patients_tested, x.at_goal, x.pct_at_goal]), [[2022, 1, 1, 100], [2023, 2, 1, 50], [2024, 2, 1, 50]]);
+  ok('dm2_control V4 control rate by year: 2022 100%, 2023 50%, 2024 50% (2025 result cut)');
+  assert.deepStrictEqual([r.days_between_tests[0].patients_with_2_or_more_tests, r.days_between_tests[0].intervals, r.days_between_tests[0].mean_days, r.days_between_tests[0].median_days], [2, 3, 274.3, 274]);
+  ok('dm2_control V4 days between tests: 2 patients, 3 intervals (274, 184, 365), mean 274.3, median 274');
+  r = await runAnalytic('htn_control', 'v2');
+  assert.deepStrictEqual(named(r.bands, 'band', 'patients'), { normal: 1, elevated: 1, 'stage 1': 1, 'stage 2': 1 });
+  ok('htn_control V2 bands by systolic: d6 normal (118), h1 elevated (125), d5 stage 1 (135), h2 stage 2 (145)');
+  assert.deepStrictEqual([r.at_goal[0].cohort, r.at_goal[0].with_result, r.at_goal[0].at_goal, r.at_goal[0].pct_at_goal], [4, 4, 1, 25]);
+  ok('htn_control V2 at goal: only h1 (d6 has no diastolic reading, so is not at goal), 25%');
+  r = await runAnalytic('htn_control', 'v4');
+  assert.deepStrictEqual([r.at_goal[0].cohort, r.at_goal[0].with_result, r.at_goal[0].at_goal, r.at_goal[0].pct_at_goal], [3, 3, 1, 33.3]);
+  ok('htn_control V4 at goal: h2 is out (diagnosis after the as-of date), 1 of 3 (33.3%)');
+  assert.deepStrictEqual(r.control_by_year.map((x) => [x.year, x.patients_tested, x.at_goal, x.pct_at_goal]), [[2023, 1, 0, 0], [2024, 3, 1, 33.3]]);
+  ok('htn_control V4 control rate by year: 2023 0%, 2024 33.3%');
+  assert.deepStrictEqual([r.days_between_tests[0].patients_with_2_or_more_tests, r.days_between_tests[0].intervals, r.days_between_tests[0].mean_days, r.days_between_tests[0].median_days], [1, 1, 366, 366]);
+  ok('htn_control V4 days between tests: h1 only, 366 days');
+
+  // ---- later tasks add their check below this line (C3 treatment, C4 monitoring, C5 safety, C6 complications, C7 care gaps, C8 overlap) ----
 
   console.log(n + ' checks passed on real Postgres (PGlite)');
   await db.close();

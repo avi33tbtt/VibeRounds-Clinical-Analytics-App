@@ -21,6 +21,7 @@
     "lab": "examplelab",
     "goal": "below",
     "goalThreshold": "goal",
+    "bandThresholds": ["goal"],
     "bands": ["goal", "high"]
   },
   "monitoring": [

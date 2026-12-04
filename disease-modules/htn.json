@@ -35,6 +35,7 @@
     "goalThreshold": "sbpGoal",
     "lab2": "dbp",
     "goalThreshold2": "dbpGoal",
+    "bandThresholds": ["sbpElevated", "sbpStage1", "sbpStage2"],
     "bands": ["normal", "elevated", "stage 1", "stage 2"]
   },
   "monitoring": [
