@@ -967,6 +967,7 @@ __s.readiness = readiness;
 // SECTION: Analytics added after the first 14 (V1/V3/V4)  (was analytics-ext.js)
 // ======================================================================
 const analyticsExt = (() => {
+const LR = require('./lab-ranges');
 const module = { exports: {} };
 // New analytics. Receives the helper kit exported by analytics.js.
 // Add one def({...}) block per roadmap step inside extend().
@@ -1249,31 +1250,51 @@ module.exports = function extend(k) {
   // lf columns: patient_id, code, unit ('' when missing), v, effective_date, src, lo, hi, abn (boolean or NULL). Only constants go into the SQL.
   const LAB_MIN_N = 30;
   const jnum = path => `(CASE WHEN ${path} ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN (${path})::float8 END)`;
-  const labFlagCtes = (q, c) => { const LL = ((c && c.labLimits) || []).filter(l => !l.sex && l.ageMin == null && l.ageMax == null); /* sex/age limits are matched in B2 */ return `labx AS (SELECT o.patient_id, o.code, COALESCE(o.unit, '') AS unit, o.value::float8 AS v, o.effective_date,
+  // Step B2-B3: a reviewer range and a demo default are chosen PER RESULT by unit, sex and age (specificity: sex+age, sex, age, general; narrower band wins a tie),
+  // the same order as resolveRange() in lab-ranges.js. Sex comes from p.gender, age is whole years at the result date (the as-of date when a result has no date); no birth date leaves the query.
+  // Priority per result: reviewer limit, reference range (group), interpretation flag (group), demo default (c.labDemo !== false), statistical (30+ results), none.
+  // lf adds columns applies_to (who the range is for; 'everyone' when general or not from a reviewer/demo row).
+  const appliesLabel = l => LR.describe({ sex: l.sex, ageMin: l.ageMin, ageMax: l.ageMax });
+  const rangeValues = (q, list, withUnit) => list.length ? list.map(l => `(${q.add(l.code, 'text')}, ${l.unit ? q.add(l.unit, 'text') : 'NULL::text'}, ${l.sex ? q.add(l.sex, 'text') : 'NULL::text'}, ${l.ageMin == null ? 'NULL::int' : Math.floor(Number(l.ageMin)) + '::int'}, ${l.ageMax == null ? 'NULL::int' : Math.floor(Number(l.ageMax)) + '::int'}, ${l.lo === null || l.lo === undefined ? 'NULL::float8' : Number(l.lo) + '::float8'}, ${l.hi === null || l.hi === undefined ? 'NULL::float8' : Number(l.hi) + '::float8'}, ${q.add(appliesLabel(l), 'text')})`).join(', ') : '(NULL::text, NULL::text, NULL::text, NULL::int, NULL::int, NULL::float8, NULL::float8, NULL::text)';
+  const pickRange = t => `LEFT JOIN LATERAL (SELECT r.* FROM ${t} r WHERE r.code = x.code AND (r.unit IS NULL OR lower(r.unit) = lower(x.unit)) AND (r.sex IS NULL OR r.sex = x.sex)
+          AND (r.amin IS NULL OR x.age >= r.amin) AND (r.amax IS NULL OR x.age < r.amax)
+          ORDER BY (r.unit IS NOT NULL)::int DESC, ((r.sex IS NOT NULL)::int * 2 + (r.amin IS NOT NULL OR r.amax IS NOT NULL)::int) DESC, COALESCE(r.amax, 130) - COALESCE(r.amin, 0) LIMIT 1) ${t === 'ov' ? 'rv' : 'dv'} ON TRUE`;
+  const labFlagCtes = (q, c) => {
+    const LL = ((c && c.labLimits) || []).map(l => ({ ...l })), DM = (c && c.labDemo === false) ? [] : LR.RANGE_SEED.map(r => ({ code: r.code, unit: r.unit, sex: r.sex, ageMin: r.ageMin, ageMax: r.ageMax, lo: r.low, hi: r.high }));
+    return `labx AS (SELECT o.patient_id, o.code, COALESCE(o.unit, '') AS unit, o.value::float8 AS v, o.effective_date,
         ${jnum(`o.j->'referenceRange'->0->'low'->>'value'`)} AS rlo, ${jnum(`o.j->'referenceRange'->0->'high'->>'value'`)} AS rhi,
-        upper(o.j->'interpretation'->0->'coding'->0->>'code') AS flag, o.j->'code'->'coding'->0->>'display' AS disp
-      FROM ob o WHERE o.value IS NOT NULL AND o.code IS NOT NULL),
+        upper(o.j->'interpretation'->0->'coding'->0->>'code') AS flag, o.j->'code'->'coding'->0->>'display' AS disp,
+        CASE lower(btrim(pp.gender)) WHEN 'male' THEN 'M' WHEN 'm' THEN 'M' WHEN 'female' THEN 'F' WHEN 'f' THEN 'F' END AS sex,
+        CASE WHEN pp.birth_date IS NOT NULL THEN NULLIF(GREATEST(extract(year FROM age(COALESCE(o.effective_date::date, (SELECT d FROM ref)), pp.birth_date))::int, -1), -1) END AS age
+      FROM ob o LEFT JOIN p pp ON pp.patient_id = o.patient_id WHERE o.value IS NOT NULL AND o.code IS NOT NULL),
     lg AS (SELECT code, unit, count(*)::int AS n, count(*) FILTER (WHERE rlo IS NOT NULL OR rhi IS NOT NULL)::int AS n_range, count(*) FILTER (WHERE flag IS NOT NULL)::int AS n_flag,
         mode() WITHIN GROUP (ORDER BY rlo) AS mlo, mode() WITHIN GROUP (ORDER BY rhi) AS mhi,
         percentile_cont(0.025) WITHIN GROUP (ORDER BY v) AS plo, percentile_cont(0.975) WITHIN GROUP (ORDER BY v) AS phi, mode() WITHIN GROUP (ORDER BY disp) AS disp
       FROM labx GROUP BY code, unit),
-    ov(code, unit, lo, hi) AS (VALUES ${LL.length ? LL.map(l => `(${q.add(l.code, 'text')}, ${l.unit ? q.add(l.unit, 'text') : 'NULL::text'}, ${l.lo === null ? 'NULL::float8' : Number(l.lo) + '::float8'}, ${l.hi === null ? 'NULL::float8' : Number(l.hi) + '::float8'})`).join(', ') : '(NULL::text, NULL::text, NULL::float8, NULL::float8)'}),
-    lgs AS (SELECT lg.*, ov.lo AS olo, ov.hi AS ohi, CASE WHEN ov.code IS NOT NULL THEN 'reviewer limit' WHEN n_range > 0 THEN 'reference range' WHEN n_flag > 0 THEN 'interpretation flag' WHEN n >= ${LAB_MIN_N} THEN 'statistical' ELSE 'none' END AS src FROM lg LEFT JOIN ov ON ov.code = lg.code AND (ov.unit IS NULL OR lower(ov.unit) = lower(lg.unit))),
-    lf AS (SELECT x.patient_id, x.code, x.unit, x.v, x.effective_date, g.src,
-        CASE g.src WHEN 'reviewer limit' THEN g.olo WHEN 'reference range' THEN g.mlo WHEN 'statistical' THEN g.plo END AS lo, CASE g.src WHEN 'reviewer limit' THEN g.ohi WHEN 'reference range' THEN g.mhi WHEN 'statistical' THEN g.phi END AS hi,
-        CASE g.src WHEN 'reviewer limit' THEN ((g.ohi IS NOT NULL AND x.v > g.ohi) OR (g.olo IS NOT NULL AND x.v < g.olo)) WHEN 'reference range' THEN (CASE WHEN g.mlo IS NULL AND g.mhi IS NULL THEN NULL ELSE (g.mhi IS NOT NULL AND x.v > g.mhi) OR (g.mlo IS NOT NULL AND x.v < g.mlo) END)
-                   WHEN 'interpretation flag' THEN (CASE WHEN x.flag IS NULL THEN NULL ELSE x.flag IN ('H', 'HH', 'L', 'LL', 'A', 'AA') END)
-                   WHEN 'statistical' THEN (x.v < g.plo OR x.v > g.phi) END AS abn
-      FROM labx x JOIN lgs g ON g.code = x.code AND g.unit = x.unit)`; };
+    ov(code, unit, sex, amin, amax, lo, hi, ap) AS (VALUES ${rangeValues(q, LL)}),
+    ldm(code, unit, sex, amin, amax, lo, hi, ap) AS (VALUES ${rangeValues(q, DM)}),
+    lgs AS (SELECT lg.*, CASE WHEN EXISTS (SELECT 1 FROM ov WHERE ov.code = lg.code AND (ov.unit IS NULL OR lower(ov.unit) = lower(lg.unit))) THEN 'reviewer limit' WHEN n_range > 0 THEN 'reference range' WHEN n_flag > 0 THEN 'interpretation flag'
+        WHEN EXISTS (SELECT 1 FROM ldm WHERE ldm.code = lg.code AND lower(ldm.unit) = lower(lg.unit)) THEN 'demo default' WHEN n >= ${LAB_MIN_N} THEN 'statistical' ELSE 'none' END AS src FROM lg),
+    lfr AS (SELECT x.patient_id, x.code, x.unit, x.v, x.effective_date, x.flag, g.mlo, g.mhi, g.plo, g.phi, g.n_range, g.n_flag, g.n, rv.lo AS rvlo, rv.hi AS rvhi, rv.ap AS rvap, dv.lo AS dvlo, dv.hi AS dvhi, dv.ap AS dvap,
+        CASE WHEN rv.code IS NOT NULL THEN 'reviewer limit' WHEN g.n_range > 0 THEN 'reference range' WHEN g.n_flag > 0 THEN 'interpretation flag' WHEN dv.code IS NOT NULL THEN 'demo default' WHEN g.n >= ${LAB_MIN_N} THEN 'statistical' ELSE 'none' END AS src
+      FROM labx x JOIN lg g ON g.code = x.code AND g.unit = x.unit ${pickRange('ov')} ${pickRange('ldm')}),
+    lf AS (SELECT patient_id, code, unit, v, effective_date, src,
+        CASE src WHEN 'reviewer limit' THEN rvlo WHEN 'reference range' THEN mlo WHEN 'demo default' THEN dvlo WHEN 'statistical' THEN plo END AS lo, CASE src WHEN 'reviewer limit' THEN rvhi WHEN 'reference range' THEN mhi WHEN 'demo default' THEN dvhi WHEN 'statistical' THEN phi END AS hi,
+        CASE src WHEN 'reviewer limit' THEN ((rvhi IS NOT NULL AND v > rvhi) OR (rvlo IS NOT NULL AND v < rvlo)) WHEN 'reference range' THEN (CASE WHEN mlo IS NULL AND mhi IS NULL THEN NULL ELSE (mhi IS NOT NULL AND v > mhi) OR (mlo IS NOT NULL AND v < mlo) END)
+                   WHEN 'interpretation flag' THEN (CASE WHEN flag IS NULL THEN NULL ELSE flag IN ('H', 'HH', 'L', 'LL', 'A', 'AA') END)
+                   WHEN 'demo default' THEN ((dvhi IS NOT NULL AND v > dvhi) OR (dvlo IS NOT NULL AND v < dvlo))
+                   WHEN 'statistical' THEN (v < plo OR v > phi) END AS abn,
+        CASE src WHEN 'reviewer limit' THEN rvap WHEN 'demo default' THEN dvap ELSE 'everyone' END AS applies_to
+      FROM lfr)`; };
 
   def({
     id: 'lab_ranges', category: 'Labs & vitals', title: 'Lab ranges from the data',
-    description: 'For every lab code (and unit) in the data: where its normal range comes from and the share of results outside it. Priority: a reviewer limit from the review table (source \'reviewer limit\', Step D.8e), then the reference range written on the results, then the results\' own interpretation flags (H/L/A), then, only with 30+ results, the 2.5th to 97.5th percentile of the data (statistical, NOT clinical: about 5% of results are abnormal by construction). Compared with the dictionary threshold of terminology.js where one exists in the same unit (dictionary: high is v >= threshold; here: v > upper limit, the FHIR meaning). Ranges are the most common range per code and unit; results without a flag are not judged.',
+    description: 'For every lab code (and unit) in the data: where its normal range comes from and the share of results outside it. Priority: a reviewer limit from the review table (source \'reviewer limit\', Step D.8e), then the reference range written on the results, then the results\' own interpretation flags (H/L/A), then the built-in demo default range of lab-ranges.js (source \'demo default\', NOT clinician reviewed; chosen per result by unit, sex and age; can be switched off), then, only with 30+ results, the 2.5th to 97.5th percentile of the data (statistical, NOT clinical: about 5% of results are abnormal by construction). Compared with the dictionary threshold of terminology.js where one exists in the same unit (dictionary: high is v >= threshold; here: v > upper limit, the FHIR meaning). Ranges are the most common range per code and unit; results without a flag are not judged.',
     params: [{ name: 'topN', label: 'Top N (by results)', type: 'number', default: 40 }],
     v3: (a, c) => [S('ranges', 'Range source and abnormal rate per lab code and unit', q => `${c.with}, ${labFlagCtes(q, c)},
       dict(code, display, dir, thr, unit) AS (VALUES ${Object.values(T.LABS).map(l => `(${q.add(l.code, 'text')}, ${q.add(l.display, 'text')}, ${q.add(l.dir || '', 'text')}, ${l.dir ? Number(l.thr) : 'NULL'}::numeric, ${q.add(l.unit || '', 'text')})`).join(', ')}),
-      agg AS (SELECT code, unit, max(src) AS src, max(lo) AS lo, max(hi) AS hi, count(*)::int AS judged_n, count(*) FILTER (WHERE abn)::int AS abn_n, count(*) FILTER (WHERE abn IS NOT NULL)::int AS judged FROM lf GROUP BY code, unit)
-      SELECT g.code, COALESCE(d.display, g.disp, g.code) AS test, g.unit, g.n AS results, g.src AS range_source,
+      agg AS (SELECT code, unit, max(src) AS src, string_agg(DISTINCT src, ' / ') AS srcs, max(lo) AS lo, max(hi) AS hi, count(*)::int AS judged_n, count(*) FILTER (WHERE abn)::int AS abn_n, count(*) FILTER (WHERE abn IS NOT NULL)::int AS judged FROM lf GROUP BY code, unit)
+      SELECT g.code, COALESCE(d.display, g.disp, g.code) AS test, g.unit, g.n AS results, a.srcs AS range_source,
         round(a.lo::numeric, 2)::float8 AS lower_limit, round(a.hi::numeric, 2)::float8 AS upper_limit,
         CASE WHEN g.src = 'reference range' THEN g.n_range WHEN g.src = 'interpretation flag' THEN g.n_flag ELSE g.n END AS results_with_basis,
         a.judged AS results_judged, ${pct('a.abn_n', 'NULLIF(a.judged, 0)')} AS pct_abnormal_data,
@@ -1285,7 +1306,7 @@ module.exports = function extend(k) {
     ch AS (SELECT patient_id, count(DISTINCT code)::int AS n FROM dx WHERE code = ANY(${q.add(chronicOf(c), 'text[]')}) GROUP BY 1),
     dr AS (SELECT patient_id, count(DISTINCT code)::int AS n FROM rx GROUP BY 1)${timed ? `,
     ${fromData ? `ll AS (SELECT DISTINCT ON (patient_id, code) patient_id, code, abn FROM lf
-           WHERE src IN ('reviewer limit', 'reference range', 'interpretation flag') AND abn IS NOT NULL AND effective_date > (SELECT d FROM ref) - interval '12 months'
+           WHERE src IN ('reviewer limit', 'reference range', 'interpretation flag', 'demo default') AND abn IS NOT NULL AND effective_date > (SELECT d FROM ref) - interval '12 months'
            ORDER BY patient_id, code, effective_date DESC),
     ab AS (SELECT patient_id, count(*) FILTER (WHERE abn)::int AS n FROM ll GROUP BY 1)` : `thr(code, dir, thr) AS (VALUES ${ABN_LABS.map(l => `(${q.add(l.code, 'text')}, ${q.add(l.dir, 'text')}, ${Number(l.thr)}::numeric)`).join(', ')}),
     ll AS (SELECT DISTINCT ON (o.patient_id, o.code) o.patient_id, o.code, o.value FROM ob o JOIN thr t ON t.code = o.code
@@ -1308,7 +1329,7 @@ module.exports = function extend(k) {
   def({
     id: 'risk_stratification', category: 'Risk', title: 'Risk stratification (points score)',
     description: 'Simple point score per patient. V2: 1 point per distinct chronic condition code, plus 1 if on 5 or more distinct drugs. V4: also 1 point per abnormal lab (latest result per lab, last 12 months) and 1 per inpatient stay in the last 12 months. Tiers: Low 0-2, Medium 3-5, High 6+. A transparent score for case-finding, not a validated predictor.',
-    params: [{ name: 'ranges', label: 'Abnormal lab ranges (V4/V5)', type: 'select', default: 'dictionary', modes: ['v4', 'v5'], options: [{ value: 'dictionary', label: 'Dictionary thresholds (terminology.js)' }, { value: 'data', label: 'From the data (reference range or flag; statistical ranges not used)' }] }],
+    params: [{ name: 'ranges', label: 'Abnormal lab ranges (V4/V5)', type: 'select', default: 'data', modes: ['v4', 'v5'], options: [{ value: 'data', label: 'From the data (reviewer range, reference range, flag or demo default; statistical ranges not used)' }, { value: 'dictionary', label: 'Dictionary thresholds (terminology.js)' }] }],
     v3: (a, c) => [S('tiers', 'Risk tiers (codes only)', q => riskSql(c, q, false, false))],
     v4: (a, c) => [S('tiers', a.ranges === 'data' ? 'Risk tiers (codes + last 12 months, lab ranges from the data)' : 'Risk tiers (codes + last 12 months)', q => riskSql(c, q, true, a.ranges === 'data'))]
   });
@@ -1331,7 +1352,7 @@ module.exports = function extend(k) {
       UNION ALL SELECT patient_id, 'rx', code, prescribed_date::date FROM rx WHERE prescribed_date IS NOT NULL AND code IS NOT NULL
       UNION ALL SELECT patient_id, 'pr', code, performed_date::date FROM pr WHERE performed_date IS NOT NULL AND code IS NOT NULL
       ${fromData ? `UNION ALL SELECT patient_id, 'lab', code, effective_date::date FROM lf
-        WHERE abn AND effective_date IS NOT NULL AND src IN ('reviewer limit', 'reference range', 'interpretation flag')` : `UNION ALL SELECT o.patient_id, 'lab', o.code, o.effective_date::date
+        WHERE abn AND effective_date IS NOT NULL AND src IN ('reviewer limit', 'reference range', 'interpretation flag', 'demo default')` : `UNION ALL SELECT o.patient_id, 'lab', o.code, o.effective_date::date
         FROM ob o JOIN (VALUES ${ABN_LABS.map(l => `(${q.add(l.code, 'text')}, ${q.add(l.dir, 'text')}, ${Number(l.thr)}::numeric)`).join(', ')}) AS abn_thr(code, dir, thr) ON abn_thr.code = o.code
         WHERE o.value IS NOT NULL AND o.effective_date IS NOT NULL
           AND ((abn_thr.dir = 'high' AND o.value >= abn_thr.thr) OR (abn_thr.dir = 'low' AND o.value < abn_thr.thr))`}
@@ -2635,14 +2656,15 @@ function labObs(mode, q, a) {
 }
 const statSql = (extraFrom = 'obs', l, data) => `SELECT count(*)::int AS results, count(DISTINCT patient_id)::int AS patients, round(avg(v)::numeric,2)::float8 AS mean,
   percentile_cont(0.5) WITHIN GROUP (ORDER BY v)::float8 AS median, percentile_cont(0.25) WITHIN GROUP (ORDER BY v)::float8 AS p25, percentile_cont(0.75) WITHIN GROUP (ORDER BY v)::float8 AS p75,
-  min(v)::float8 AS min, max(v)::float8 AS max, ${data ? pct('count(*) FILTER (WHERE abn)', 'count(*) FILTER (WHERE abn IS NOT NULL)') : l.dir ? pct(`count(*) FILTER (WHERE ${abn(l)})`, 'count(*)') : 'NULL::float8'} AS pct_abnormal${data ? ", string_agg(DISTINCT src, ' / ') AS range_source" : ''} FROM ${extraFrom}`;
+  min(v)::float8 AS min, max(v)::float8 AS max, ${data ? pct('count(*) FILTER (WHERE abn)', 'count(*) FILTER (WHERE abn IS NOT NULL)') : l.dir ? pct(`count(*) FILTER (WHERE ${abn(l)})`, 'count(*)') : 'NULL::float8'} AS pct_abnormal${data ? `, string_agg(DISTINCT src, ' / ') AS range_source, string_agg(DISTINCT trim_scale(round(lo::numeric, 2))::text, ' / ') AS ref_low, string_agg(DISTINCT trim_scale(round(hi::numeric, 2))::text, ' / ') AS ref_high,
+  string_agg(DISTINCT NULLIF(unit, ''), ' / ') AS unit, string_agg(DISTINCT applies_to, ' / ') AS applies_to` : ''} FROM ${extraFrom}`;
 // Step D.3b: ranges = 'data' judges abnormal by the data (reviewer limit, reference range, interpretation flag, else statistical) via labFlagCtes of analytics-ext.js
-const RANGES_PARAM = { name: 'ranges', label: 'Abnormal range (V2-V5)', type: 'select', default: 'dictionary', modes: ['v2', 'v3', 'v4', 'v5'], options: [{ value: 'dictionary', label: 'Dictionary threshold (terminology.js)' }, { value: 'data', label: 'From the data (range, flag or statistical; see range_source)' }] };
+const RANGES_PARAM = { name: 'ranges', label: 'Abnormal range (V2-V5)', type: 'select', default: 'data', modes: ['v2', 'v3', 'v4', 'v5'], options: [{ value: 'data', label: 'From the data (reviewer range, reference range, flag, demo default or statistical; see range_source)' }, { value: 'dictionary', label: 'Dictionary threshold (terminology.js)' }] };
 const dataRanges = a => a.ranges === 'data';
 function labObsData(q, a, c) {
   if (!EXT.labFlagCtes) throw new Error('Data ranges are not available (analytics-ext.js did not load)');
   return `${c.with}, ${EXT.labFlagCtes(q, c)},
-  obs AS (SELECT patient_id, v, effective_date, abn, src FROM lf WHERE code = ANY(${q.add(codesOf(a, [labOf(a).code]), 'text[]')}))`;
+  obs AS (SELECT patient_id, v, effective_date, abn, src, lo, hi, unit, applies_to FROM lf WHERE code = ANY(${q.add(codesOf(a, [labOf(a).code]), 'text[]')}))`;
 }
 const labParams = [{ name: 'lab', label: 'Lab / vital', type: 'select', options: () => Object.entries(T.LABS).map(([k, v]) => ({ value: k, label: `${v.display} (${v.code})` })), default: 'hba1c' }, P.term, P.code];
 def({
@@ -3693,10 +3715,15 @@ function labLimitListSelftest() {
   const f = L.find(x => x.sex === 'F');
   assert.deepStrictEqual([f.unit, f.ageMin, f.ageMax, f.lo, f.hi], ['g/dL', 18, null, 12, 15.5]);
   assert.ok(L.some(x => !x.sex && x.ageMin === null && x.unit === null), 'general limit keeps no unit');
-  assert.ok(labFlagVariantFilterOk(), 'sql uses only general limits until B2');
+  // B2-B4: sex/age limits are matched per result in SQL; every value is a parameter or a number; demo defaults can be switched off
+  const q1 = new Q(), sql1 = EXT.labFlagCtes(q1, { labLimits: L });
+  assert.ok(/LEFT JOIN LATERAL/.test(sql1) && /x\.age >= r\.amin/.test(sql1) && /r\.sex = x\.sex/.test(sql1), 'sex and age are matched per result');
+  assert.ok(q1.params.includes('F') && q1.params.includes('women 18+') && q1.params.includes('718-7'), 'limit values are parameters');
+  assert.ok(!/birth_date\s*[,)]\s*(AS|FROM)?\s*b/i.test(sql1) && !/pp\.birth_date AS/.test(sql1), 'birth date is never selected');
+  const qOff = new Q(); EXT.labFlagCtes(qOff, { labLimits: [], labDemo: false });
+  assert.ok(!qOff.params.includes('4548-4') && q1.params.includes('4548-4'), 'demo defaults are on unless labDemo === false');
   console.log('analytics.js: labLimitList self-test passed');
 }
-function labFlagVariantFilterOk() { return /filter\(l => !l\.sex/.test(String(require('fs').readFileSync(__filename))); }
 if (require.main === module && process.argv.includes('--selftest')) {
   (async () => {
     for (const m of [customAnalytic, readiness]) await m.selftest();
