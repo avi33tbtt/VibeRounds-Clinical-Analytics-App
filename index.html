@@ -1502,6 +1502,7 @@ label{color:var(--ink-2)}
         <button class="tab" data-tab="tab7">Dashboard</button>
         <button class="tab" data-tab="tab10">Research</button>
         <button class="tab" data-tab="tab11">Patterns</button>
+        <button class="tab" data-tab="tab12" id="rangesTab">Reference ranges</button>
         <button class="tab" data-tab="tab9" id="auditTab" style="display:none">Audit log</button>
         <span class="tab-sep" aria-hidden="true"></span>
         <button class="tab is-guide" data-tab="tab2">Architecture</button>
@@ -2443,8 +2444,30 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                         const r = await (await fetch('/api/explorer/patient?' + p)).json();
                         if (tok !== PE.tok) return;
                         if (!r.success) throw new Error(r.details || r.error);
+                        await peRanges(r);
                         PE.rec = r; PE.tab = 'timeline'; PE.labsAbnOnly = false; PE.ex = null; peRenderRecord();
                     } catch (e) { if (tok === PE.tok) box.innerHTML = '<div class="status-output error">Error: ' + escapeHtml(e.message) + '</div>'; }
+                }
+                // Range and flag per result from the shared rules (lab-ranges.js): reviewer range, the result's own range, its flag, then the demo default,
+                // by unit and the patient's sex and age at the result date. A result that cannot be judged keeps the server's flag (source flag or dictionary limit).
+                const peAgeAt = (born, d, fallback) => {
+                    const b = /^(\d{4})-(\d{2})-(\d{2})/.exec(born || ''), t = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || '');
+                    if (!b || !t) return fallback === undefined ? null : fallback;
+                    const y = +t[1] - +b[1] - ((+t[2] < +b[2] || (+t[2] === +b[2] && +t[3] < +b[3])) ? 1 : 0); return y >= 0 ? y : null;
+                };
+                const peSrcTxt = { reviewer: 'reviewer range', 'source range': "lab's own range", 'source flag': "flag from the lab", 'demo default': 'demo default, not clinician reviewed' };
+                async function peRanges(r) {
+                    const LRm = window.LabRanges; if (!LRm || typeof vrRanges !== 'function') return;
+                    const R = await vrRanges(), p = r.patient;
+                    r.labs.forEach(x => {
+                        if (x.value === null || x.value === undefined) return;
+                        const rr = LRm.resolveRange({ code: x.code, unit: x.unit, sex: p.gender, ageYears: peAgeAt(p.birth_date, x.date, p.age), reviewer: R.reviewer, sourceLow: x.srcLow, sourceHigh: x.srcHigh, sourceFlag: x.srcFlag, useDemo: R.useDemo });
+                        const j = LRm.judge(x.value, rr, x.unit), fmt = v => (v === null || v === undefined ? '' : String(Math.round(v * 1000) / 1000));
+                        if (j === 'low' || j === 'high' || j === 'abnormal' || j === 'normal') x.flag = j;
+                        if (rr.source === 'no range') x.rangeText = rr.unitMismatch ? 'unit differs from the range, not judged' : rr.demographicsMissing ? 'range needs sex or age, not judged' : '';
+                        else if (rr.source === 'source flag') x.rangeText = peSrcTxt[rr.source];
+                        else x.rangeText = (rr.low === null ? '' : fmt(rr.low)) + ' – ' + (rr.high === null ? '' : fmt(rr.high)) + (rr.unit ? ' ' + rr.unit : '') + ' · ' + LRm.describe(rr) + ' · ' + peSrcTxt[rr.source];
+                    });
                 }
                 function peClose() { peEl('peDetail').style.display = 'none'; PE.rec = null; }
                 function peDownload() { if (PE.rec && typeof vrDownloadJSON === 'function') vrDownloadJSON('patient_' + PE.rec.patient.id, PE.rec, 'Patient record'); }
@@ -2578,12 +2601,12 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                         const val = l.value === null ? escapeHtml(l.textValue || '–') : escapeHtml(num(l.value)) + (x.unit ? ' ' + escapeHtml(x.unit) : '');
                         const series = x.pts.map(p => `<span style="display:inline-block; margin:2px 10px 2px 0;" class="${p.flag ? 'pe-flag-' + p.flag : ''}">${peD(p.date)}: ${p.value === null ? escapeHtml(p.textValue || '–') : escapeHtml(num(p.value))}</span>`).join('');
                         return `<tr class="pe-row" onclick="peLabRow(${i})"><td>${escapeHtml(x.display)}<br><span class="pe-note">${escapeHtml(x.code || '')}</span></td><td>${x.pts.length}</td>
-                            <td class="${fl ? 'pe-flag-' + fl : ''}">${val}${fl && peFlagTxt[fl] ? ' ' + peFlagTxt[fl] : ''}<br><span class="pe-note">${peD(l.date)}</span></td>
+                            <td class="${fl ? 'pe-flag-' + fl : ''}">${val}${fl && peFlagTxt[fl] ? ' ' + peFlagTxt[fl] : ''}<br><span class="pe-note">${peD(l.date)}</span>${l.rangeText ? '<br><span class="pe-note">' + escapeHtml(l.rangeText) + '</span>' : ''}</td>
                             <td>${x.min === null ? '–' : num(x.min) + ' – ' + num(x.max)}</td><td>${x.abn || '–'}</td><td>${peSpark(x.pts, fl)}</td></tr>
                             <tr id="peLabRow${i}" style="display:none;"><td colspan="6" style="font-size:12px;">${series}</td></tr>`; });
                     return `<label style="font-size:13px;"><input type="checkbox" ${PE.labsAbnOnly ? 'checked' : ''} onchange="peToggleAbn(this.checked)"> abnormal results only (${all.filter(x => x.abn).length} of ${all.length} tests)</label>
                         <div style="margin-top:6px;">${gs.length ? peTable(['Test', 'Results', 'Latest', 'Range seen', 'Abnormal', 'Trend'], rows) : peNone('abnormal results')}</div>
-                        <div class="pe-note" style="margin-top:4px;">Flags use the source's own interpretation or reference range when present, otherwise the abnormal limits in the terminology dictionary. Click a test to see every value.</div>`;
+                        <div class="pe-note" style="margin-top:4px;">Flags use, in order: a range set on the Reference ranges tab (by unit, sex and age), the range written on the result, the result's own H/L flag, the demo default range (not clinician reviewed), then the abnormal limit in the terminology dictionary. A result in a different unit than the range is not judged. Click a test to see every value.</div>`;
                 }
                 // ---- Extended story view: the patient's recorded data laid out under case-presentation headings. No clinical rules:
                 // the only inputs are the index diagnosis the user picks and two day-windows the user sets. ----
@@ -3798,6 +3821,34 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
 
         <!-- Tab 9: Audit log (admin only) -->
         <div class="tab-panel" id="tab11"></div>
+
+        <!-- Tab 12: Reference ranges (reviewer ranges, demo defaults, age and sex bands) -->
+        <div class="tab-panel" id="tab12">
+            <h3>Reference ranges</h3>
+            <p style="font-size:13px;">Normal ranges used to flag lab results as Low, Normal or High. Order for each result: a range you set here, then the range written on the result, then the result's own H/L flag, then the built-in <b>demo default</b> (not clinician reviewed), then the statistical range. A range belongs to a unit and may be limited to a sex and an age band (age from is included, age to is not). The most specific range that fits the patient is used; if sex or age is unknown only general ranges apply. A result in another unit is never compared.</p>
+            <label style="font-size:13px;"><input type="checkbox" id="rrDemo" checked> Use demo defaults <span class="pe-note" id="rrDemoNote">(demo default, not clinician reviewed)</span></label>
+            <div id="rrStatus" class="status-output" style="display:none; margin-top:8px;"></div>
+            <fieldset style="margin:12px 0; padding:10px 12px; border:1px solid #ccc; border-radius:6px;">
+                <legend id="rrFormTitle" style="font-size:13px; font-weight:600;">Add range</legend>
+                <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; font-size:13px;">
+                    <label>Test or LOINC code<br><input id="rrCode" list="rrCodes" type="text" maxlength="100" placeholder="e.g. 718-7" style="width:170px;"></label>
+                    <label>Unit<br><input id="rrUnit" list="rrUnits" type="text" maxlength="40" placeholder="e.g. g/dL" style="width:120px;"></label>
+                    <label>Sex<br><select id="rrSex"><option value="">Any</option><option value="M">Male</option><option value="F">Female</option></select></label>
+                    <label>Age from<br><input id="rrAgeMin" type="number" min="0" max="130" step="1" style="width:70px;"></label>
+                    <label>Age to (not incl.)<br><input id="rrAgeMax" type="number" min="0" max="130" step="1" style="width:90px;"></label>
+                    <label>Low<br><input id="rrLow" type="number" step="any" style="width:90px;"></label>
+                    <label>High<br><input id="rrHigh" type="number" step="any" style="width:90px;"></label>
+                    <label>Note<br><input id="rrNote" type="text" maxlength="500" style="width:180px;"></label>
+                    <label>Reviewed by<br><input id="rrBy" type="text" maxlength="60" style="width:130px;"></label>
+                    <button class="btn-primary" id="rrSave" type="button">Save range</button>
+                    <button class="btn-secondary" id="rrCancel" type="button" style="display:none;">Cancel edit</button>
+                </div>
+                <datalist id="rrCodes"></datalist><datalist id="rrUnits"></datalist>
+                <div class="pe-note" style="margin-top:6px;">Leave Low or High empty for a one-sided range. Units suggested are the ones found in the imported data for that code.</div>
+            </fieldset>
+            <div id="rrList"></div>
+        </div>
+
 
         <div class="tab-panel" id="tab9">
             <div class="page-head"><h2>Audit log</h2></div>
@@ -11306,5 +11357,122 @@ async function enBulk() {
 })();
 </script>
 <script src="/patterns-ui.js"></script>
+<script src="/api/lab-ranges/module.js"></script>
+<script id="refranges-ui">
+// Reference ranges screen (B6/B7) and the shared range loader used by the patient view (B8). Talks to /api/lab-ranges, /api/overrides and /api/lab-units.
+(function () {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const LR = window.LabRanges;
+    const S = { ranges: [], seed: [], useDemo: true, editId: null, editKey: null, note: 'demo default, not clinician reviewed', ok: false };
+    const keyOf = r => [r.code, String(r.unit || '').toLowerCase(), r.sex || '', r.ageMin === null || r.ageMin === undefined ? '' : r.ageMin, r.ageMax === null || r.ageMax === undefined ? '' : r.ageMax].join('|');
+    const show = v => v === null || v === undefined ? '–' : String(v);
+    let loading = null;
+
+    function status(msg, kind) { const el = $('rrStatus'); if (!el) return; if (!msg) { el.style.display = 'none'; return; } el.textContent = msg; el.className = 'status-output ' + (kind || 'info'); el.style.display = ''; }
+    async function api(url, opts) {
+        const r = await fetch(url, Object.assign({ headers: { 'Content-Type': 'application/json' }, cache: 'no-store' }, opts || {}));
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.success === false) throw new Error(j.error || j.details || ('HTTP ' + r.status));
+        return j;
+    }
+    function load() {
+        loading = api('/api/lab-ranges').then(j => { S.ranges = j.ranges; S.seed = j.seed; S.useDemo = j.useDemo; S.note = j.note || S.note; S.ok = true; $('rrDemo').checked = S.useDemo; fillCodes(); render(); return j; })
+            .catch(e => { status('Could not load reference ranges: ' + e.message, 'error'); throw e; });
+        return loading;
+    }
+    // Shared with the patient view: reviewer ranges in the shape resolveRange() wants, plus the demo switch.
+    window.vrRanges = async function (fresh) {
+        if (fresh || !S.ok) { try { await load(); } catch (e) { return { reviewer: [], useDemo: true, failed: true }; } }
+        return { reviewer: S.ranges.map(r => ({ code: r.code, unit: r.unit, low: r.low, high: r.high, sex: r.sex, ageMin: r.ageMin, ageMax: r.ageMax })), useDemo: S.useDemo };
+    };
+
+    function fillCodes() {
+        const seen = new Map();
+        S.seed.forEach(r => seen.set(r.code, r.name));
+        S.ranges.forEach(r => { seen.set(r.key, r.name + (r.key !== r.code ? ' (' + r.code + ')' : '')); });
+        $('rrCodes').innerHTML = [...seen].map(([v, n]) => '<option value="' + esc(v) + '">' + esc(n) + '</option>').join('');
+    }
+    function rows() {
+        const rv = S.ranges.map(r => Object.assign({}, r, { k: keyOf(r) })), have = new Set(rv.map(r => r.k));
+        const sd = S.seed.map(r => Object.assign({}, r, { k: keyOf(r), overridden: have.has(keyOf(r)) }));
+        const seedKeys = new Set(sd.map(r => r.k));
+        rv.forEach(r => { r.hasDefault = seedKeys.has(r.k); });
+        const by = (a, b) => String(a.name).localeCompare(String(b.name)) || String(a.unit).localeCompare(String(b.unit)) || (a.sex ? 1 : 0) - (b.sex ? 1 : 0);
+        return rv.sort(by).concat((S.useDemo ? sd : sd.map(r => Object.assign(r, { off: true }))).sort(by));   // reviewer ranges first, then the demo defaults
+    }
+    function render() {
+        const all = rows();
+        $('rrList')._rows = all; if (!all.length) { $('rrList').innerHTML = '<div class="pe-note">No ranges yet.</div>'; return; }
+        const body = all.map((r, i) => {
+            const isRv = r.source === 'reviewer', dim = r.overridden || r.off ? ' style="opacity:.55;"' : '';
+            const src = isRv ? 'reviewer' + (r.reviewedBy ? ' · ' + esc(r.reviewedBy) : '') + (r.note ? '<br><span class="pe-note">' + esc(r.note) + '</span>' : '')
+                : 'demo default<br><span class="pe-note">' + esc(S.note) + (r.overridden ? '; replaced by a reviewer range' : '') + (r.off ? '; switched off' : '') + '</span>';
+            const act = isRv ? '<button class="btn-secondary" data-act="edit" data-i="' + i + '">Edit</button> <button class="btn-secondary" data-act="del" data-i="' + i + '">' + (r.hasDefault ? 'Reset to default' : 'Delete') + '</button>'
+                : '<button class="btn-secondary" data-act="override" data-i="' + i + '">Override</button>';
+            return '<tr' + dim + '><td>' + esc(r.name) + '<br><span class="pe-note">' + esc(r.code) + (r.key && r.key !== r.code ? ' · key ' + esc(r.key) : '') + '</span></td><td>' + esc(r.unit || '–') + '</td><td>' + esc(LR.describe(r)) + '</td><td>' + esc(show(r.low)) + '</td><td>' + esc(show(r.high)) + '</td><td>' + src + '</td><td style="white-space:nowrap;">' + act + '</td></tr>';
+        }).join('');
+        $('rrList').innerHTML = '<div style="overflow-x:auto;"><table class="data-table" style="font-size:12.5px;"><thead><tr><th>Test</th><th>Unit</th><th>Applies to</th><th>Low</th><th>High</th><th>Source</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>'
+            + '<div class="pe-note" style="margin-top:6px;">' + S.ranges.length + ' reviewer range' + (S.ranges.length === 1 ? '' : 's') + ' and ' + S.seed.length + ' demo defaults. Low is below the low limit, High is above the high limit; a value equal to a limit is normal.</div>';
+        $('rrList')._rows = all;
+    }
+    function setForm(r, title) {
+        $('rrFormTitle').textContent = title; $('rrCode').value = r.key || r.code || ''; $('rrUnit').value = r.unit || ''; $('rrSex').value = r.sex || '';
+        $('rrAgeMin').value = r.ageMin === null || r.ageMin === undefined ? '' : r.ageMin; $('rrAgeMax').value = r.ageMax === null || r.ageMax === undefined ? '' : r.ageMax;
+        $('rrLow').value = r.low === null || r.low === undefined ? '' : r.low; $('rrHigh').value = r.high === null || r.high === undefined ? '' : r.high; $('rrNote').value = r.note || '';
+        $('rrCancel').style.display = S.editId ? '' : 'none'; if ($('rrCode').scrollIntoView) $('rrCode').scrollIntoView({ block: 'center', behavior: 'smooth' });
+        if (r.code) loadUnits(r.code);
+    }
+    function clearForm() { S.editId = null; S.editKey = null; setForm({}, 'Add range'); }
+    async function loadUnits(code) {
+        try {
+            const j = await api('/api/lab-units?code=' + encodeURIComponent(code));
+            const set = new Set(j.units); S.seed.filter(r => r.code === code).forEach(r => set.add(r.unit)); S.ranges.filter(r => r.code === code && r.unit).forEach(r => set.add(r.unit));
+            $('rrUnits').innerHTML = [...set].map(u => '<option value="' + esc(u) + '"></option>').join('');
+            if (!$('rrUnit').value && j.units.length === 1) $('rrUnit').value = j.units[0];
+        } catch (e) { $('rrUnits').innerHTML = ''; }
+    }
+    const numOrNull = id => { const v = $(id).value.trim(); return v === '' ? null : Number(v); };
+    async function save() {
+        const key = $('rrCode').value.trim(), by = $('rrBy').value.trim();
+        const known = S.ranges.find(r => r.key === key), code = known ? known.code : key;
+        const f = { code, unit: $('rrUnit').value.trim(), low: numOrNull('rrLow'), high: numOrNull('rrHigh'), sex: $('rrSex').value, ageMin: numOrNull('rrAgeMin'), ageMax: numOrNull('rrAgeMax') };
+        const v = LR.validateRange(f);
+        if (!v.ok) return status(v.errors.join('; '), 'error');
+        if (!by) return status('Reviewed by (your name) is required.', 'error');
+        try { localStorage.setItem('rrReviewer', by); } catch (e) {}
+        const body = { kind: 'lab_limit', decision: 'edited', key, unit: f.unit, reviewed_by: by };
+        if (f.sex) body.sex = f.sex; if (f.ageMin !== null) body.age_min = f.ageMin; if (f.ageMax !== null) body.age_max = f.ageMax;
+        if (f.low !== null) body.abnormal_low = f.low; if (f.high !== null) body.abnormal_high = f.high; const note = $('rrNote').value.trim(); if (note) body.note = note;
+        try {
+            const j = await api('/api/overrides', { method: 'POST', body: JSON.stringify(body) });
+            // an edit that changed the unit, sex or age made a new row: remove the old one
+            if (S.editId && j.override && j.override.id !== S.editId) await api('/api/overrides/' + S.editId, { method: 'DELETE' });
+            status('Saved.', 'success'); clearForm(); await load();
+        } catch (e) { status('Not saved: ' + e.message, 'error'); }
+    }
+    $('rrSave').addEventListener('click', save);
+    $('rrCancel').addEventListener('click', () => { clearForm(); status(''); });
+    $('rrCode').addEventListener('change', () => { const k = $('rrCode').value.trim(), known = S.ranges.find(r => r.key === k); if (/^[A-Za-z0-9._:-]{1,100}$/.test(k)) loadUnits(known ? known.code : k); });
+    $('rrList').addEventListener('click', async ev => {
+        const b = ev.target.closest('button[data-act]'); if (!b) return; const r = ($('rrList')._rows || [])[Number(b.dataset.i)]; if (!r) return;
+        if (b.dataset.act === 'edit') { S.editId = r.id; setForm(r, 'Edit range (saved as a new row if unit, sex or age change)'); }
+        else if (b.dataset.act === 'override') { S.editId = null; setForm(r, 'Override demo range (your range replaces it)'); }
+        else if (b.dataset.act === 'del') {
+            if (!confirm((r.hasDefault ? 'Reset to the demo default for ' : 'Delete the range for ') + r.name + ' (' + LR.describe(r) + ', ' + (r.unit || 'no unit') + ')?')) return;
+            try { await api('/api/overrides/' + r.id, { method: 'DELETE' }); status(r.hasDefault ? 'Reset to the demo default.' : 'Deleted.', 'success'); await load(); } catch (e) { status('Not deleted: ' + e.message, 'error'); }
+        }
+    });
+    $('rrDemo').addEventListener('change', async () => {
+        const on = $('rrDemo').checked;
+        try { const j = await api('/api/lab-ranges/settings', { method: 'POST', body: JSON.stringify({ useDemo: on }) }); S.useDemo = j.useDemo; status(on ? 'Demo defaults are on.' : 'Demo defaults are off: results with no other range are shown without a flag.', 'success'); render(); }
+        catch (e) { $('rrDemo').checked = !on; status('Could not change the switch: ' + e.message, 'error'); }
+    });
+    try { $('rrBy').value = localStorage.getItem('rrReviewer') || ''; } catch (e) {}
+    const tab = document.querySelector('.tab[data-tab="tab12"]'); if (tab) tab.addEventListener('click', () => load().catch(() => {}));
+    document.addEventListener('DOMContentLoaded', () => { try { if (localStorage.getItem('activeTab') === 'tab12') load().catch(() => {}); } catch (e) {} });
+})();
+</script>
 </body>
 </html>

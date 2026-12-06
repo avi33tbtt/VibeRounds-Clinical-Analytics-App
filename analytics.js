@@ -3241,6 +3241,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     ctx.overrides = await getOverrides(); ctx.risky = riskyList(ctx.overrides); // Step D.8c
     ctx.chronic = chronicList(ctx.overrides); ctx.firstLine = firstLineMap(ctx.overrides); // Step D.8d
     ctx.labLimits = labLimitList(ctx.overrides); // Step D.8e
+    try { const r = await pool.query(`SELECT value FROM app_settings WHERE key = 'lab_ranges_use_demo'`); ctx.labDemo = !(r.rows[0] && r.rows[0].value === 'off'); } catch (e) { ctx.labDemo = true; } // demo defaults: on unless switched off in the Reference ranges screen
     let useArgs = args;
     if (CONCEPT_ANALYTICS.has(id)) {
       const code = conceptToLookUp(args);

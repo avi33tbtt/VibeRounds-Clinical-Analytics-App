@@ -651,6 +651,7 @@ const RULES = [
   ['POST',   /^\/api\/cohorts\/([^/]+)\/deactivate$/, 'cohort.deactivate', 'cohort'],
   ['POST',   /^\/api\/overrides$/, 'override.save', 'data'],
   ['DELETE', /^\/api\/overrides\/([^/]+)$/, 'override.delete', 'data'],
+  ['POST',   /^\/api\/lab-ranges\/settings$/, 'override.save', 'data'],
   ['POST',   /^\/api\/pico-templates$/, 'template.save', 'data'],
   ['PUT',    /^\/api\/enrichment\/([a-z]{2})\/[^/]+$/, 'enrichment.review', 'data'],              // approve / edit / reject one string (target = domain)
   ['POST',   /^\/api\/enrichment\/(bulk-approve)$/, 'enrichment.bulk_approve', 'data'],

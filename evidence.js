@@ -1116,6 +1116,9 @@ return module.exports;
 const overrides = (() => {
 const module = { exports: {} };
 const LR = require('./lab-ranges');
+const TLABS = require('./knowledge').terminology.LABS;
+const DEMO_KEY = 'lab_ranges_use_demo';   // app_settings row: 'off' switches the demo defaults off, anything else (or no row) means on
+const SEED_NAME = Object.fromEntries(LR.RANGE_SEED.map(r => [r.code, r.name]));
 // Reviewer decisions about concepts and pairs (Step D.8). Priority in the engine (Steps D.8c-D.8e): override, then data-derived value, then terminology.js seed.
 // Stores decisions only, never patient data. GET/POST/DELETE /api/overrides. Wired inside registerStudies (one line).
 // server.js already clears the engine's concept cache after every non-GET request outside /api/analytics/, so a saved decision is seen without a restart.
@@ -1228,6 +1231,49 @@ function registerOverrides(app, pool, { fail }) {
     } catch (err) { dbFail(res, 'Saving override', err); }
   });
 
+  // ---- Reference ranges screen (B6/B7/B8): reviewer ranges with their names, the demo seed, the demo switch, the units seen for a code, and lab-ranges.js for the browser ----
+  const rangeRow = o => {
+    const d = Object.prototype.hasOwnProperty.call(TLABS, o.key) ? TLABS[o.key] : null, code = d ? d.code : o.key, k2 = LR.decodeKey2(o.key2);
+    return { id: o.id, key: o.key, code, name: (d && d.display) || SEED_NAME[code] || code, unit: k2.unit || (d && d.unit) || '', sex: k2.sex, ageMin: k2.ageMin, ageMax: k2.ageMax,
+      low: o.abnormal_low, high: o.abnormal_high, note: o.note, reviewedBy: o.reviewed_by, reviewedAt: o.reviewed_at, source: 'reviewer' };
+  };
+  const demoOn = async () => { try { const r = await pool.query('SELECT value FROM app_settings WHERE key = $1', [DEMO_KEY]); return !(r.rows[0] && r.rows[0].value === 'off'); } catch (e) { return true; } };
+  app.get('/api/lab-ranges', async (req, res) => {
+    try {
+      const r = await pool.query(`SELECT ${COLS} FROM concept_overrides WHERE kind = 'lab_limit' AND decision <> 'rejected' ORDER BY reviewed_at DESC, id DESC LIMIT 5000`);
+      res.json({ success: true, useDemo: await demoOn(), note: LR.SEED_NOTE, ranges: r.rows.map(rangeRow),
+        seed: LR.RANGE_SEED.map(x => ({ code: x.code, name: x.name, unit: x.unit, low: x.low, high: x.high, sex: x.sex, ageMin: x.ageMin, ageMax: x.ageMax, source: 'demo default' })) });
+    } catch (err) { dbFail(res, 'Listing reference ranges', err); }
+  });
+  app.post('/api/lab-ranges/settings', async (req, res) => {
+    try {
+      const b = req.body;
+      if (!b || typeof b !== 'object' || typeof b.useDemo !== 'boolean') throw bad('useDemo must be true or false');
+      await pool.query(`INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, [DEMO_KEY, b.useDemo ? 'on' : 'off']);
+      res.json({ success: true, useDemo: b.useDemo });
+    } catch (err) { dbFail(res, 'Saving the demo-defaults switch', err); }
+  });
+  // lab-ranges.js for the browser: the same file the server uses, wrapped so it sets window.LabRanges (no require, no module on the page)
+  let moduleJs = null;
+  app.get('/api/lab-ranges/module.js', (req, res) => {
+    try {
+      if (!moduleJs) moduleJs = '(function(){var module={exports:{}},require=function(){throw new Error("require is not available in the browser")};require.main=null;\n' + require('fs').readFileSync(require('path').join(__dirname, 'lab-ranges.js'), 'utf8') + '\nwindow.LabRanges=module.exports;})();';
+      res.type('application/javascript').set('Cache-Control', 'no-cache').send(moduleJs);
+    } catch (err) { res.status(500).type('text/plain').send('lab-ranges.js could not be read'); }
+  });
+  // Units seen for a LOINC code, over every observation table (the base table and each population table). Table names come from information_schema and must match the pattern; the code is a parameter.
+  app.get('/api/lab-units', async (req, res) => {
+    try {
+      const code = req.query && req.query.code;
+      if (typeof code !== 'string' || !KEY_RE.test(code)) throw bad('code must be 1-100 characters: letters, digits and . _ : -');
+      const t = await pool.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name LIKE 'fhir\\_observation%' ORDER BY table_name LIMIT 60`);
+      const names = t.rows.map(r => r.table_name).filter(n => /^fhir_observation(_[a-z0-9_]{1,60})?$/.test(n));
+      if (!names.length) return res.json({ success: true, units: [] });
+      const r = await pool.query(`SELECT DISTINCT unit FROM (${names.map(n => `SELECT unit FROM "${n}" WHERE code = $1 AND unit IS NOT NULL AND unit <> ''`).join(' UNION ALL ')}) u ORDER BY unit LIMIT 50`, [code]);
+      res.json({ success: true, units: r.rows.map(x => x.unit) });
+    } catch (err) { dbFail(res, 'Listing units', err); }
+  });
+
   app.delete('/api/overrides/:id', async (req, res) => {
     try {
       if (!/^\d{1,9}$/.test(String(req.params.id))) throw bad('id must be a whole number');
@@ -1321,6 +1367,29 @@ module.exports.selftest = () => {
 
     nextErr = Object.assign(new Error('relation "concept_overrides" does not exist'), { code: '42P01' });
     const miss = await call('GET /api/overrides'); assert.strictEqual(miss.code, 500); assert.ok(/Initialize Schema/.test(miss.body.error), 'missing table gives a clear message');
+    // 4. reference ranges screen routes (B6/B7)
+    log.length = 0;
+    const pool2 = { query: async (sql, params) => { log.push({ sql, params });
+      if (/FROM concept_overrides WHERE kind = 'lab_limit'/.test(sql)) return { rows: [{ id: 5, kind: 'lab_limit', key: 'hba1c', key2: '', abnormal_low: null, abnormal_high: 6.5, note: 'n', reviewed_by: 'Dr A', reviewed_at: 'x' }, { id: 6, kind: 'lab_limit', key: '718-7', key2: 'g/dL|F|18-', abnormal_low: 12, abnormal_high: 15.5, note: null, reviewed_by: 'Dr A', reviewed_at: 'x' }] };
+      if (/FROM app_settings/.test(sql)) return { rows: [{ value: 'off' }] };
+      if (/information_schema/.test(sql)) return { rows: [{ table_name: 'fhir_observation' }, { table_name: 'fhir_observation_b1' }, { table_name: 'fhir_observation_x"; DROP' }] };
+      if (/SELECT DISTINCT unit/.test(sql)) return { rows: [{ unit: 'g/dL' }] };
+      return { rows: [], rowCount: 1 }; } };
+    const routes2 = {}, app2 = { get: (p, h) => { routes2['GET ' + p] = h; }, post: (p, h) => { routes2['POST ' + p] = h; }, delete: (p, h) => { routes2['DELETE ' + p] = h; } };
+    registerOverrides(app2, pool2, { fail });
+    const call2 = async (route, { body, query } = {}) => { const out = { code: 200 }; const res = { status(c) { out.code = c; return this; }, json(j) { out.body = j; return this; }, type(t) { out.type = t; return this; }, set() { return this; }, send(t) { out.text = t; return this; } }; await routes2[route]({ body, query: query || {}, params: {} }, res); return out; };
+    const lr = await call2('GET /api/lab-ranges');
+    assert.strictEqual(lr.body.useDemo, false, 'switch read from app_settings');
+    assert.deepStrictEqual(lr.body.ranges.map(r => [r.code, r.unit, r.sex, r.ageMin, r.ageMax, r.low, r.high]), [['4548-4', '%', null, null, null, null, 6.5], ['718-7', 'g/dL', 'F', 18, null, 12, 15.5]], 'dictionary key resolves to its code and unit; key2 decodes');
+    assert.strictEqual(lr.body.seed.length, 40, 'the seed is listed');
+    for (const bad of [undefined, null, 'yes', 1, {}]) assert.strictEqual((await call2('POST /api/lab-ranges/settings', { body: { useDemo: bad } })).code, 400, 'useDemo must be a boolean');
+    log.length = 0;
+    assert.strictEqual((await call2('POST /api/lab-ranges/settings', { body: { useDemo: true } })).code, 200); assert.deepStrictEqual(log[0].params, ['lab_ranges_use_demo', 'on']);
+    for (const c of [undefined, "x'; DROP", 'a b', ['1', '2'], '']) assert.strictEqual((await call2('GET /api/lab-units', { query: { code: c } })).code, 400, 'bad code');
+    log.length = 0; const un = await call2('GET /api/lab-units', { query: { code: '718-7' } });
+    assert.deepStrictEqual(un.body.units, ['g/dL']); const us = log[1];
+    assert.deepStrictEqual(us.params, ['718-7']); assert.ok(/"fhir_observation"/.test(us.sql) && /"fhir_observation_b1"/.test(us.sql) && !/DROP/.test(us.sql), 'only well-formed table names are used; the code is a parameter');
+    const mj = await call2('GET /api/lab-ranges/module.js'); assert.ok(/window\.LabRanges=module\.exports/.test(mj.text) && /RANGE_SEED/.test(mj.text), 'lab-ranges.js is served for the browser');
     console.log('overrides section self-test: all checks passed');
   })().catch(e => { console.error(e); process.exit(1); });
 };
@@ -1678,7 +1747,7 @@ function shapeDetail(row) {
   const out = { patient: row.patient };
   for (const k of ['conditions', 'medications', 'labs', 'procedures', 'encounters', 'allergies', 'immunizations']) out[k] = take(k);
   out.labs = out.labs.map(o => { const v = num(o.value); return { code: o.code, system: o.system, display: o.display || o.code, value: v, textValue: v === null && typeof o.text_value === 'string' ? o.text_value : null,
-    unit: o.unit, date: o.date, flag: labFlag(o) }; });
+    unit: o.unit, date: o.date, flag: labFlag(o), srcLow: num(o.lo), srcHigh: num(o.hi), srcFlag: o.interp ? String(o.interp).slice(0, 8) : null }; });
   for (const k of ['conditions', 'medications', 'procedures']) out[k] = out[k].map(x => Object.assign({}, x, { note: stripHtml(x.note) || null, display: x.display || x.code }));
   out.counts = Object.fromEntries(['conditions', 'medications', 'labs', 'procedures', 'encounters', 'allergies', 'immunizations'].map(k => [k, out[k].length]));
   out.truncated = truncated;
