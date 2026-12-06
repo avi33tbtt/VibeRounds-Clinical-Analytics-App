@@ -1115,6 +1115,7 @@ return module.exports;
 // ======================================================================
 const overrides = (() => {
 const module = { exports: {} };
+const LR = require('./lab-ranges');
 // Reviewer decisions about concepts and pairs (Step D.8). Priority in the engine (Steps D.8c-D.8e): override, then data-derived value, then terminology.js seed.
 // Stores decisions only, never patient data. GET/POST/DELETE /api/overrides. Wired inside registerStudies (one line).
 // server.js already clears the engine's concept cache after every non-GET request outside /api/analytics/, so a saved decision is seen without a restart.
@@ -1122,6 +1123,8 @@ const module = { exports: {} };
 //         chronic     key = condition key or code; chronic = true/false (default: true unless the decision is 'rejected')
 //         first_line  key = condition key or code, key2 = drug key or code
 //         lab_limit   key = lab key or LOINC code; abnormal_low and/or abnormal_high (low must be below high)
+//                     optional unit, sex ('M'/'F') and age_min/age_max (whole years, min inclusive, max exclusive); key2 is built from them with
+//                     encodeKey2() in lab-ranges.js (e.g. 'g/dL|F|18-'), so variants of one lab are separate rows. Sex or age needs a unit.
 // The table also has first_line_for and risky_with columns (Step D.8a). These routes do not use them: the pair is in key + key2.
 const KINDS = ['risky_pair', 'chronic', 'first_line', 'lab_limit'];
 const DECISIONS = ['accepted', 'rejected', 'edited'];
@@ -1142,6 +1145,7 @@ const optNum = (v, name) => {
   if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e9) throw bad(`${name} must be a number`);
   return v;
 };
+const has0 = v => v !== undefined && v !== null && v !== '';
 const validDate = s => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const d = new Date(s + 'T00:00:00Z'); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s; };
 
 // Validates a body and returns a clean row. Throws a 400 error with a plain message. Only fixed lists, patterns and numbers get through.
@@ -1161,7 +1165,7 @@ function clean(body) {
       if (key === key2) throw bad('a risky pair needs two different drugs');
       if (key2 < key) [key, key2] = [key2, key];
     }
-  } else if (key2 !== '') throw bad('key2 is only used for risky_pair and first_line');
+  } else if (key2 !== '') throw bad(kind === 'lab_limit' ? 'key2 is built from unit, sex and age for a lab_limit: do not send it' : 'key2 is only used for risky_pair and first_line');
   let chronic = null;
   if (kind === 'chronic') {
     if (b.chronic === undefined || b.chronic === null) chronic = decision !== 'rejected';
@@ -1173,7 +1177,16 @@ function clean(body) {
     low = optNum(b.abnormal_low, 'abnormal_low'); high = optNum(b.abnormal_high, 'abnormal_high');
     if (decision !== 'rejected' && low === null && high === null) throw bad('a lab_limit needs abnormal_low or abnormal_high');
     if (low !== null && high !== null && !(low < high)) throw bad('abnormal_low must be below abnormal_high');
-  } else if ((b.abnormal_low !== undefined && b.abnormal_low !== null && b.abnormal_low !== '') || (b.abnormal_high !== undefined && b.abnormal_high !== null && b.abnormal_high !== '')) throw bad('abnormal_low and abnormal_high are only used for kind lab_limit');
+    const unit = optText(b.unit, 'unit', 40), has = v => v !== undefined && v !== null && v !== '';
+    if (!unit && (has(b.sex) || has(b.age_min) || has(b.age_max))) throw bad('unit is required when sex or age is given');
+    if (unit) {
+      const v = LR.validateRange({ code: key, unit, low, high, sex: b.sex, ageMin: b.age_min, ageMax: b.age_max });
+      const errs = v.errors.filter(e => !(decision === 'rejected' && low === null && high === null && /give a low limit/.test(e)));
+      if (errs.length) throw bad(errs.join('; '));
+      key2 = LR.encodeKey2(v.value);
+    }
+  } else if (has0(b.unit) || has0(b.sex) || has0(b.age_min) || has0(b.age_max)) throw bad('unit, sex, age_min and age_max are only used for kind lab_limit');
+  if (kind !== 'lab_limit' && ((b.abnormal_low !== undefined && b.abnormal_low !== null && b.abnormal_low !== '') || (b.abnormal_high !== undefined && b.abnormal_high !== null && b.abnormal_high !== ''))) throw bad('abnormal_low and abnormal_high are only used for kind lab_limit');
   const source = b.source === undefined || b.source === null || b.source === '' ? 'manual' : b.source;
   if (!SOURCES.includes(source)) throw bad(`source must be one of: ${SOURCES.join(', ')}`);
   const on = optText(b.suggested_on, 'suggested_on', 10);
@@ -1247,6 +1260,10 @@ module.exports.selftest = () => {
     assert.deepStrictEqual([lab.abnormal_low, lab.abnormal_high, lab.key2], [null, 6.5, '']);
     assert.strictEqual(clean({ kind: 'lab_limit', decision: 'rejected', key: 'hba1c', reviewed_by: 'x' }).abnormal_low, null, 'a rejected lab limit needs no numbers');
     assert.strictEqual(clean({ kind: 'chronic', decision: 'accepted', key: 'a', reviewed_by: 'x', label: '  ', note: '' }).label, null, 'blank text becomes empty');
+    const lv = clean({ kind: 'lab_limit', decision: 'edited', key: '718-7', unit: 'g/dL', sex: 'f', age_min: 18, abnormal_low: 12, abnormal_high: 15.5, reviewed_by: 'x' });
+    assert.strictEqual(lv.key2, 'g/dL|F|18-', 'sex and age go into key2');
+    assert.strictEqual(clean({ kind: 'lab_limit', decision: 'edited', key: '718-7', unit: 'g/dL', abnormal_low: 12, reviewed_by: 'x' }).key2, 'g/dL', 'unit only');
+    assert.strictEqual(clean({ kind: 'lab_limit', decision: 'rejected', key: '718-7', unit: 'g/dL', sex: 'M', reviewed_by: 'x' }).key2, 'g/dL|M', 'rejected variant needs no numbers');
 
     // 2. clean(): bad input, each one must give a 400 with a message
     const base = { kind: 'chronic', decision: 'accepted', key: 'obesity', reviewed_by: 'x' };
@@ -1262,6 +1279,9 @@ module.exports.selftest = () => {
       ['lab_limit without numbers', { kind: 'lab_limit', decision: 'edited', key: 'a', reviewed_by: 'x' }], ['lab_limit text number', { kind: 'lab_limit', decision: 'edited', key: 'a', abnormal_low: '5', reviewed_by: 'x' }],
       ['lab_limit NaN', { kind: 'lab_limit', decision: 'edited', key: 'a', abnormal_low: NaN, reviewed_by: 'x' }], ['lab_limit huge', { kind: 'lab_limit', decision: 'edited', key: 'a', abnormal_low: 1e12, reviewed_by: 'x' }],
       ['low above high', { kind: 'lab_limit', decision: 'edited', key: 'a', abnormal_low: 9, abnormal_high: 3, reviewed_by: 'x' }], ['limits on chronic', { ...base, abnormal_low: 1 }],
+      ['sex without unit', { kind: 'lab_limit', decision: 'edited', key: 'a', sex: 'F', abnormal_low: 1, reviewed_by: 'x' }], ['bad sex', { kind: 'lab_limit', decision: 'edited', key: 'a', unit: 'u', sex: 'X', abnormal_low: 1, reviewed_by: 'x' }],
+      ['age min above max', { kind: 'lab_limit', decision: 'edited', key: 'a', unit: 'u', age_min: 60, age_max: 18, abnormal_low: 1, reviewed_by: 'x' }], ['bad unit chars', { kind: 'lab_limit', decision: 'edited', key: 'a', unit: 'mg dL;', abnormal_low: 1, reviewed_by: 'x' }],
+      ['key2 sent on lab_limit', { kind: 'lab_limit', decision: 'edited', key: 'a', key2: 'u|F', abnormal_low: 1, reviewed_by: 'x' }], ['unit on chronic', { ...base, unit: 'g/dL' }], ['sex on chronic', { ...base, sex: 'F' }],
       ['bad source', { ...base, source: 'D.99' }], ['bad date', { ...base, suggested_on: '2026-13-40' }], ['date text', { ...base, suggested_on: 'tomorrow' }],
       ['no reviewer', { ...base, reviewed_by: undefined }], ['blank reviewer', { ...base, reviewed_by: '   ' }], ['long reviewer', { ...base, reviewed_by: 'r'.repeat(61) }], ['control chars in reviewer', { ...base, reviewed_by: 'a\u0000b' }],
       ['long label', { ...base, label: 'l'.repeat(201) }], ['long note', { ...base, note: 'n'.repeat(501) }], ['object note', { ...base, note: {} }], ['long scope', { ...base, suggested_scope: 's'.repeat(201) }]

@@ -1249,7 +1249,7 @@ module.exports = function extend(k) {
   // lf columns: patient_id, code, unit ('' when missing), v, effective_date, src, lo, hi, abn (boolean or NULL). Only constants go into the SQL.
   const LAB_MIN_N = 30;
   const jnum = path => `(CASE WHEN ${path} ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN (${path})::float8 END)`;
-  const labFlagCtes = (q, c) => { const LL = (c && c.labLimits) || []; return `labx AS (SELECT o.patient_id, o.code, COALESCE(o.unit, '') AS unit, o.value::float8 AS v, o.effective_date,
+  const labFlagCtes = (q, c) => { const LL = ((c && c.labLimits) || []).filter(l => !l.sex && l.ageMin == null && l.ageMax == null); /* sex/age limits are matched in B2 */ return `labx AS (SELECT o.patient_id, o.code, COALESCE(o.unit, '') AS unit, o.value::float8 AS v, o.effective_date,
         ${jnum(`o.j->'referenceRange'->0->'low'->>'value'`)} AS rlo, ${jnum(`o.j->'referenceRange'->0->'high'->>'value'`)} AS rhi,
         upper(o.j->'interpretation'->0->'coding'->0->>'code') AS flag, o.j->'code'->'coding'->0->>'display' AS disp
       FROM ob o WHERE o.value IS NOT NULL AND o.code IS NOT NULL),
@@ -2360,6 +2360,7 @@ __s.analyticsExt = analyticsExt;
 // (or an explicit cohortId). Cohort criteria are applied exactly like the demographics endpoints do.
 
 const T = require('./knowledge').terminology;
+const LR = require('./lab-ranges');
 const G = T.graph;
 const POP = require('./population');
 
@@ -2903,10 +2904,12 @@ function labLimitList(overrides = []) {
   for (const o of overrides) {
     if (!o || o.kind !== 'lab_limit' || typeof o.key !== 'string' || !o.key) continue;
     const lab = Object.prototype.hasOwnProperty.call(T.LABS, o.key) ? T.LABS[o.key] : null, code = lab ? lab.code : o.key;
+    const k2 = LR.decodeKey2(o.key2), variant = typeof o.key2 === 'string' ? o.key2 : '';
     const lo = Number.isFinite(Number(o.abnormal_low)) && o.abnormal_low !== null ? Number(o.abnormal_low) : null;
     const hi = Number.isFinite(Number(o.abnormal_high)) && o.abnormal_high !== null ? Number(o.abnormal_high) : null;
-    if (o.decision === 'rejected' || (lo === null && hi === null)) { by.delete(code); continue; }
-    by.set(code, { code, unit: lab && lab.unit ? lab.unit : null, lo, hi });
+    const id = code + '\u0001' + variant;
+    if (o.decision === 'rejected' || (lo === null && hi === null)) { by.delete(id); continue; }
+    by.set(id, { code, unit: k2.unit || (lab && lab.unit ? lab.unit : null), sex: k2.sex, ageMin: k2.ageMin, ageMax: k2.ageMax, lo, hi });
   }
   return [...by.values()];
 }
@@ -3679,6 +3682,21 @@ async function enrichJoinSelftest() {
   } finally { CATALOG.splice(CATALOG.indexOf(probe), 1); }
   console.log('analytics.js enrichment-join self-test: all checks passed');
 }
+function labLimitListSelftest() {
+  const assert = require('assert');
+  const L = labLimitList([
+    { kind: 'lab_limit', decision: 'edited', key: '718-7', key2: '', abnormal_low: 12, abnormal_high: 17.5 },
+    { kind: 'lab_limit', decision: 'edited', key: '718-7', key2: 'g/dL|F|18-', abnormal_low: 12, abnormal_high: 15.5 },
+    { kind: 'lab_limit', decision: 'edited', key: '718-7', key2: 'g/dL|M|18-', abnormal_low: 13.5, abnormal_high: 17.5 },
+    { kind: 'lab_limit', decision: 'rejected', key: '718-7', key2: 'g/dL|M|18-' }]);
+  assert.strictEqual(L.length, 2, 'variants are kept apart; a rejected variant is removed');
+  const f = L.find(x => x.sex === 'F');
+  assert.deepStrictEqual([f.unit, f.ageMin, f.ageMax, f.lo, f.hi], ['g/dL', 18, null, 12, 15.5]);
+  assert.ok(L.some(x => !x.sex && x.ageMin === null && x.unit === null), 'general limit keeps no unit');
+  assert.ok(labFlagVariantFilterOk(), 'sql uses only general limits until B2');
+  console.log('analytics.js: labLimitList self-test passed');
+}
+function labFlagVariantFilterOk() { return /filter\(l => !l\.sex/.test(String(require('fs').readFileSync(__filename))); }
 if (require.main === module && process.argv.includes('--selftest')) {
   (async () => {
     for (const m of [customAnalytic, readiness]) await m.selftest();
@@ -3686,6 +3704,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
     await modeDispatchSelftest();
     await enrichmentCoverageSelftest();
     await enrichJoinSelftest();
+    labLimitListSelftest();
     console.log('analytics.js: all self-tests passed');
   })().catch(e => { console.error(e); process.exit(1); });
 }
