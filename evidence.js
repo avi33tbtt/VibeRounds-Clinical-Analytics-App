@@ -1117,6 +1117,7 @@ const overrides = (() => {
 const module = { exports: {} };
 const LR = require('./lab-ranges');
 const TLABS = require('./knowledge').terminology.LABS;
+const CONVERT_KEY = 'lab_ranges_convert';   // D1: unit conversion for judging; OFF unless the value is exactly 'on'
 const DEMO_KEY = 'lab_ranges_use_demo';   // app_settings row: 'off' switches the demo defaults off, anything else (or no row) means on
 const SEED_NAME = Object.fromEntries(LR.RANGE_SEED.map(r => [r.code, r.name]));
 // Reviewer decisions about concepts and pairs (Step D.8). Priority in the engine (Steps D.8c-D.8e): override, then data-derived value, then terminology.js seed.
@@ -1238,20 +1239,58 @@ function registerOverrides(app, pool, { fail }) {
       low: o.abnormal_low, high: o.abnormal_high, note: o.note, reviewedBy: o.reviewed_by, reviewedAt: o.reviewed_at, source: 'reviewer' };
   };
   const demoOn = async () => { try { const r = await pool.query('SELECT value FROM app_settings WHERE key = $1', [DEMO_KEY]); return !(r.rows[0] && r.rows[0].value === 'off'); } catch (e) { return true; } };
+  const convOn = async () => { try { const r = await pool.query('SELECT value FROM app_settings WHERE key = $1', [CONVERT_KEY]); return !!(r.rows[0] && r.rows[0].value === 'on'); } catch (e) { return false; } };
   app.get('/api/lab-ranges', async (req, res) => {
     try {
       const r = await pool.query(`SELECT ${COLS} FROM concept_overrides WHERE kind = 'lab_limit' AND decision <> 'rejected' ORDER BY reviewed_at DESC, id DESC LIMIT 5000`);
-      res.json({ success: true, useDemo: await demoOn(), note: LR.SEED_NOTE, ranges: r.rows.map(rangeRow),
+      res.json({ success: true, useDemo: await demoOn(), useConvert: await convOn(), convertTable: LR.UNIT_CONVERT, note: LR.SEED_NOTE, ranges: r.rows.map(rangeRow),
         seed: LR.RANGE_SEED.map(x => ({ code: x.code, name: x.name, unit: x.unit, low: x.low, high: x.high, sex: x.sex, ageMin: x.ageMin, ageMax: x.ageMax, source: 'demo default' })) });
     } catch (err) { dbFail(res, 'Listing reference ranges', err); }
   });
   app.post('/api/lab-ranges/settings', async (req, res) => {
     try {
+      const b = req.body, isB = x => typeof x === 'boolean';
+      if (!b || typeof b !== 'object' || Array.isArray(b) || (b.useDemo === undefined && b.useConvert === undefined) || (b.useDemo !== undefined && !isB(b.useDemo)) || (b.useConvert !== undefined && !isB(b.useConvert))) throw bad('Send useDemo and/or useConvert, each true or false');
+      const up = `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
+      if (b.useDemo !== undefined) await pool.query(up, [DEMO_KEY, b.useDemo ? 'on' : 'off']);
+      if (b.useConvert !== undefined) await pool.query(up, [CONVERT_KEY, b.useConvert ? 'on' : 'off']);
+      const out = { success: true }; if (b.useDemo !== undefined) out.useDemo = b.useDemo; if (b.useConvert !== undefined) out.useConvert = b.useConvert;
+      res.json(out);
+    } catch (err) { dbFail(res, 'Saving the range switches', err); }
+  });
+  // D2: ranges as CSV. GET /api/lab-ranges/export.csv (?demo=1 adds the demo rows); POST /api/lab-ranges/import { csv, save?: true, reviewed_by? }.
+  // Without save: a preview only (nothing is written). With save: every row goes through clean() (the same checks as /api/overrides) and all rows are written in ONE statement, only when every row is valid; reviewed_by is then required.
+  const variantKey = v => [v.code, String(v.unit || '').toLowerCase(), v.sex || '', v.ageMin === null || v.ageMin === undefined ? -1 : v.ageMin, v.ageMax === null || v.ageMax === undefined ? -1 : v.ageMax].join('|');
+  const loadRanges = async () => (await pool.query(`SELECT ${COLS} FROM concept_overrides WHERE kind = 'lab_limit' AND decision <> 'rejected' ORDER BY reviewed_at DESC, id DESC LIMIT 5000`)).rows.map(rangeRow);
+  app.get('/api/lab-ranges/export.csv', async (req, res) => {
+    try {
+      const list = (await loadRanges()).map(r => ({ code: r.code, unit: r.unit, low: r.low, high: r.high, sex: r.sex, ageMin: r.ageMin, ageMax: r.ageMax, note: r.note }));
+      if (req.query && req.query.demo === '1') for (const d of LR.RANGE_SEED) list.push({ code: d.code, unit: d.unit, low: d.low, high: d.high, sex: d.sex, ageMin: d.ageMin, ageMax: d.ageMax, note: d.note });
+      res.set('Content-Type', 'text/csv; charset=utf-8').set('Content-Disposition', 'attachment; filename="reference-ranges.csv"').set('Cache-Control', 'no-store').send(LR.rangesToCsv(list));
+    } catch (err) { dbFail(res, 'Exporting reference ranges', err); }
+  });
+  app.post('/api/lab-ranges/import', async (req, res) => {
+    try {
       const b = req.body;
-      if (!b || typeof b !== 'object' || typeof b.useDemo !== 'boolean') throw bad('useDemo must be true or false');
-      await pool.query(`INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, [DEMO_KEY, b.useDemo ? 'on' : 'off']);
-      res.json({ success: true, useDemo: b.useDemo });
-    } catch (err) { dbFail(res, 'Saving the demo-defaults switch', err); }
+      if (!b || typeof b !== 'object' || Array.isArray(b) || typeof b.csv !== 'string') throw bad('Send { csv: "..." }');
+      if (b.save !== undefined && typeof b.save !== 'boolean') throw bad('save must be true or false');
+      const parsed = LR.parseRangesCsv(b.csv);
+      if (parsed.errors.length) throw bad(parsed.errors[0]);
+      const have = new Set((await loadRanges()).map(variantKey));
+      const rows = parsed.rows.map(r => ({ line: r.line, ok: r.ok, errors: r.errors, value: r.value, note: r.note, action: r.ok ? (have.has(variantKey(r.value)) ? 'replace' : 'add') : 'skip', appliesTo: r.ok ? LR.describe(r.value) : null }));
+      const summary = { rows: rows.length, valid: rows.filter(r => r.ok).length, invalid: rows.filter(r => !r.ok).length, add: rows.filter(r => r.action === 'add').length, replace: rows.filter(r => r.action === 'replace').length };
+      if (b.save !== true) return res.json({ success: true, saved: false, summary, rows });
+      if (summary.invalid) return res.status(400).json({ success: false, error: 'Nothing was saved: fix the rows marked invalid first.', summary, rows });
+      const cleaned = parsed.rows.map(r => clean({ kind: 'lab_limit', decision: 'edited', key: r.value.code, unit: r.value.unit, sex: r.value.sex, age_min: r.value.ageMin, age_max: r.value.ageMax,
+        abnormal_low: r.value.low, abnormal_high: r.value.high, note: r.note, reviewed_by: b.reviewed_by }));
+      const col = k => cleaned.map(o => o[k]);
+      await pool.query(`INSERT INTO concept_overrides (kind, key, key2, decision, abnormal_low, abnormal_high, note, source, reviewed_by)
+        SELECT 'lab_limit', t.key, t.key2, 'edited', t.lo, t.hi, t.note, 'manual', $6::text
+        FROM unnest($1::text[], $2::text[], $3::numeric[], $4::numeric[], $5::text[]) AS t(key, key2, lo, hi, note)
+        ON CONFLICT (kind, key, key2) DO UPDATE SET decision = EXCLUDED.decision, abnormal_low = EXCLUDED.abnormal_low, abnormal_high = EXCLUDED.abnormal_high, note = EXCLUDED.note, source = EXCLUDED.source, reviewed_by = EXCLUDED.reviewed_by, reviewed_at = NOW()`,
+        [col('key'), col('key2'), col('abnormal_low'), col('abnormal_high'), col('note'), cleaned[0].reviewed_by]);
+      res.json({ success: true, saved: true, summary, rows });
+    } catch (err) { dbFail(res, 'Importing reference ranges', err); }
   });
   // lab-ranges.js for the browser: the same file the server uses, wrapped so it sets window.LabRanges (no require, no module on the page)
   let moduleJs = null;

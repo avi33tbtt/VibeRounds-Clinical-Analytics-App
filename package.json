@@ -10,7 +10,7 @@
     "e2e:patterns": "node e2e-patterns.js",
     "check:disease": "node disease-sql-check.js",
     "check:disease:e2e": "node disease-e2e-check.js",
-    "test:ranges": "node --test lab-ranges.test.js"
+    "test:ranges": "node --test lab-ranges.test.js lab-ranges-d.test.js"
   },
   "engines": {
     "node": ">=18"

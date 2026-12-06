@@ -154,3 +154,15 @@ New database tables: none. New environment variables: none. Deleted files: none.
 - security.js: the demo switch route is audited as override.save.
 - package.json: script test:ranges.
 - No new tables or environment variables (the switch is a row in app_settings).
+
+# Changes: reference ranges D1 and D2 (optional unit conversion, CSV import and export)
+
+New: lab-ranges-d.test.js
+Edited:
+- lab-ranges.js: UNIT_CONVERT, convertAlts, convertValue, resolveRange option convert, rangesToCsv, parseRangesCsv
+- analytics.js: ctx.labConvert (from app_settings); labFlagCtes adds converted copies of ranges when it is on
+- evidence.js: settings route takes useConvert; GET /api/lab-ranges/export.csv; POST /api/lab-ranges/import
+- security.js: audit rule for the import route
+- index.html: conversion switch, CSV card, patient view passes the switch
+- package.json: test:ranges runs both range test files
+- README.md, CHANGES.md

@@ -358,6 +358,10 @@ A range belongs to a **unit**; a result in another unit is never compared ("not 
 
 Where: reviewer ranges are rows in `concept_overrides` (`kind = lab_limit`; `key2` = unit|sex|ageMin-ageMax, e.g. `g/dL|F|18-`) through `GET/POST/DELETE /api/overrides` (POST accepts `unit`, `sex`, `age_min`, `age_max`). Screen routes: `GET /api/lab-ranges` (ranges and seed), `POST /api/lab-ranges/settings` (`{useDemo}`, kept in `app_settings`), `GET /api/lab-units?code=` (units seen for a code), `GET /api/lab-ranges/module.js` (lab-ranges.js for the page). The Lab and vital summary, Lab ranges, Risk stratification and pathway lab events use the rule; "From the data" is now the default for the `ranges` option, and the summary adds `ref_low`, `ref_high`, `unit`, `applies_to`, `range_source`. The patient view (Labs tab) shows each result's range, who it applies to and its source.
 
+**Unit conversion (optional, off by default).** A switch on the tab (`app_settings` key `lab_ranges_convert`). For glucose, total / LDL / HDL cholesterol, triglycerides (mg/dL with mmol/L) and creatinine (mg/dL with umol/L), a result in the other unit is judged against a range converted to its unit; the value shown is never changed, and the range text says it was converted. Other codes and units stay "not judged". The factors are in `UNIT_CONVERT` in `lab-ranges.js`.
+
+**CSV.** The tab downloads the reviewer ranges (`GET /api/lab-ranges/export.csv`, `?demo=1` adds the demo rows) and uploads a CSV (`POST /api/lab-ranges/import`, columns code, unit, low, high, sex, age_min, age_max, note). Every row is validated and previewed first; saving needs every row valid and a reviewer name, and writes all rows in one statement. A row for an existing code, unit, sex and age band replaces it.
+
 Tests: `node lab-ranges.js --selftest` (in `npm test` through the analytics and evidence selftests) and `node --test lab-ranges.test.js` (set `TEST_DATABASE_URL` to a throwaway database to include the SQL check).
 
 ## Audit log

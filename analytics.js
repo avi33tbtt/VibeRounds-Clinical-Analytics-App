@@ -1254,13 +1254,21 @@ module.exports = function extend(k) {
   // the same order as resolveRange() in lab-ranges.js. Sex comes from p.gender, age is whole years at the result date (the as-of date when a result has no date); no birth date leaves the query.
   // Priority per result: reviewer limit, reference range (group), interpretation flag (group), demo default (c.labDemo !== false), statistical (30+ results), none.
   // lf adds columns applies_to (who the range is for; 'everyone' when general or not from a reviewer/demo row).
-  const appliesLabel = l => LR.describe({ sex: l.sex, ageMin: l.ageMin, ageMax: l.ageMax });
-  const rangeValues = (q, list, withUnit) => list.length ? list.map(l => `(${q.add(l.code, 'text')}, ${l.unit ? q.add(l.unit, 'text') : 'NULL::text'}, ${l.sex ? q.add(l.sex, 'text') : 'NULL::text'}, ${l.ageMin == null ? 'NULL::int' : Math.floor(Number(l.ageMin)) + '::int'}, ${l.ageMax == null ? 'NULL::int' : Math.floor(Number(l.ageMax)) + '::int'}, ${l.lo === null || l.lo === undefined ? 'NULL::float8' : Number(l.lo) + '::float8'}, ${l.hi === null || l.hi === undefined ? 'NULL::float8' : Number(l.hi) + '::float8'}, ${q.add(appliesLabel(l), 'text')})`).join(', ') : '(NULL::text, NULL::text, NULL::text, NULL::int, NULL::int, NULL::float8, NULL::float8, NULL::text)';
+  const appliesLabel = l => LR.describe({ sex: l.sex, ageMin: l.ageMin, ageMax: l.ageMax }) + (l.cv ? ` (range converted from ${l.from})` : '');
+  // D1: with the conversion switch on (c.labConvert), every ranged row that has a unit also gets a copy in each unit it can be converted to, with its limits converted (value_in_new_unit = value x factor).
+  // The copy ranks below a native row (cv = 1) in pickRange, so the result is compared with its own unit's range when there is one. The value shown is never changed.
+  const expandConv = list => {
+    const out = list.map(l => ({ ...l, cv: 0 })), r6 = x => (x === null || x === undefined ? null : Number(Number(x).toPrecision(8)));
+    for (const l of list) { if (!l.unit) continue; for (const a of LR.convertAlts(l.code, l.unit)) out.push({ ...l, unit: a.unit, lo: r6(l.lo === null || l.lo === undefined ? null : l.lo * a.factor), hi: r6(l.hi === null || l.hi === undefined ? null : l.hi * a.factor), cv: 1, from: l.unit }); }
+    return out;
+  };
+  const rangeValues = (q, list, withUnit) => list.length ? list.map(l => `(${q.add(l.code, 'text')}, ${l.unit ? q.add(l.unit, 'text') : 'NULL::text'}, ${l.sex ? q.add(l.sex, 'text') : 'NULL::text'}, ${l.ageMin == null ? 'NULL::int' : Math.floor(Number(l.ageMin)) + '::int'}, ${l.ageMax == null ? 'NULL::int' : Math.floor(Number(l.ageMax)) + '::int'}, ${l.lo === null || l.lo === undefined ? 'NULL::float8' : Number(l.lo) + '::float8'}, ${l.hi === null || l.hi === undefined ? 'NULL::float8' : Number(l.hi) + '::float8'}, ${q.add(appliesLabel(l), 'text')}, ${l.cv ? 1 : 0}::int)`).join(', ') : '(NULL::text, NULL::text, NULL::text, NULL::int, NULL::int, NULL::float8, NULL::float8, NULL::text, NULL::int)';
   const pickRange = t => `LEFT JOIN LATERAL (SELECT r.* FROM ${t} r WHERE r.code = x.code AND (r.unit IS NULL OR lower(r.unit) = lower(x.unit)) AND (r.sex IS NULL OR r.sex = x.sex)
           AND (r.amin IS NULL OR x.age >= r.amin) AND (r.amax IS NULL OR x.age < r.amax)
-          ORDER BY (r.unit IS NOT NULL)::int DESC, ((r.sex IS NOT NULL)::int * 2 + (r.amin IS NOT NULL OR r.amax IS NOT NULL)::int) DESC, COALESCE(r.amax, 130) - COALESCE(r.amin, 0) LIMIT 1) ${t === 'ov' ? 'rv' : 'dv'} ON TRUE`;
+          ORDER BY COALESCE(r.cv, 0) ASC, (r.unit IS NOT NULL)::int DESC, ((r.sex IS NOT NULL)::int * 2 + (r.amin IS NOT NULL OR r.amax IS NOT NULL)::int) DESC, COALESCE(r.amax, 130) - COALESCE(r.amin, 0) LIMIT 1) ${t === 'ov' ? 'rv' : 'dv'} ON TRUE`;
   const labFlagCtes = (q, c) => {
-    const LL = ((c && c.labLimits) || []).map(l => ({ ...l })), DM = (c && c.labDemo === false) ? [] : LR.RANGE_SEED.map(r => ({ code: r.code, unit: r.unit, sex: r.sex, ageMin: r.ageMin, ageMax: r.ageMax, lo: r.low, hi: r.high }));
+    const conv = !!(c && c.labConvert), ex = l => (conv ? expandConv(l) : l.map(x => ({ ...x, cv: 0 })));
+    const LL = ex(((c && c.labLimits) || []).map(l => ({ ...l }))), DM = (c && c.labDemo === false) ? [] : ex(LR.RANGE_SEED.map(r => ({ code: r.code, unit: r.unit, sex: r.sex, ageMin: r.ageMin, ageMax: r.ageMax, lo: r.low, hi: r.high })));
     return `labx AS (SELECT o.patient_id, o.code, COALESCE(o.unit, '') AS unit, o.value::float8 AS v, o.effective_date,
         ${jnum(`o.j->'referenceRange'->0->'low'->>'value'`)} AS rlo, ${jnum(`o.j->'referenceRange'->0->'high'->>'value'`)} AS rhi,
         upper(o.j->'interpretation'->0->'coding'->0->>'code') AS flag, o.j->'code'->'coding'->0->>'display' AS disp,
@@ -1271,8 +1279,8 @@ module.exports = function extend(k) {
         mode() WITHIN GROUP (ORDER BY rlo) AS mlo, mode() WITHIN GROUP (ORDER BY rhi) AS mhi,
         percentile_cont(0.025) WITHIN GROUP (ORDER BY v) AS plo, percentile_cont(0.975) WITHIN GROUP (ORDER BY v) AS phi, mode() WITHIN GROUP (ORDER BY disp) AS disp
       FROM labx GROUP BY code, unit),
-    ov(code, unit, sex, amin, amax, lo, hi, ap) AS (VALUES ${rangeValues(q, LL)}),
-    ldm(code, unit, sex, amin, amax, lo, hi, ap) AS (VALUES ${rangeValues(q, DM)}),
+    ov(code, unit, sex, amin, amax, lo, hi, ap, cv) AS (VALUES ${rangeValues(q, LL)}),
+    ldm(code, unit, sex, amin, amax, lo, hi, ap, cv) AS (VALUES ${rangeValues(q, DM)}),
     lgs AS (SELECT lg.*, CASE WHEN EXISTS (SELECT 1 FROM ov WHERE ov.code = lg.code AND (ov.unit IS NULL OR lower(ov.unit) = lower(lg.unit))) THEN 'reviewer limit' WHEN n_range > 0 THEN 'reference range' WHEN n_flag > 0 THEN 'interpretation flag'
         WHEN EXISTS (SELECT 1 FROM ldm WHERE ldm.code = lg.code AND lower(ldm.unit) = lower(lg.unit)) THEN 'demo default' WHEN n >= ${LAB_MIN_N} THEN 'statistical' ELSE 'none' END AS src FROM lg),
     lfr AS (SELECT x.patient_id, x.code, x.unit, x.v, x.effective_date, x.flag, g.mlo, g.mhi, g.plo, g.phi, g.n_range, g.n_flag, g.n, rv.lo AS rvlo, rv.hi AS rvhi, rv.ap AS rvap, dv.lo AS dvlo, dv.hi AS dvhi, dv.ap AS dvap,
@@ -3242,6 +3250,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     ctx.chronic = chronicList(ctx.overrides); ctx.firstLine = firstLineMap(ctx.overrides); // Step D.8d
     ctx.labLimits = labLimitList(ctx.overrides); // Step D.8e
     try { const r = await pool.query(`SELECT value FROM app_settings WHERE key = 'lab_ranges_use_demo'`); ctx.labDemo = !(r.rows[0] && r.rows[0].value === 'off'); } catch (e) { ctx.labDemo = true; } // demo defaults: on unless switched off in the Reference ranges screen
+    try { const r = await pool.query(`SELECT value FROM app_settings WHERE key = 'lab_ranges_convert'`); ctx.labConvert = !!(r.rows[0] && r.rows[0].value === 'on'); } catch (e) { ctx.labConvert = false; } // unit conversion for judging: off unless switched on
     let useArgs = args;
     if (CONCEPT_ANALYTICS.has(id)) {
       const code = conceptToLookUp(args);

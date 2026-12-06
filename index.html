@@ -2461,12 +2461,12 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                     const R = await vrRanges(), p = r.patient;
                     r.labs.forEach(x => {
                         if (x.value === null || x.value === undefined) return;
-                        const rr = LRm.resolveRange({ code: x.code, unit: x.unit, sex: p.gender, ageYears: peAgeAt(p.birth_date, x.date, p.age), reviewer: R.reviewer, sourceLow: x.srcLow, sourceHigh: x.srcHigh, sourceFlag: x.srcFlag, useDemo: R.useDemo });
+                        const rr = LRm.resolveRange({ code: x.code, unit: x.unit, sex: p.gender, ageYears: peAgeAt(p.birth_date, x.date, p.age), reviewer: R.reviewer, sourceLow: x.srcLow, sourceHigh: x.srcHigh, sourceFlag: x.srcFlag, useDemo: R.useDemo, convert: R.useConvert === true });
                         const j = LRm.judge(x.value, rr, x.unit), fmt = v => (v === null || v === undefined ? '' : String(Math.round(v * 1000) / 1000));
                         if (j === 'low' || j === 'high' || j === 'abnormal' || j === 'normal') x.flag = j;
                         if (rr.source === 'no range') x.rangeText = rr.unitMismatch ? 'unit differs from the range, not judged' : rr.demographicsMissing ? 'range needs sex or age, not judged' : '';
                         else if (rr.source === 'source flag') x.rangeText = peSrcTxt[rr.source];
-                        else x.rangeText = (rr.low === null ? '' : fmt(rr.low)) + ' – ' + (rr.high === null ? '' : fmt(rr.high)) + (rr.unit ? ' ' + rr.unit : '') + ' · ' + LRm.describe(rr) + ' · ' + peSrcTxt[rr.source];
+                        else x.rangeText = (rr.low === null ? '' : fmt(rr.low)) + ' – ' + (rr.high === null ? '' : fmt(rr.high)) + (rr.unit ? ' ' + rr.unit : '') + ' · ' + LRm.describe(rr) + ' · ' + peSrcTxt[rr.source] + (rr.convertedFrom ? ' · result converted from ' + rr.convertedFrom : '');
                     });
                 }
                 function peClose() { peEl('peDetail').style.display = 'none'; PE.rec = null; }
@@ -3826,7 +3826,8 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
         <div class="tab-panel" id="tab12">
             <h3>Reference ranges</h3>
             <p style="font-size:13px;">Normal ranges used to flag lab results as Low, Normal or High. Order for each result: a range you set here, then the range written on the result, then the result's own H/L flag, then the built-in <b>demo default</b> (not clinician reviewed), then the statistical range. A range belongs to a unit and may be limited to a sex and an age band (age from is included, age to is not). The most specific range that fits the patient is used; if sex or age is unknown only general ranges apply. A result in another unit is never compared.</p>
-            <label style="font-size:13px;"><input type="checkbox" id="rrDemo" checked> Use demo defaults <span class="pe-note" id="rrDemoNote">(demo default, not clinician reviewed)</span></label>
+            <label style="font-size:13px;"><input type="checkbox" id="rrDemo" checked> Use demo defaults <span class="pe-note" id="rrDemoNote">(demo default, not clinician reviewed)</span></label
+            <br><label style="font-size:13px;"><input type="checkbox" id="rrConv"> Convert units for judging <span class="pe-note">(glucose, cholesterol, triglycerides, creatinine: mg/dL with mmol/L or umol/L; off by default; the value shown is never changed)</span></label>
             <div id="rrStatus" class="status-output" style="display:none; margin-top:8px;"></div>
             <fieldset style="margin:12px 0; padding:10px 12px; border:1px solid #ccc; border-radius:6px;">
                 <legend id="rrFormTitle" style="font-size:13px; font-weight:600;">Add range</legend>
@@ -3845,6 +3846,20 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 </div>
                 <datalist id="rrCodes"></datalist><datalist id="rrUnits"></datalist>
                 <div class="pe-note" style="margin-top:6px;">Leave Low or High empty for a one-sided range. Units suggested are the ones found in the imported data for that code.</div>
+            </fieldset>
+            <fieldset style="margin:12px 0; padding:10px 12px; border:1px solid #ccc; border-radius:6px;">
+                <legend style="font-size:13px; font-weight:600;">Import and export (CSV)</legend>
+                <div class="pe-note">Columns: code, unit, low, high, sex, age_min, age_max, note. Every row is checked and shown in a preview first; nothing is saved until you press Save. A row for a range that already exists (same code, unit, sex and age band) replaces it. If any row is invalid, nothing is saved.</div>
+                <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; font-size:13px; margin-top:8px;">
+                    <button class="btn-secondary" id="rrExport" type="button">Download my ranges (CSV)</button>
+                    <button class="btn-secondary" id="rrExportDemo" type="button">Download with demo rows (CSV)</button>
+                    <label>CSV file<br><input id="rrFile" type="file" accept=".csv,text/csv"></label>
+                    <label>Reviewed by<br><input id="rrImpBy" type="text" maxlength="60" style="width:130px;"></label>
+                    <button class="btn-secondary" id="rrPreview" type="button">Preview</button>
+                    <button class="btn-primary" id="rrImpSave" type="button" disabled>Save all rows</button>
+                </div>
+                <div id="rrImpMsg" class="pe-note" role="status" style="margin-top:6px;">Choose a CSV file, then Preview.</div>
+                <div id="rrImpOut"></div>
             </fieldset>
             <div id="rrList"></div>
         </div>
@@ -11365,7 +11380,7 @@ async function enBulk() {
     const $ = id => document.getElementById(id);
     const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const LR = window.LabRanges;
-    const S = { ranges: [], seed: [], useDemo: true, editId: null, editKey: null, note: 'demo default, not clinician reviewed', ok: false };
+    const S = { ranges: [], seed: [], useDemo: true, useConvert: false, editId: null, editKey: null, note: 'demo default, not clinician reviewed', ok: false };
     const keyOf = r => [r.code, String(r.unit || '').toLowerCase(), r.sex || '', r.ageMin === null || r.ageMin === undefined ? '' : r.ageMin, r.ageMax === null || r.ageMax === undefined ? '' : r.ageMax].join('|');
     const show = v => v === null || v === undefined ? '–' : String(v);
     let loading = null;
@@ -11378,14 +11393,14 @@ async function enBulk() {
         return j;
     }
     function load() {
-        loading = api('/api/lab-ranges').then(j => { S.ranges = j.ranges; S.seed = j.seed; S.useDemo = j.useDemo; S.note = j.note || S.note; S.ok = true; $('rrDemo').checked = S.useDemo; fillCodes(); render(); return j; })
+        loading = api('/api/lab-ranges').then(j => { S.ranges = j.ranges; S.seed = j.seed; S.useDemo = j.useDemo; S.useConvert = j.useConvert === true; S.note = j.note || S.note; S.ok = true; $('rrDemo').checked = S.useDemo; $('rrConv').checked = S.useConvert; fillCodes(); render(); return j; })
             .catch(e => { status('Could not load reference ranges: ' + e.message, 'error'); throw e; });
         return loading;
     }
     // Shared with the patient view: reviewer ranges in the shape resolveRange() wants, plus the demo switch.
     window.vrRanges = async function (fresh) {
         if (fresh || !S.ok) { try { await load(); } catch (e) { return { reviewer: [], useDemo: true, failed: true }; } }
-        return { reviewer: S.ranges.map(r => ({ code: r.code, unit: r.unit, low: r.low, high: r.high, sex: r.sex, ageMin: r.ageMin, ageMax: r.ageMax })), useDemo: S.useDemo };
+        return { reviewer: S.ranges.map(r => ({ code: r.code, unit: r.unit, low: r.low, high: r.high, sex: r.sex, ageMin: r.ageMin, ageMax: r.ageMax })), useDemo: S.useDemo, useConvert: S.useConvert === true };
     };
 
     function fillCodes() {
@@ -11469,7 +11484,63 @@ async function enBulk() {
         try { const j = await api('/api/lab-ranges/settings', { method: 'POST', body: JSON.stringify({ useDemo: on }) }); S.useDemo = j.useDemo; status(on ? 'Demo defaults are on.' : 'Demo defaults are off: results with no other range are shown without a flag.', 'success'); render(); }
         catch (e) { $('rrDemo').checked = !on; status('Could not change the switch: ' + e.message, 'error'); }
     });
-    try { $('rrBy').value = localStorage.getItem('rrReviewer') || ''; } catch (e) {}
+    // D1: unit conversion switch (off by default). It changes how results are judged, never the values shown.
+    $('rrConv').addEventListener('change', async () => {
+        const on = $('rrConv').checked;
+        try { const j = await api('/api/lab-ranges/settings', { method: 'POST', body: JSON.stringify({ useConvert: on }) }); S.useConvert = j.useConvert === true; status(on ? 'Unit conversion is on: a result in the other unit is converted to the range unit for judging only.' : 'Unit conversion is off: a result in a different unit from the range is not judged.', 'success'); }
+        catch (e) { $('rrConv').checked = !on; status('Could not change the switch: ' + e.message, 'error'); }
+    });
+    // D2: CSV export and import. The preview is a table built with textContent; the same text is sent again with save:true only after every row was valid.
+    let impText = null;
+    const impMsg = (t, bad) => { const el = $('rrImpMsg'); el.textContent = t; el.style.color = bad ? '#b00020' : ''; };
+    async function exportCsv(withDemo) {
+        impMsg('Preparing the file...');
+        try {
+            const r = await fetch('/api/lab-ranges/export.csv' + (withDemo ? '?demo=1' : ''), { cache: 'no-store' });
+            if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || ('HTTP ' + r.status)); }
+            const url = URL.createObjectURL(new Blob([await r.text()], { type: 'text/csv' })), a = document.createElement('a');
+            a.href = url; a.download = 'reference-ranges.csv'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+            impMsg('Downloaded.');
+        } catch (e) { impMsg(e.message, true); }
+    }
+    function showPreview(rows) {
+        const out = $('rrImpOut'); while (out.firstChild) out.removeChild(out.firstChild);
+        if (!rows || !rows.length) return;
+        const t = document.createElement('table'), head = t.createTHead().insertRow(), body = t.createTBody();
+        t.style.cssText = 'font-size:13px; border-collapse:collapse; margin-top:8px;';
+        ['Line', 'Code', 'Unit', 'Applies to', 'Low', 'High', 'Result'].forEach(h => { const th = document.createElement('th'); th.textContent = h; th.style.cssText = 'text-align:left; padding:2px 8px;'; head.appendChild(th); });
+        for (const r of rows) {
+            const v = r.value || {}, tr = body.insertRow();
+            [r.line, v.code, v.unit, r.appliesTo || '', v.low, v.high, r.ok ? (r.action === 'replace' ? 'will replace the existing range' : 'new range') : 'invalid: ' + r.errors.join('; ')].forEach((x, i) => { const td = tr.insertCell(); td.textContent = x === null || x === undefined ? '' : String(x); td.style.cssText = 'padding:2px 8px;' + (i === 6 && !r.ok ? 'color:#b00020;' : ''); });
+        }
+        out.appendChild(t);
+    }
+    async function previewCsv() {
+        const f = $('rrFile').files && $('rrFile').files[0]; $('rrImpSave').disabled = true; impText = null;
+        if (!f) return impMsg('Choose a CSV file first.', true);
+        if (f.size > 1000000) return impMsg('That file is too large (limit 1 MB).', true);
+        impMsg('Checking...');
+        try {
+            const text = await f.text(), j = await api('/api/lab-ranges/import', { method: 'POST', body: JSON.stringify({ csv: text, save: false }) }), s = j.summary;
+            showPreview(j.rows);
+            if (s.invalid) impMsg(s.invalid + ' of ' + s.rows + ' rows are invalid. Fix the file and preview again: nothing can be saved until every row is valid.', true);
+            else { impText = text; $('rrImpSave').disabled = false; impMsg(s.rows + ' rows are valid: ' + s.add + ' new, ' + s.replace + ' replacing an existing range. Add your name under Reviewed by, then press Save all rows.'); }
+        } catch (e) { showPreview([]); impMsg(e.message, true); }
+    }
+    async function saveCsv() {
+        if (impText === null) return;
+        const by = $('rrImpBy').value.trim(); if (!by) return impMsg('Reviewed by (your name) is required.', true);
+        try { localStorage.setItem('rrReviewer', by); } catch (e) {}
+        $('rrImpSave').disabled = true; impMsg('Saving...');
+        try {
+            const j = await api('/api/lab-ranges/import', { method: 'POST', body: JSON.stringify({ csv: impText, save: true, reviewed_by: by }) });
+            impText = null; showPreview([]); $('rrFile').value = ''; impMsg('Saved ' + j.summary.valid + ' ranges (' + j.summary.add + ' new, ' + j.summary.replace + ' replaced).'); await load();
+        } catch (e) { $('rrImpSave').disabled = false; impMsg('Not saved: ' + e.message, true); }
+    }
+    $('rrExport').addEventListener('click', () => exportCsv(false)); $('rrExportDemo').addEventListener('click', () => exportCsv(true));
+    $('rrPreview').addEventListener('click', previewCsv); $('rrImpSave').addEventListener('click', saveCsv);
+    $('rrFile').addEventListener('change', () => { $('rrImpSave').disabled = true; impText = null; });
+    try { $('rrBy').value = localStorage.getItem('rrReviewer') || ''; $('rrImpBy').value = $('rrBy').value; } catch (e) {}
     const tab = document.querySelector('.tab[data-tab="tab12"]'); if (tab) tab.addEventListener('click', () => load().catch(() => {}));
     document.addEventListener('DOMContentLoaded', () => { try { if (localStorage.getItem('activeTab') === 'tab12') load().catch(() => {}); } catch (e) {} });
 })();
