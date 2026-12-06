@@ -345,6 +345,21 @@ Audit actions (category `pattern`, target = pattern id): `pattern.create`, `patt
 
 Tests: `node patterns.js --selftest` and `node pattern-ai.js --selftest` (no database, no network; both are in `npm test`); `npm run e2e:patterns` against a running server; optionally `node patterns-sql-check.js` for the SQL on in-memory Postgres (PGlite).
 
+## Reference ranges (Reference ranges tab)
+
+Lab results are flagged Low / Normal / High with one rule, chosen per result (`lab-ranges.js`, the same file as in the case app). First match wins:
+1. a range set on the **Reference ranges** tab (source `reviewer limit`);
+2. the reference range written on the result (`reference range`);
+3. the result's own H/L/A flag (`interpretation flag`);
+4. the built-in **demo default** from `RANGE_SEED` (`demo default`, labelled "not clinician reviewed", on by default, switch on the tab);
+5. a statistical range (2.5th to 97.5th percentile, 30+ results; not clinical), otherwise no flag.
+
+A range belongs to a **unit**; a result in another unit is never compared ("not judged"). A range can be limited to a **sex** (M/F) and an **age band** (whole years, from included, to excluded). The most specific range that fits wins (sex + age, sex, age, general); if sex or age is unknown only general ranges apply. Age is worked out inside the query at the result date; the birth date is never returned. The lab's own range and flag are used as sent (sex and age are not applied to them).
+
+Where: reviewer ranges are rows in `concept_overrides` (`kind = lab_limit`; `key2` = unit|sex|ageMin-ageMax, e.g. `g/dL|F|18-`) through `GET/POST/DELETE /api/overrides` (POST accepts `unit`, `sex`, `age_min`, `age_max`). Screen routes: `GET /api/lab-ranges` (ranges and seed), `POST /api/lab-ranges/settings` (`{useDemo}`, kept in `app_settings`), `GET /api/lab-units?code=` (units seen for a code), `GET /api/lab-ranges/module.js` (lab-ranges.js for the page). The Lab and vital summary, Lab ranges, Risk stratification and pathway lab events use the rule; "From the data" is now the default for the `ranges` option, and the summary adds `ref_low`, `ref_high`, `unit`, `applies_to`, `range_source`. The patient view (Labs tab) shows each result's range, who it applies to and its source.
+
+Tests: `node lab-ranges.js --selftest` (in `npm test` through the analytics and evidence selftests) and `node --test lab-ranges.test.js` (set `TEST_DATABASE_URL` to a throwaway database to include the SQL check).
+
 ## Audit log
 
 Admin-only **Audit log** tab (and `GET /api/audit`) showing who did what, when, from which IP, and whether it worked.

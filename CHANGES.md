@@ -145,3 +145,12 @@ New database tables: none. New environment variables: none. Deleted files: none.
 - analytics.js registers the disease analytics; synthetic.js and the generate route take the option `disease` (off by default); index.html has playbooks, a dashboard group and a generator checkbox.
 - package.json: `npm test` includes the disease-module and synthetic-disease selftests; scripts check:disease and check:disease:e2e.
 - No new tables, environment variables or deleted files.
+
+# Reference ranges (tasks A1 to B9)
+- New: lab-ranges.js (shared rules, 40-row demo seed), lab-ranges.test.js.
+- evidence.js: reviewer lab limits take unit, sex and age (key2 = unit|sex|age); new routes /api/lab-ranges, /api/lab-ranges/settings, /api/lab-ranges/module.js, /api/lab-units; the patient explorer returns each result's own range and flag.
+- analytics.js: labFlagCtes() picks the range per result by unit, sex and age and adds the demo default; "From the data" is the default for `ranges`; new columns ref_low, ref_high, unit, applies_to in the Lab and vital summary; the engine reads the demo switch.
+- index.html: Reference ranges tab (list, add, edit, delete / reset, unit suggestions, demo switch); range and source shown on the patient Labs tab.
+- security.js: the demo switch route is audited as override.save.
+- package.json: script test:ranges.
+- No new tables or environment variables (the switch is a row in app_settings).
