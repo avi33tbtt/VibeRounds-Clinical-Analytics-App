@@ -1,0 +1,64 @@
+{
+  "schema": "vibe-rounds-disease-module/1",
+  "key": "ckd",
+  "title": "Chronic kidney disease",
+  "version": "0.1.0",
+  "status": "demo",
+  "_comment": "Task F4: proof that a disease is added with data only. Codes follow the case app (terminology.js: SNOMED 709044004) and the CKD complication already in dm2.json (ICD10 N18 prefix). Control is the latest UACR below the albuminuria line (an albuminuria measure, not a kidney-function goal). All numbers are DEMO values, clinician review needed.",
+  "condition": {
+    "codes": [
+      { "system": "SNOMED", "code": "709044004" },
+      { "system": "ICD10", "code": "N18" }
+    ],
+    "terms": ["chronic kidney disease", "ckd", "renal insufficiency"],
+    "icd10Pattern": "N18%"
+  },
+  "labs": [
+    { "name": "egfr", "loinc": "33914-3", "unit": "mL/min/{1.73_m2}", "terms": ["egfr", "estimated gfr", "glomerular filtration rate"] },
+    { "name": "uacr", "loinc": "9318-7", "unit": "mg/g", "terms": ["uacr", "urine albumin creatinine ratio", "albumin creatinine ratio"] },
+    { "name": "potassium", "loinc": "2823-3", "unit": "mmol/L" },
+    { "name": "creatinine", "loinc": "38483-4", "unit": "mg/dL" }
+  ],
+  "drugClasses": [
+    { "name": "acei", "rxnorm": ["314077"], "terms": ["lisinopril", "zestril"] },
+    { "name": "arb", "rxnorm": ["979492"], "terms": ["losartan", "cozaar"] },
+    { "name": "sglt2i", "rxnorm": ["1545653"], "terms": ["empagliflozin", "dapagliflozin", "canagliflozin", "sglt2"] },
+    { "name": "metformin", "rxnorm": ["861007"], "terms": ["metformin", "glucophage"] }
+  ],
+  "control": {
+    "lab": "uacr",
+    "goal": "below",
+    "goalThreshold": "albuminuriaA2",
+    "bandThresholds": ["albuminuriaA2", "albuminuriaA3"],
+    "bands": ["<30 (A1)", "30 to <300 (A2)", "300 or more (A3)"]
+  },
+  "monitoring": [
+    { "item": "eGFR", "kind": "lab", "code": "33914-3", "windowDays": 365 },
+    { "item": "UACR", "kind": "lab", "code": "9318-7", "windowDays": 365 },
+    { "item": "Potassium", "kind": "lab", "code": "2823-3", "windowDays": 365 }
+  ],
+  "safety": [
+    { "drugClass": "metformin", "lab": "egfr", "comparator": "<", "threshold": "metforminStopEgfr", "message": "Metformin with latest eGFR below the stop line (contraindicated)" },
+    { "drugClass": "metformin", "lab": "egfr", "comparator": "<", "threshold": "metforminReviewEgfr", "message": "Metformin with latest eGFR below the review line (dose review needed)" },
+    { "drugClass": "acei", "lab": "potassium", "comparator": ">", "threshold": "hyperK", "message": "ACE inhibitor with latest potassium above the high line (review)" },
+    { "drugClass": "arb", "lab": "potassium", "comparator": ">", "threshold": "hyperK", "message": "ARB with latest potassium above the high line (review)" },
+    { "drugClass": "acei", "withDrugClass": "arb", "message": "Dual RAAS blockade: ACE inhibitor and ARB together (review)" }
+  ],
+  "complications": [
+    { "name": "Cardiovascular disease", "codes": [
+      { "system": "SNOMED", "code": "53741008" }, { "system": "SNOMED", "code": "230690007" }, { "system": "SNOMED", "code": "84114007" },
+      { "system": "ICD10", "code": "I20" }, { "system": "ICD10", "code": "I21" }, { "system": "ICD10", "code": "I25" }, { "system": "ICD10", "code": "I50" }, { "system": "ICD10", "code": "I63" }
+    ] },
+    { "name": "Hypertension", "codes": [{ "system": "SNOMED", "code": "38341003" }, { "system": "ICD10", "code": "I10" }, { "system": "ICD10", "code": "I12" }, { "system": "ICD10", "code": "I13" }] }
+  ],
+  "thresholds": {
+    "albuminuriaA2": { "value": 30, "unit": "mg/g", "loinc": "9318-7", "demo": true },
+    "albuminuriaA3": { "value": 300, "unit": "mg/g", "loinc": "9318-7", "demo": true },
+    "metforminStopEgfr": { "value": 30, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
+    "metforminReviewEgfr": { "value": 45, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
+    "hyperK": { "value": 5.5, "unit": "mmol/L", "loinc": "2823-3", "demo": true },
+    "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
+    "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
+  },
+  "analytics": ["overview", "control", "treatment", "monitoring", "safety", "complications", "care_gaps"]
+}

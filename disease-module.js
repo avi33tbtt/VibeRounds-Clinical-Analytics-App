@@ -770,7 +770,9 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const FS = (name, title, sql, drill) => (drill ? { name, title, sql, drill } : { name, title, sql });
   const defs = [];
   const idsReg = register({ def: a => defs.push(a), S: FS }, real);
-  ok([...idsReg].sort().join() === 'dm2_care_gaps,dm2_complications,dm2_control,dm2_htn_overlap,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_safety,dm2_treatment,htn_care_gaps,htn_control,htn_monitoring,htn_overview,htn_safety,htn_treatment', 'register ids: ' + idsReg.join());
+  const BUILT_IN = 'dm2_care_gaps,dm2_complications,dm2_control,dm2_htn_overlap,dm2_htn_overview,dm2_monitoring,dm2_overview,dm2_safety,dm2_treatment,htn_care_gaps,htn_control,htn_monitoring,htn_overview,htn_safety,htn_treatment'.split(',');
+  const prefixes = [...real.keys()].map(k => k.replace(/-/g, '_'));
+  ok(BUILT_IN.every(id => idsReg.includes(id)) && idsReg.every(id => prefixes.some(pf => id.startsWith(pf + '_'))), 'register ids: the built-in ones are all there and every id belongs to a loaded profile (a profile added by data only adds its own ids): ' + idsReg.join());
   const byId = Object.fromEntries(defs.map(d => [d.id, d]));
   ok(byId.dm2_overview.category === 'Disease: Type 2 diabetes' && byId.htn_overview.category === 'Disease: Hypertension' && byId.dm2_htn_overview.category === 'Disease: DM2 + HTN', 'categories (DM-2)');
   ok(byId.dm2_control.category === 'Disease: Type 2 diabetes' && byId.htn_control.category === 'Disease: Hypertension' && !byId.dm2_htn_control, 'control: dm2 and htn only (combined profile lists no control)');
@@ -840,7 +842,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(run(byId.htn_monitoring, 'v4').q.params.includes('2823-3'), 'htn monitoring uses htn codes');
   // C9: catalog polish (params, method wording)
   const catAll = []; register({ def: a => catAll.push(a), S: FS }, real);
-  ok(catAll.length === 15 && catAll.every(a => Array.isArray(a.params)), 'every disease analytic has a params array');
+  ok(catAll.length >= 15 && catAll.every(a => Array.isArray(a.params)), 'every disease analytic has a params array');
   const sel = id => catAll.find(a => a.id === id).params;
   ok(['dm2_treatment', 'dm2_safety', 'htn_treatment', 'htn_safety'].every(id => sel(id).length === 1 && sel(id)[0].name === 'drugClass' && sel(id)[0].type === 'select' && sel(id)[0].default === '' && sel(id)[0].options[0].value === ''), 'treatment and safety offer a drugClass select (default all)');
   ok(sel('dm2_treatment')[0].options.length === 10 && sel('htn_treatment')[0].options.length === 7, 'treatment options: every profile class plus all');
