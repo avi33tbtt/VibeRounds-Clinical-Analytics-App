@@ -10,13 +10,14 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. All thres
 
 ## PROGRESS SNAPSHOT (Claude updates this at the end of every task)
 
-- Last task delivered: F4 (2026-12-08), tested
-- Next task: G1
+- Last task delivered: G1 (2026-12-08), docs only
+- Next task: none open (Z tasks are locked)
 - Base commit of the repo when work started: 228083dcae7666806eb6597b39d602c52c5f423d (C1 session base: ccf779f4132a26247711c3090061c29ad953270d)
 - Open questions for the owner: none
 
 ## PROGRESS LOG (newest first, one line per delivered task)
 
+- 2026-12-08 G1 DONE (docs only): `docs/CASE_COHORT_PARITY.md`, linked from the README. Same: diagnosis, lab and all 15 drug-class codes (checked by script), goal, safety and inertia numbers. Different: HbA1c band edge at 9.0, per-patient HbA1c target (case) vs one goal (cohort), BP stage by either reading (case) vs systolic only (cohort), BP goal choice, ICD-10 matching, V1 text rules. Found: 18 profile thresholds in `dm2.json` and `htn.json` that no cohort analytic reads. No code changed.
 - 2026-12-08 F4 DONE and tested: `disease-modules/ckd.json` (data only; UACR control, eGFR and potassium monitoring, metformin and RAAS safety rules, CVD and hypertension as complications). It appears in the catalog as `ckd_*` (7 analytics) with no change to the builder. Two self-test lines in `disease-module.js` had pinned the exact list of three profiles (`register ids`, `catAll.length === 15`); they now check that the built-in ones are present and that every id belongs to a loaded profile. `npm test` exit 0, `check:disease` 87/87, new `disease-ckd-check.js` (`npm run check:disease:ckd`) 5/5 on planted patients. NOT done: step 6 of HOW_TO_ADD_A_DISEASE (playbook and domain in `index.html`), so the CKD analytics show under "Other analytics" on the dashboard. FOUND, older than this task: `npm run check:disease:e2e` reports 4 problems (V1 of dm2/htn control and treatment: the script registers without the text helpers); the product is fine, the script needs the helpers.
 - 2026-12-08 E4 + F5 TESTED, passed: `npm test` exit 0; `npm run check:disease` 87 checks on PGlite; new `disease-v1-check.js` (`npm run check:disease:v1`, 4 checks) proves F5 on planted text-only patients (negated diagnosis left out, mean of all results, drug classes by name); E4 `dashDiseaseHtml` run on a fake result set: tiles and counts as expected, empty string when no disease analytic ran. No code bug found; the E4 strip was not looked at in a browser.
 - 2026-12-04 E4 + F5 DONE (owner asked for both): E4: `dashDiseaseHtml` in `index.html` shows a "Disease summary" strip (patients, % at goal, % with a care gap; DM2+HTN: patients, both at goal) from results already run. F5: text mode V1 for `dm2_control`, `htn_control`, `dm2_treatment`, `htn_treatment`: condition, drugs and labs found by profile terms (`TXT`, `POS`, `NEG` passed by the hook line in `analytics.js`); a V1 result is the mean of all values; added `terms` to the hba1c, sbp and dbp labs (validator and template updated); `disease-e2e-check.js` also runs the V1 analytics. node --check passed; no tests run. Session base commit 8ec0148.
@@ -193,7 +194,7 @@ Each analytic returns small sections via `S(...)`, in V2 and V4, with the "Thres
 | F3 | F2 | `docs/HOW_TO_ADD_A_DISEASE.md`: step list (copy `_template.json`, fill codes, validate, restart, run playbook), a review checklist for clinicians, the rule that thresholds are demo until reviewed. | `docs/HOW_TO_ADD_A_DISEASE.md` | XS | DONE 2026-12-04, tested 2026-12-08 |
 | F4 | F3 | Proof of the pattern: add `disease-modules/ckd.json` (data only). Success means it appears in the catalog with **no code change**. If code had to change, record why in the LOG and fix the builder. | `disease-modules/ckd.json` | S | DONE 2026-12-08 |
 | F5 | C9 | OPTIONAL: V1 (text) mode for control and treatment, using the profile's text terms. Add `v1` and drop `only` for those analytics. | `disease-module.js` | M | DONE 2026-12-04, tested 2026-12-08 |
-| G1 | C9 | Docs only: a parity table of cohort analytic vs case analytic (same profile codes? same thresholds? what differs). Input for the later marketplace work. | `docs/CASE_COHORT_PARITY.md` | XS | TODO |
+| G1 | C9 | Docs only: a parity table of cohort analytic vs case analytic (same profile codes? same thresholds? what differs). Input for the later marketplace work. | `docs/CASE_COHORT_PARITY.md` | XS | DONE 2026-12-08 |
 
 ---
 

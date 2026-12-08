@@ -39,6 +39,7 @@ Prototype with **demo thresholds** (clinician review needed); not for clinical u
 - **Synthetic data:** tick *Disease modules (type 2 diabetes and hypertension)* in the generator form, or send `disease: true` (or `'dm2,htn'`) to `POST /api/synthetic/generate`. Off by default.
 - **Run a playbook:** import a batch, open the Dashboard, pick the `dm2`, `htn` or `dm2-htn` playbook and run it.
 - **Add a disease:** `docs/HOW_TO_ADD_A_DISEASE.md`.
+- **Case app parity:** `docs/CASE_COHORT_PARITY.md` compares these analytics with the case app (same codes and thresholds, and where they differ).
 
 ## Part 1: Preprocessing tab
 
