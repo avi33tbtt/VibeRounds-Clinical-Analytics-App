@@ -215,3 +215,8 @@ Notes: (anything the next chat needs, such as line numbers that moved or decisio
 - [ ] 4A, 4B, 4C, 4D chat interface
 - [ ] 5A, 5B, 5C, 5D runnable disease examples
 - [ ] Final zip delivered
+
+---
+
+## FHIR EMR plan (added 2026-12-08)
+A FHIR R4 EMR is planned beside this work. See [`FHIR_EMR_INTEGRATION.md`](FHIR_EMR_INTEGRATION.md). It does not change the task order in this file.
