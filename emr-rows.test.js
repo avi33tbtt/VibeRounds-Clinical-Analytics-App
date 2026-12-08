@@ -5,7 +5,7 @@
 // emr-feed.fixture.json is a copy of the case app's test fixture: the json_content of every row the EMR projector wrote (de-identified, SNOMED-only
 // conditions, blood pressure component rows, year-only birth dates, one SNOMED CT vaccine). The app refuses to import into `emr` (EMR-1), so the rows
 // are imported by this app's own route under another name and the tables renamed.
-// Two tests marked KNOWN GAP assert what the app does TODAY. When a gap is fixed, they fail: change the expected numbers then.
+// The test marked KNOWN GAP asserts what the app does TODAY. When the gap is fixed it fails: change the expected number then.
 const test = require('node:test');
 const assert = require('node:assert');
 const { spawn } = require('node:child_process');
@@ -25,8 +25,9 @@ let db, server, base;
 const clean = async () => { for (const s of ['emr', 'emrsrc']) for (const t of TYPES) await db.query(`DROP TABLE IF EXISTS fhir_${t}_${s}`); };
 const call = async (method, path, body) => { const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-import-password': PW }, body: body && JSON.stringify(body) }); return { status: r.status, json: await r.json().catch(() => null) }; };
 const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const { port } = s.address(); s.close(() => r(port)); }); });
-const run = async (id, mode, useCohort = false) => {
-  const r = await call('POST', '/api/analytics/catalog/run', { id, mode, batchId: 'emr', useCohort, asOf: ASOF });
+// The run route always applies the active cohort, if there is one
+const run = async (id, mode) => {
+  const r = await call('POST', '/api/analytics/catalog/run', { id, mode, batchId: 'emr', asOf: ASOF });
   assert.strictEqual(r.status, 200, `${id} ${mode}: ${JSON.stringify(r.json).slice(0, 300)}`);
   return (name) => r.json.sections.find((s) => s.name === name).rows;
 };
@@ -74,13 +75,20 @@ test('year-only birth dates are stored as 1 January and every patient gets an ag
 test('a cohort on the EMR batch counts its patients', { skip }, async () => {
   const made = await call('POST', '/api/cohorts', { name: 'EMR diabetes', population_scope: 'batch:emr', criteria_sql: "patient_id IN (SELECT patient_id FROM fhir_diagnosis WHERE code = '44054006')" });
   assert.strictEqual(made.status, 200, JSON.stringify(made.json));
-  assert.strictEqual((await run('dm2_overview', 'v4', true))('denominator')[0].patients, DM.size);
-  assert.strictEqual((await run('htn_overview', 'v4', true))('denominator')[0].patients, [...HTN].filter((p) => DM.has(p)).length);
+  assert.strictEqual((await run('dm2_overview', 'v4'))('denominator')[0].patients, DM.size);
+  assert.strictEqual((await run('htn_overview', 'v4'))('denominator')[0].patients, [...HTN].filter((p) => DM.has(p)).length);
+  await db.query('DELETE FROM cohorts');   // later tests count the whole batch
 });
 
-test('KNOWN GAP: the EMR sends RxNorm ingredient codes, the modules list tablet codes, so no drug class is found', { skip }, async () => {
-  assert.deepStrictEqual([...new Set(ofType('MedicationStatement').map((r) => r.medicationCodeableConcept.coding[0].code))].sort(), ['29046', '6809']);
-  for (const id of ['dm2_treatment', 'htn_treatment']) for (const mode of ['v2', 'v4']) assert.ok((await run(id, mode))('by_class').every((r) => r.patients === 0), `${id} ${mode}`);
+test('RxNorm ingredient codes: metformin and the ACE inhibitor are counted for the patients who have them', { skip }, async () => {
+  const on = (code) => new Set(ofType('MedicationStatement').filter((r) => r.medicationCodeableConcept.coding[0].code === code).map((r) => r.subject.reference.slice('Patient/'.length)));
+  const metformin = on('6809'), lisinopril = on('29046');
+  assert.ok(metformin.size > 0 && lisinopril.size > 0);
+  for (const mode of ['v2', 'v4']) for (const [id, cls, drug, cohort] of [['dm2_treatment', 'metformin', metformin, DM], ['htn_treatment', 'acei', lisinopril, HTN]]) {
+    const rows = (await run(id, mode))('by_class');
+    assert.strictEqual(rows.find((r) => r.drug_class === cls).patients, [...cohort].filter((p) => drug.has(p)).length, `${id} ${mode}`);
+    assert.ok(rows.filter((r) => r.drug_class !== cls).every((r) => r.patients === 0), `${id} ${mode}: another class counted`);
+  }
 });
 
 test('KNOWN GAP: vaccination coverage matches CVX only, so the SNOMED CT influenza vaccine is not counted', { skip }, async () => {

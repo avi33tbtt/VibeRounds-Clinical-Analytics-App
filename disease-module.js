@@ -804,7 +804,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   ok(du4.includes('MIN(prescribed_date::date) AS first_date') && du4.includes('rx_metformin'), 'drugUse V4 has first and last dates');
   ok(drugUse(real.get('dm2'), 'metformin', 'v2', new FakeQ()).startsWith('rx_metformin AS (SELECT DISTINCT patient_id FROM rx'), 'drugUse V2 has no dates');
   const dual = new FakeQ(); drugUse(real.get('dm2-htn'), 'acei', 'v2', dual);
-  ok(dual.params.join() === '314077', 'drugUse on a combined profile merges the same class once');
+  ok(dual.params.join() === '314077,29046', 'drugUse on a combined profile merges the same class once');
   let threw = ''; try { latestLab(real.get('dm2'), 'nope', 'v2', new FakeQ()); } catch (e) { threw = e.message; }
   ok(threw.includes('no lab "nope"'), 'latestLab throws for an unknown lab');
   // C2: control analytic

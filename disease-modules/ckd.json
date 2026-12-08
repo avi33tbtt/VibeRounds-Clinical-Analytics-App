@@ -20,10 +20,10 @@
     { "name": "creatinine", "loinc": "38483-4", "unit": "mg/dL" }
   ],
   "drugClasses": [
-    { "name": "acei", "rxnorm": ["314077"], "terms": ["lisinopril", "zestril"] },
-    { "name": "arb", "rxnorm": ["979492"], "terms": ["losartan", "cozaar"] },
-    { "name": "sglt2i", "rxnorm": ["1545653"], "terms": ["empagliflozin", "dapagliflozin", "canagliflozin", "sglt2"] },
-    { "name": "metformin", "rxnorm": ["861007"], "terms": ["metformin", "glucophage"] }
+    { "name": "acei", "rxnorm": ["314077", "29046"], "terms": ["lisinopril", "zestril"] },
+    { "name": "arb", "rxnorm": ["979492", "52175"], "terms": ["losartan", "cozaar"] },
+    { "name": "sglt2i", "rxnorm": ["1545653", "1488564", "1373458"], "terms": ["empagliflozin", "dapagliflozin", "canagliflozin", "sglt2"] },
+    { "name": "metformin", "rxnorm": ["861007", "6809"], "terms": ["metformin", "glucophage"] }
   ],
   "control": {
     "lab": "uacr",
