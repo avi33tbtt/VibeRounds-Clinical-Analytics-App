@@ -208,13 +208,13 @@ Notes: (anything the next chat needs, such as line numbers that moved or decisio
 
 ## Checklist
 
-- [ ] Step 0 setup
-- [ ] 1A, 1B, 1C disease module removed
-- [ ] 2A, 2B, 2C sessions in database
-- [ ] 3A, 3B, 3C (repeat), 3D drill-down
-- [ ] 4A, 4B, 4C, 4D chat interface
-- [ ] 5A, 5B, 5C, 5D runnable disease examples
-- [ ] Final zip delivered
+- [x] Step 0 setup (checked 2026-12-08: `npm ci` and `npm test` run; `PROGRESS.md` is not used, the trackers replace it)
+- [x] 1A, 1B, 1C disease module removed (checked 2026-12-08: no `DISEASES` object, Disease analytic or `/api/diseases` route in `analytics.js`, `server.js` or `index.html`. `diseases.js` and `drop-disease-tables.sql` are still in the repo on purpose: the file is not loaded by anything, and rule R3 of the disease module plan says to leave it alone. Delete it if you want the plan's 1B to the letter)
+- [x] 2A, 2B, 2C sessions in database (checked 2026-12-08: table `saved_sessions` (not `sessions`, which is the sign-in table) and `/api/sessions` routes with owner check in `server.js`; the page lists, opens, saves and deletes through them; no IndexedDB code left. The optional "import my old browser sessions" button was not built)
+- [x] 3A, 3B, 3C (repeat), 3D drill-down (checked 2026-12-08: `drilldown: true` on custom and catalog runs, an ids-equal-count test in `analytics.js --selftest`, the toggle `anDrillToggle`, and the toggle is saved in the session. Catalog sections whose count sits inside a CTE or UNION use a per-section hook (CHANGES.md, 3C-4); a section with neither shows "not available")
+- [x] 4A, 4B, 4C, 4D chat interface (checked 2026-12-08: `POST /api/analytics/custom/chat` with `intent` query or plan; chat view, plan mode with a Use this query button; chat saved with the session)
+- [x] 5A, 5B, 5C, 5D runnable disease examples (checked 2026-12-08: six diseases, three questions each, every query checked by the self-test; the By disease tab has a Run button that runs the example directly)
+- [ ] Final zip delivered (not applicable now: changes go to the repo by push, not by zip. Owner decides whether to tick or drop this line)
 
 ---
 
