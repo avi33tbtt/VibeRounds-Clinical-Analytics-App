@@ -192,6 +192,7 @@ app.get('/api/db-info', async (req, res) => {
 });
 
 // ---- Database schema (single source of truth for /api/init-schema and startup) ----
+const { LOCK_READONLY_SQL } = require('./readonly-lock');
 const SCHEMA_SQL = `
       -- Create standardized FHIR tables
 
@@ -411,7 +412,7 @@ const SCHEMA_SQL = `
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
       );
       CREATE INDEX IF NOT EXISTS idx_saved_sessions_owner ON saved_sessions(owner_id, updated_at DESC);
-`;
+` + LOCK_READONLY_SQL;   // same query, so the new tables are never open in between
 
 // Startup also seeds the hello-world messages table
 const STARTUP_SQL = `
@@ -1539,6 +1540,9 @@ async function initializeDatabaseSchema() {
   try { await audit.ready(); } catch (err) { console.error('Audit log setup failed (events are NOT being recorded until this is fixed):', err.message); }
   try { await verifyReadOnly(); } catch (err) { console.error('Read-only check could not run:', err.message); if (String(process.env.REQUIRE_READONLY || '').toLowerCase() === 'true') process.exit(1); }
   try { await auth.ready(); } catch (err) { console.error('Auth setup failed (nobody can sign in until this is fixed):', err.message); }
+  // audit_log, users and sessions are made above, after SCHEMA_SQL ran, so close them to the read-only role now
+  try { await pool.query(LOCK_READONLY_SQL); }
+  catch (err) { console.error('Could not close the sensitive tables to vibe_readonly:', err.message); if (String(process.env.REQUIRE_READONLY || '').toLowerCase() === 'true') process.exit(1); }
 }
 
 // Start the HTTP server (no request timeout so long imports are not cut off)

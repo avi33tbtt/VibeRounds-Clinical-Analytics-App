@@ -9,7 +9,8 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
+const net = require('node:net');
 const { Client } = require('pg');
 
 const ADMIN = process.env.TEST_DATABASE_URL, EMR = process.env.EMR_REPO_DIR;
@@ -84,13 +85,19 @@ test('db-readonly.sql run after the EMR already made the feed grants it too', { 
   await readsFeed(ro);
 });
 
-// KNOWN GAP (not about the EMR feed): the script's REVOKE only reaches tables that exist when it runs, and its default privileges open every table the
-// app role makes later. This app has no start-up lock (the case app has one), so on a new database a later `users` table is readable. When fixed, flip this.
-test('KNOWN GAP: a secret table the app creates after the script is readable by vibe_readonly', { skip }, async () => {
-  for (const t of ['users', 'sessions', 'audit_log', 'app_settings']) {
-    await app.query(`CREATE TABLE ${t} (secret text)`);
-    await ro.query(`SELECT * FROM public.${t}`);
-  }
-  runReadonlySql(true);   // running the script again closes them
-  for (const t of ['users', 'sessions', 'audit_log', 'app_settings']) await denied(ro, `SELECT * FROM public.${t}`);
+// Not about the EMR feed: the script's REVOKE only reaches tables that exist when it runs, and its default privileges open every table the app
+// role makes later. So the app closes the sensitive ones itself. This starts the real server on a database where the script ran first.
+test('secret tables the app creates after the script are closed to vibe_readonly', { skip }, async () => {
+  await app.query('DROP TABLE cohorts');   // the stub from set-up; the app makes the real one
+  const port = await new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const { port: p } = s.address(); s.close(() => r(p)); }); });
+  const base = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, ['server.js'], { cwd: __dirname, stdio: 'ignore', env: { ...process.env, DATABASE_URL: urlFor(APP), PORT: String(port), AUTH_DISABLED: 'true', DATABASE_READONLY_URL: urlFor('vibe_readonly'), REQUIRE_READONLY: '' } });
+  try {
+    for (let i = 0; ; i++) { try { await fetch(base + '/api/db-overview'); break; } catch (e) { if (i > 100) throw e; await new Promise((r) => setTimeout(r, 100)); } }
+    const closed = async (tables) => { for (const t of tables) { assert.ok((await su.query('SELECT to_regclass($1) AS t', ['public.' + t])).rows[0].t, `${t} was not created`); await denied(ro, `SELECT * FROM public.${t}`); } };
+    await closed(['users', 'sessions', 'audit_log', 'app_settings', 'saved_sessions']);
+    assert.strictEqual((await fetch(base + '/api/patterns')).status, 200);   // the pattern tables are made on first use
+    await closed(['pattern_runs']);
+    await ro.query('SELECT * FROM public.cohorts');   // the lock must not close what analytics read
+  } finally { server.kill('SIGKILL'); }
 });

@@ -905,7 +905,7 @@ function register(app, pool, helpers) {
   });
   const json = require('express').json({ limit: '1mb' });   // per route; harmless if the app already parses JSON
   let ready = null;
-  const ensure = () => ready || (ready = pool.query(PATTERN_TABLES_SQL).catch((e) => { ready = null; throw e; }));
+  const ensure = () => ready || (ready = pool.query(PATTERN_TABLES_SQL + require('./readonly-lock').LOCK_READONLY_SQL).catch((e) => { ready = null; throw e; }));
   const reject422 = (res, errors) => res.status(422).json({ success: false, error: 'Invalid pattern spec', errors });
   // Reviewer rights come from the role table in security.js (permission patterns:review). A test or another host may pass helpers.can.
   let secCan = null;
