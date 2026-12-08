@@ -12,6 +12,6 @@ These rows are **not** part of this repo's "do next" order until the owner asks 
 
 ## Rows for this repo
 This app's schema and look are the reference for the EMR. Changing a `fhir_*` column is a cross-repo change.
-- [ ] **EMR-1** Reserve batch suffix `emr` and `emr_<n>` (no import or delete).
+- [x] **EMR-1** Reserve batch suffix `emr` and `emr_<n>` (no import or delete). Done: `server.js` (`isReservedSuffix`; import and both delete routes answer 403 `BATCH_RESERVED`, `dropBatchTables` refuses as a backstop); `batch-reserved.test.js` 3/3 on PostgreSQL (`npm run test:reserved`).
 - [ ] **EMR-2** Test cohorts and disease modules on EMR-shaped rows: SNOMED-only conditions, SNOMED CT vaccines, component rows, year-only birth dates.
 - [ ] **EMR-3** Check `vibe_readonly` can read `fhir_*_emr` and cannot reach schema `emr`.

@@ -12,6 +12,7 @@
     "check:disease:v1": "node disease-v1-check.js",
     "check:disease:ckd": "node disease-ckd-check.js",
     "check:disease:e2e": "node disease-e2e-check.js",
+    "test:reserved": "node --test batch-reserved.test.js",
     "test:ranges": "node --test lab-ranges.test.js lab-ranges-d.test.js"
   },
   "engines": {

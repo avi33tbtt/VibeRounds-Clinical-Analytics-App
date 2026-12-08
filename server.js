@@ -16,6 +16,11 @@ function sanitizeBatchId(batchId) {
 }
 
 
+// The batch names `emr` and `emr_<number>` belong to the EMR feed (FHIR_EMR_INTEGRATION.md EMR-1): this app reads those tables and never writes or drops them.
+// Checked on the suffix AFTER sanitizeBatchId and without regard to case (PostgreSQL folds the unquoted table names), so `EMR`, `emr-1` and ` emr_2 ` are caught too.
+const isReservedSuffix = (s) => /^emr(_\d+)?$/i.test(String(s));
+const reservedBody = (what) => ({ success: false, code: 'BATCH_RESERVED', error: `The batch name emr (and emr_<number>) belongs to the EMR feed: ${what} is not allowed here.` });
+
 // ---- Import helpers: tolerant value extraction so one odd resource cannot abort a file ----
 const stripRef = (r) => (typeof r === 'string' && r) ? r.replace(/^urn:uuid:/, '').replace(/^Patient\//, '') : null;
 const cleanStr = (v) => (v === undefined || v === null) ? null : String(v).replace(/\u0000/g, '');
@@ -522,6 +527,8 @@ app.delete('/api/sessions/:id', async (req, res) => {
 // Limit is 10GB per request (the client sends small chunks, so this is just headroom)
 app.post('/api/import-fhir', express.json({ limit: '10gb' }), async (req, res) => {
   console.log('Import FHIR endpoint called');
+  const asked = req.body && req.body.batchId;
+  if (typeof asked === 'string' && isReservedSuffix(sanitizeBatchId(asked))) return res.status(403).json(reservedBody('import'));
   const client = await pool.connect();
   try {
     const { batchId } = req.body;
@@ -1101,6 +1108,7 @@ const BATCH_TABLE_TYPES = ['patient', 'encounter', 'observation', 'diagnosis', '
 
 async function dropBatchTables(client, suffix) {
   if (!suffix || !/^[a-zA-Z0-9_]+$/.test(suffix)) throw new Error('Invalid batch id');
+  if (isReservedSuffix(suffix)) throw new Error('The EMR feed batch cannot be dropped here');   // backstop: the routes refuse first
   for (const t of BATCH_TABLE_TYPES) {
     await client.query(`DROP TABLE IF EXISTS "fhir_${t}_${suffix}"`);
   }
@@ -1131,6 +1139,7 @@ app.get('/api/populations/:value/cohorts', async (req, res) => {
 // Delete one batch
 app.delete('/api/batches/:batchId', async (req, res) => {
   const suffix = sanitizeBatchId(req.params.batchId || '').toLowerCase();
+  if (isReservedSuffix(suffix)) return res.status(403).json(reservedBody('delete'));
   const client = await pool.connect();
   try {
     const all = await listBatchSuffixes();
@@ -1156,6 +1165,7 @@ app.delete('/api/batches/:batchId', async (req, res) => {
 // Delete a whole population (batch group = all batches sharing the base name)
 app.delete('/api/batch-groups/:baseName', async (req, res) => {
   const baseName = sanitizeBatchId(req.params.baseName || '').toLowerCase();
+  if (isReservedSuffix(baseName)) return res.status(403).json(reservedBody('delete'));
   const client = await pool.connect();
   try {
     const all = await listBatchSuffixes();
