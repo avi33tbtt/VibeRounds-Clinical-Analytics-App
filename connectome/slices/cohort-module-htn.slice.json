@@ -1,0 +1,89 @@
+{
+  "format": "connectome-slice/1",
+  "id": "cohort-module-htn.slice",
+  "version": "0.1.0",
+  "status": "draft",
+  "package": {
+    "id": "cohort.module.htn",
+    "type": "disease-module",
+    "version": "0.1.0"
+  },
+  "nodes": [
+    {
+      "kind": "analytics-spec",
+      "id": "cohort.module.htn",
+      "version": "0.1.0",
+      "name": "Cohort module: Hypertension"
+    },
+    {
+      "kind": "element",
+      "id": "htn.hypertension",
+      "version": "0.1.0",
+      "name": "Hypertension"
+    },
+    {
+      "kind": "element",
+      "id": "core.blood-pressure",
+      "version": "0.1.0",
+      "name": "Blood pressure panel"
+    }
+  ],
+  "relations": [
+    {
+      "id": "htn-module-requires-htn-hypertension",
+      "relationType": "requires",
+      "from": {
+        "kind": "analytics-spec",
+        "id": "cohort.module.htn"
+      },
+      "to": {
+        "kind": "element",
+        "id": "htn.hypertension"
+      },
+      "rationale": "The Cohort module \"Hypertension\" works on this data. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "htn-module-requires-core-blood-pressure",
+      "relationType": "requires",
+      "from": {
+        "kind": "analytics-spec",
+        "id": "cohort.module.htn"
+      },
+      "to": {
+        "kind": "element",
+        "id": "core.blood-pressure"
+      },
+      "rationale": "The Cohort module \"Hypertension\" works on this data. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    }
+  ],
+  "concepts": [
+    {
+      "element": "htn.hypertension",
+      "codes": [
+        {
+          "system": "http://snomed.info/sct",
+          "code": "38341003",
+          "version": "demo-1"
+        }
+      ]
+    },
+    {
+      "element": "core.blood-pressure",
+      "codes": [
+        {
+          "system": "http://loinc.org",
+          "code": "85354-9",
+          "version": "demo-1"
+        }
+      ]
+    }
+  ],
+  "requirements": [],
+  "checksum": "sha256:36bd782805bd4947d565eb142aae82f1e8570f694845abc5c3e0e0414c97b8ba"
+}

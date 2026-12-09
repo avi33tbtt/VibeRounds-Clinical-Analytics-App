@@ -26,6 +26,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | plan / tracker | `PLAN.md`, `DISEASE_MODULE_PLAN_AND_TRACKER.md` (grep) |
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
+| which disease modules suit a patient (S3.09a) | `slice-check.js`, `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js` |
 
 ## File map (generated)
 
@@ -68,7 +69,8 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `synthetic.js` (740 lines): Synthetic FHIR R4 data generator for Vibe Rounds.
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
-- `package.json` (32 lines)
+- `package.json` (33 lines)
+- `ARCHITECTURE.md` (95 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo

@@ -1,0 +1,89 @@
+{
+  "format": "connectome-slice/1",
+  "id": "cohort-module-dm2.slice",
+  "version": "0.1.0",
+  "status": "draft",
+  "package": {
+    "id": "cohort.module.dm2",
+    "type": "disease-module",
+    "version": "0.1.0"
+  },
+  "nodes": [
+    {
+      "kind": "analytics-spec",
+      "id": "cohort.module.dm2",
+      "version": "0.1.0",
+      "name": "Cohort module: Type 2 diabetes"
+    },
+    {
+      "kind": "element",
+      "id": "dm.type-2-diabetes",
+      "version": "0.1.0",
+      "name": "Type 2 diabetes mellitus"
+    },
+    {
+      "kind": "element",
+      "id": "dm.hba1c",
+      "version": "0.1.0",
+      "name": "HbA1c"
+    }
+  ],
+  "relations": [
+    {
+      "id": "dm2-module-requires-dm-type-2-diabetes",
+      "relationType": "requires",
+      "from": {
+        "kind": "analytics-spec",
+        "id": "cohort.module.dm2"
+      },
+      "to": {
+        "kind": "element",
+        "id": "dm.type-2-diabetes"
+      },
+      "rationale": "The Cohort module \"Type 2 diabetes\" works on this data. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "dm2-module-requires-dm-hba1c",
+      "relationType": "requires",
+      "from": {
+        "kind": "analytics-spec",
+        "id": "cohort.module.dm2"
+      },
+      "to": {
+        "kind": "element",
+        "id": "dm.hba1c"
+      },
+      "rationale": "The Cohort module \"Type 2 diabetes\" works on this data. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    }
+  ],
+  "concepts": [
+    {
+      "element": "dm.type-2-diabetes",
+      "codes": [
+        {
+          "system": "http://snomed.info/sct",
+          "code": "44054006",
+          "version": "demo-1"
+        }
+      ]
+    },
+    {
+      "element": "dm.hba1c",
+      "codes": [
+        {
+          "system": "http://loinc.org",
+          "code": "4548-4",
+          "version": "demo-1"
+        }
+      ]
+    }
+  ],
+  "requirements": [],
+  "checksum": "sha256:043df29cb92b178425c39386f0044b551f027ca9ce0c19df9ae301ee14949061"
+}

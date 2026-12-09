@@ -1,0 +1,153 @@
+{
+  "format": "connectome-slice/1",
+  "id": "cohort-module-dm2-htn.slice",
+  "version": "0.1.0",
+  "status": "draft",
+  "package": {
+    "id": "cohort.module.dm2-htn",
+    "type": "disease-module",
+    "version": "0.1.0"
+  },
+  "nodes": [
+    {
+      "kind": "analytics-spec",
+      "id": "cohort.module.dm2-htn",
+      "version": "0.1.0",
+      "name": "Cohort module: Type 2 diabetes and hypertension"
+    },
+    {
+      "kind": "element",
+      "id": "dm.type-2-diabetes",
+      "version": "0.1.0",
+      "name": "Type 2 diabetes mellitus"
+    },
+    {
+      "kind": "element",
+      "id": "dm.hba1c",
+      "version": "0.1.0",
+      "name": "HbA1c"
+    },
+    {
+      "kind": "element",
+      "id": "htn.hypertension",
+      "version": "0.1.0",
+      "name": "Hypertension"
+    },
+    {
+      "kind": "element",
+      "id": "core.blood-pressure",
+      "version": "0.1.0",
+      "name": "Blood pressure panel"
+    }
+  ],
+  "relations": [
+    {
+      "id": "dm2-htn-module-requires-dm-type-2-diabetes",
+      "relationType": "requires",
+      "from": {
+        "kind": "analytics-spec",
+        "id": "cohort.module.dm2-htn"
+      },
+      "to": {
+        "kind": "element",
+        "id": "dm.type-2-diabetes"
+      },
+      "rationale": "The Cohort module \"Type 2 diabetes and hypertension\" works on this data. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "dm2-htn-module-requires-dm-hba1c",
+      "relationType": "requires",
+      "from": {
+        "kind": "analytics-spec",
+        "id": "cohort.module.dm2-htn"
+      },
+      "to": {
+        "kind": "element",
+        "id": "dm.hba1c"
+      },
+      "rationale": "The Cohort module \"Type 2 diabetes and hypertension\" works on this data. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "dm2-htn-module-requires-htn-hypertension",
+      "relationType": "requires",
+      "from": {
+        "kind": "analytics-spec",
+        "id": "cohort.module.dm2-htn"
+      },
+      "to": {
+        "kind": "element",
+        "id": "htn.hypertension"
+      },
+      "rationale": "The Cohort module \"Type 2 diabetes and hypertension\" works on this data. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "dm2-htn-module-requires-core-blood-pressure",
+      "relationType": "requires",
+      "from": {
+        "kind": "analytics-spec",
+        "id": "cohort.module.dm2-htn"
+      },
+      "to": {
+        "kind": "element",
+        "id": "core.blood-pressure"
+      },
+      "rationale": "The Cohort module \"Type 2 diabetes and hypertension\" works on this data. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    }
+  ],
+  "concepts": [
+    {
+      "element": "dm.type-2-diabetes",
+      "codes": [
+        {
+          "system": "http://snomed.info/sct",
+          "code": "44054006",
+          "version": "demo-1"
+        }
+      ]
+    },
+    {
+      "element": "dm.hba1c",
+      "codes": [
+        {
+          "system": "http://loinc.org",
+          "code": "4548-4",
+          "version": "demo-1"
+        }
+      ]
+    },
+    {
+      "element": "htn.hypertension",
+      "codes": [
+        {
+          "system": "http://snomed.info/sct",
+          "code": "38341003",
+          "version": "demo-1"
+        }
+      ]
+    },
+    {
+      "element": "core.blood-pressure",
+      "codes": [
+        {
+          "system": "http://loinc.org",
+          "code": "85354-9",
+          "version": "demo-1"
+        }
+      ]
+    }
+  ],
+  "requirements": [],
+  "checksum": "sha256:78ac6912311499e0196177d3cf8479c4b1df1898fa5b2385f8b7c89ac29938c9"
+}

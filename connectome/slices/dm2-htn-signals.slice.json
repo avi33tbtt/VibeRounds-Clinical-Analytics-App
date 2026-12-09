@@ -1,0 +1,218 @@
+{
+  "format": "connectome-slice/1",
+  "id": "dm2-htn.module.slice",
+  "version": "0.1.0",
+  "status": "draft",
+  "package": {
+    "id": "dm2-htn",
+    "type": "disease-module",
+    "version": "0.1.0"
+  },
+  "nodes": [
+    {
+      "kind": "element",
+      "id": "dm.type-2-diabetes",
+      "version": "0.1.0",
+      "name": "Type 2 diabetes mellitus"
+    },
+    {
+      "kind": "element",
+      "id": "htn.hypertension",
+      "version": "0.1.0",
+      "name": "Hypertension"
+    },
+    {
+      "kind": "element",
+      "id": "dm.hba1c",
+      "version": "0.1.0",
+      "name": "HbA1c"
+    },
+    {
+      "kind": "element",
+      "id": "core.blood-pressure",
+      "version": "0.1.0",
+      "name": "Blood pressure panel"
+    },
+    {
+      "kind": "element",
+      "id": "core.body-mass-index",
+      "version": "0.1.0",
+      "name": "Body mass index"
+    }
+  ],
+  "relations": [
+    {
+      "id": "type-2-diabetes-signals-hba1c",
+      "relationType": "signals",
+      "from": {
+        "kind": "element",
+        "id": "dm.type-2-diabetes"
+      },
+      "to": {
+        "kind": "element",
+        "id": "dm.hba1c"
+      },
+      "rationale": "Type 2 diabetes with no HbA1c may call for one. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "type-2-diabetes-signals-blood-pressure",
+      "relationType": "signals",
+      "from": {
+        "kind": "element",
+        "id": "dm.type-2-diabetes"
+      },
+      "to": {
+        "kind": "element",
+        "id": "core.blood-pressure"
+      },
+      "rationale": "Type 2 diabetes with no blood pressure may call for one. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "type-2-diabetes-signals-body-mass-index",
+      "relationType": "signals",
+      "from": {
+        "kind": "element",
+        "id": "dm.type-2-diabetes"
+      },
+      "to": {
+        "kind": "element",
+        "id": "core.body-mass-index"
+      },
+      "rationale": "Type 2 diabetes with no body mass index may call for one. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "hypertension-signals-blood-pressure",
+      "relationType": "signals",
+      "from": {
+        "kind": "element",
+        "id": "htn.hypertension"
+      },
+      "to": {
+        "kind": "element",
+        "id": "core.blood-pressure"
+      },
+      "rationale": "Hypertension with no blood pressure may call for one. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "hypertension-signals-hba1c",
+      "relationType": "signals",
+      "from": {
+        "kind": "element",
+        "id": "htn.hypertension"
+      },
+      "to": {
+        "kind": "element",
+        "id": "dm.hba1c"
+      },
+      "rationale": "Hypertension with no HbA1c may call for a glycaemic check. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "hypertension-signals-body-mass-index",
+      "relationType": "signals",
+      "from": {
+        "kind": "element",
+        "id": "htn.hypertension"
+      },
+      "to": {
+        "kind": "element",
+        "id": "core.body-mass-index"
+      },
+      "rationale": "Hypertension with no body mass index may call for one. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    },
+    {
+      "id": "type-2-diabetes-requires-hba1c",
+      "relationType": "requires",
+      "from": {
+        "kind": "element",
+        "id": "dm.type-2-diabetes"
+      },
+      "to": {
+        "kind": "element",
+        "id": "dm.hba1c"
+      },
+      "rationale": "Judging control of type 2 diabetes needs an HbA1c result. Synthetic draft, not reviewed.",
+      "source": "authored",
+      "reviewStatus": "draft",
+      "version": "0.1.0"
+    }
+  ],
+  "concepts": [
+    {
+      "element": "dm.type-2-diabetes",
+      "codes": [
+        {
+          "system": "http://snomed.info/sct",
+          "code": "44054006",
+          "version": "demo-1"
+        }
+      ]
+    },
+    {
+      "element": "htn.hypertension",
+      "codes": [
+        {
+          "system": "http://snomed.info/sct",
+          "code": "38341003",
+          "version": "demo-1"
+        }
+      ]
+    },
+    {
+      "element": "dm.hba1c",
+      "codes": [
+        {
+          "system": "http://loinc.org",
+          "code": "4548-4",
+          "version": "demo-1"
+        }
+      ]
+    },
+    {
+      "element": "core.blood-pressure",
+      "codes": [
+        {
+          "system": "http://loinc.org",
+          "code": "85354-9",
+          "version": "demo-1"
+        }
+      ]
+    },
+    {
+      "element": "core.body-mass-index",
+      "codes": [
+        {
+          "system": "http://loinc.org",
+          "code": "39156-5",
+          "version": "demo-1"
+        }
+      ]
+    }
+  ],
+  "requirements": [
+    {
+      "id": "hba1c-result",
+      "element": "dm.hba1c",
+      "minReadings": 1,
+      "note": "One HbA1c result. Synthetic draft."
+    }
+  ],
+  "checksum": "sha256:f8c765853ea60be2a01ea0e315c6076131422c85cc507876daf9e2bbd976bd9c"
+}

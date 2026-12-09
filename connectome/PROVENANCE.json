@@ -1,0 +1,48 @@
+{
+  "format": "connectome-copy-provenance/1",
+  "note": "Byte-identical copies, never edited here. A change is made in VCC and copied again. Selftests run in VCC (matcher.js and slice.js read VCC fixture paths). Slices are draft and synthetic; codes demo-1, not checked against a release (S0.10).",
+  "source": "https://github.com/avi33tbtt/VibeRounds-Clinical-Connectome-VCC-FHIR",
+  "commit": "8a1ab71",
+  "files": [
+    {
+      "upstream": "src/connectome/schema.js",
+      "local": "connectome/connectome/schema.js",
+      "sha256": "d4c043bf77756a440681ae651275e9b2152a0be6041463a3f0eb313047ed43ee"
+    },
+    {
+      "upstream": "src/connectome/slice.js",
+      "local": "connectome/connectome/slice.js",
+      "sha256": "f4e792b5b2bb4be679283b6427d81c22463b5930ddaf6837acc844fc8a7233cd"
+    },
+    {
+      "upstream": "src/connectome/matcher.js",
+      "local": "connectome/connectome/matcher.js",
+      "sha256": "8e9c62c701eabeb7748f52458f2e4f67318093a7537381e35dbea03176e8a74f"
+    },
+    {
+      "upstream": "src/fhir/extract.js",
+      "local": "connectome/fhir/extract.js",
+      "sha256": "9d67ed10a1090284f1ed6469995519f390e686639d274641c539fb42b7291227"
+    },
+    {
+      "upstream": "fixtures/slices/cohort-module-dm2.slice.json",
+      "local": "connectome/slices/cohort-module-dm2.slice.json",
+      "sha256": "e85906822d0cd7403635e7bdfa1c6b464232d285b43038e97657436d0ae2c633"
+    },
+    {
+      "upstream": "fixtures/slices/cohort-module-htn.slice.json",
+      "local": "connectome/slices/cohort-module-htn.slice.json",
+      "sha256": "63ad38a91f1fd6c216a80378b3ec3f569609f0e9a32c983c6b2c0a9f8b32dada"
+    },
+    {
+      "upstream": "fixtures/slices/cohort-module-dm2-htn.slice.json",
+      "local": "connectome/slices/cohort-module-dm2-htn.slice.json",
+      "sha256": "2edb54c4387067ab6b00014d97534055220a5f53792b832d7b9b56ed1a176c21"
+    },
+    {
+      "upstream": "fixtures/slices/dm2-htn.slice.json",
+      "local": "connectome/slices/dm2-htn-signals.slice.json",
+      "sha256": "1178637ecc25bf84eedd34be864303144ead147baaa14f0b95c626dba94470eb"
+    }
+  ]
+}

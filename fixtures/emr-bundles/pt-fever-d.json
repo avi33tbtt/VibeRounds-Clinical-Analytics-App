@@ -1,0 +1,228 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "meta": {
+    "tag": [
+      {
+        "system": "urn:vcf:tag",
+        "code": "synthetic",
+        "display": "Synthetic test data, not a real patient"
+      }
+    ]
+  },
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "pt-fever-d",
+        "meta": {
+          "tag": [
+            {
+              "system": "urn:vcf:tag",
+              "code": "synthetic",
+              "display": "Synthetic test data, not a real patient"
+            }
+          ]
+        },
+        "gender": "female",
+        "birthDate": "1994-01-15"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Condition",
+        "id": "cond-fever-d",
+        "meta": {
+          "tag": [
+            {
+              "system": "urn:vcf:tag",
+              "code": "synthetic",
+              "display": "Synthetic test data, not a real patient"
+            }
+          ]
+        },
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "verificationStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-ver-status",
+              "code": "confirmed"
+            }
+          ]
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "386661006",
+              "display": "Fever"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/pt-fever-d"
+        },
+        "onsetDateTime": "2026-12-06"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "obs-temp-d-1",
+        "meta": {
+          "tag": [
+            {
+              "system": "urn:vcf:tag",
+              "code": "synthetic",
+              "display": "Synthetic test data, not a real patient"
+            }
+          ]
+        },
+        "status": "final",
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/observation-category",
+                "code": "vital-signs"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "8310-5",
+              "display": "Body temperature"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/pt-fever-d"
+        },
+        "effectiveDateTime": "2026-12-07T14:20:00+05:45",
+        "valueQuantity": {
+          "value": 38.6,
+          "unit": "Cel",
+          "system": "http://unitsofmeasure.org",
+          "code": "Cel"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "obs-hr-d-1",
+        "meta": {
+          "tag": [
+            {
+              "system": "urn:vcf:tag",
+              "code": "synthetic",
+              "display": "Synthetic test data, not a real patient"
+            }
+          ]
+        },
+        "status": "final",
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/observation-category",
+                "code": "vital-signs"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "8867-4",
+              "display": "Heart rate"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/pt-fever-d"
+        },
+        "effectiveDateTime": "2026-12-07T14:20:00+05:45",
+        "valueQuantity": {
+          "value": 102,
+          "unit": "/min",
+          "system": "http://unitsofmeasure.org",
+          "code": "/min"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "MedicationStatement",
+        "id": "med-paracetamol-d",
+        "meta": {
+          "tag": [
+            {
+              "system": "urn:vcf:tag",
+              "code": "synthetic",
+              "display": "Synthetic test data, not a real patient"
+            }
+          ]
+        },
+        "status": "active",
+        "medicationCodeableConcept": {
+          "coding": [
+            {
+              "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+              "code": "161",
+              "display": "acetaminophen"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/pt-fever-d"
+        },
+        "effectiveDateTime": "2026-12-07",
+        "dosage": [
+          {
+            "text": "500 mg by mouth every 6 hours if needed"
+          }
+        ]
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Encounter",
+        "id": "enc-fever-d-1",
+        "meta": {
+          "tag": [
+            {
+              "system": "urn:vcf:tag",
+              "code": "synthetic",
+              "display": "Synthetic test data, not a real patient"
+            }
+          ]
+        },
+        "status": "finished",
+        "class": {
+          "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+          "code": "AMB",
+          "display": "ambulatory"
+        },
+        "subject": {
+          "reference": "Patient/pt-fever-d"
+        },
+        "period": {
+          "start": "2026-12-07T14:00:00+05:45",
+          "end": "2026-12-07T14:45:00+05:45"
+        }
+      }
+    }
+  ]
+}
