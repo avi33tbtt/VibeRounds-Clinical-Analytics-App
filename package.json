@@ -16,7 +16,7 @@
     "test:emr-rows": "node --test emr-rows.test.js",
     "test:reserved": "node --test batch-reserved.test.js",
     "test:ranges": "node --test lab-ranges.test.js lab-ranges-d.test.js",
-    "test:slices": "node --test slice-check.test.js"
+    "test:slices": "node --test slice-check.test.js case-file-routes.test.js"
   },
   "engines": {
     "node": ">=18"

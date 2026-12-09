@@ -83,6 +83,9 @@ app.use((req, res, next) => {
   return res.status(401).json({ success: false, code: 'IMPORT_PASSWORD_REQUIRED', error: given ? 'Wrong import password.' : 'Import password required.' });
 });
 
+// S3.09b: the case-file check reads its own body with a 2 MB limit, before the import-sized parser
+require('./case-file-routes').limitBody(app);
+
 // Parse JSON bodies
 app.use(express.json({ limit: '10gb' })); // global parser runs first, so its limit must cover FHIR bundle imports
 
@@ -148,6 +151,9 @@ async function verifyReadOnly() {
 }
 
 // Endpoint to fetch the "hello world" message from the DB
+// S3.09b: which disease modules suit one patient's case file. Stateless: nothing written, nothing from the file logged (audit rule case.file_check, security.js).
+require('./case-file-routes').register(app, { env: process.env });
+
 app.get('/api/hello', async (req, res) => {
   try {
     const result = await pool.query('SELECT content FROM messages LIMIT 1');

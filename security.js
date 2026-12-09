@@ -682,6 +682,7 @@ const RULES = [
   ['POST',   /^\/api\/analytics\/catalog\/(?:compare|compare-modes)$/, 'analytics.compare', 'analytics', { capture: 'analytic' }],
   ['POST',   /^\/api\/analytics\/custom\/run$/, 'analytics.custom_sql', 'analytics', { capture: 'sql' }],
   ['POST',   /^\/api\/readiness\/check$/, 'readiness.check', 'analytics'],
+  ['POST',   /^\/api\/case-file\/check$/, 'case.file_check', 'analytics'],   // S3.09b: the uploaded Bundle is never recorded; only that a check was made
   // pattern encyclopedia: who created, edited, reviewed, changed certainty of, or ran which pattern (target = pattern id).
   // patterns.js adds the from/to values and the reason through req.auditDetails; the full note is in pattern_history.
   ['POST',   /^\/api\/patterns$/, 'pattern.create', 'pattern'],
@@ -966,7 +967,7 @@ module.exports.selftest = () => {
     assert.strictEqual(classify('DELETE', '/api/batches/my%20batch').target, 'my batch');
     assert.strictEqual(classify('POST', '/api/pico/parse').action, 'ai.request');
     assert.strictEqual(classify('POST', '/api/research/plan').action, 'ai.request'); assert.strictEqual(classify('POST', '/api/research/run-step').action, 'research.step');
-    assert.strictEqual(classify('POST', '/api/readiness/check').action, 'readiness.check'); assert.ok(classify('POST', '/api/readiness/profile').ignore);
+    assert.strictEqual(classify('POST', '/api/case-file/check').action, 'case.file_check'); assert.strictEqual(classify('POST', '/api/case-file/check').opts.capture, undefined); assert.strictEqual(classify('POST', '/api/readiness/check').action, 'readiness.check'); assert.ok(classify('POST', '/api/readiness/profile').ignore);
     assert.strictEqual(classify('POST', '/api/analytics/catalog/run').action, 'analytics.run'); assert.strictEqual(classify('POST', '/api/analytics/custom/run').action, 'analytics.custom_sql');
     assert.strictEqual(classify('GET', '/api/demographics/population-details').action, 'data.view'); assert.strictEqual(classify('GET', '/api/analytics/catalog'), null);
     assert.deepStrictEqual(CAPTURE.analytic({ id: 'pico_study', mode: 'v4', args: { concept: 'diabetes', iv: '861007', nested: { a: 1 } } }), { analytic: 'pico_study', mode: 'v4', params: { concept: 'diabetes', iv: '861007' }, enrich: undefined });

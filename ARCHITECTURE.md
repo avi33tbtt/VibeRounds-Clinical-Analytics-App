@@ -26,7 +26,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | plan / tracker | `PLAN.md`, `DISEASE_MODULE_PLAN_AND_TRACKER.md` (grep) |
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
-| which disease modules suit a patient (S3.09a) | `slice-check.js`, `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js` |
+| which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js` |
 
 ## File map (generated)
 
@@ -63,14 +63,16 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `population.js` (75 lines): Population keys: the one place that decides what a cohort's "population" is and which batch suffixes it covers.
 - `readonly-lock.js` (16 lines): db-readonly.sql sets default privileges, so every table the app makes later is readable by vibe_readonly. These hold secrets or one
 - `research.js` (207 lines): Research tab: AI-proposed study plans, checked by the server, run one step at a time.
-- `security.js` (1117 lines): security.js: sign-in, audit log and the read-only SQL guard, in one file (replaces sql-guard.js, auth.js, audit.js).
-- `server.js` (1570 lines): Sanitize batch ID for use as table name suffix
+- `security.js` (1118 lines): security.js: sign-in, audit log and the read-only SQL guard, in one file (replaces sql-guard.js, auth.js, audit.js).
+- `server.js` (1576 lines): Sanitize batch ID for use as table name suffix
+- `slice-check.js` (43 lines): Which disease modules suit a patient (S3.09a, program/CONNECTOME_SLICES.md in the EMR repo). Pure: no database, no network, no clock, nothing stored or logged.
+- `slice-check.test.js` (46 lines): S3.09a: which Cohort disease modules a patient suits, on the four S1.05 Bundles; copies are byte-identical to VCC. Run: node --test slice-check.test.js
 - `synthetic-disease.js` (293 lines): Synthetic data for the disease modules (disease-modules/*.json), added on top of what synthetic.js already generates.
 - `synthetic.js` (740 lines): Synthetic FHIR R4 data generator for Vibe Rounds.
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (33 lines)
-- `ARCHITECTURE.md` (95 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (96 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
@@ -78,6 +80,23 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `README.md` (400 lines): Vibe Rounds
 - `db-readonly.sql` (52 lines): Vibe Rounds: SELECT-only database role for every query that runs user-written SQL (cohort criteria) and all analytics.
 - `drop-disease-tables.sql` (4 lines): Optional, run once as the database owner: removes the two tables the disease / department plan created.
+
+### `connectome/`
+- `PROVENANCE.json` (48 lines)
+
+### `connectome/connectome/`
+- `matcher.js` (218 lines): Shared matcher, S6.14 (program/CONNECTOME_SLICES.md in the EMR repo, docs/SLICES.md). Pure, no dependencies, no clock, no network. By code, no LLM.
+- `schema.js` (427 lines): VCC-FHIR contracts: concept, package node, edge, connectome (T-010). Pure, no dependencies.
+- `slice.js` (272 lines): Connectome slice contract, S6.13 (program/CONNECTOME_SLICES.md in the EMR repo, docs/SLICES.md here). Pure, no dependencies.
+
+### `connectome/fhir/`
+- `extract.js` (133 lines): FHIR R4 extraction (T-030). Pure, read-only, no dependencies. docs/FHIR-VERSIONS.md says what differs in R4B and R5.
+
+### `connectome/slices/`
+- `cohort-module-dm2-htn.slice.json` (153 lines)
+- `cohort-module-dm2.slice.json` (89 lines)
+- `cohort-module-htn.slice.json` (89 lines)
+- `dm2-htn-signals.slice.json` (218 lines)
 
 ### `disease-modules/`
 - `_template.json` (41 lines)
@@ -90,6 +109,12 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `CASE_COHORT_PARITY.md` (88 lines): Case app and cohort app: parity of the DM2 and HTN analytics
 - `DISEASE_MODULE_DESIGN.md` (35 lines): Disease Module: Design (1 page)
 - `HOW_TO_ADD_A_DISEASE.md` (35 lines): How to add a disease
+
+### `fixtures/emr-bundles/`
+- `pt-dm2-a.json` (228 lines)
+- `pt-dm2htn-c.json` (388 lines)
+- `pt-fever-d.json` (228 lines)
+- `pt-htn-b.json` (288 lines)
 
 <!-- FILEMAP:END -->
 Refresh after adding or moving files: `python3 <EMR>/program/tools/gen_filemap.py . ARCHITECTURE.md`.
