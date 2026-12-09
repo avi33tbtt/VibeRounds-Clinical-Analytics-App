@@ -26,7 +26,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | plan / tracker | `PLAN.md`, `DISEASE_MODULE_PLAN_AND_TRACKER.md` (grep) |
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
-| which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js` |
+| which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `case-file-ui.js` (Import data tab card), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js`, `case-file-ui.test.js` |
 
 ## File map (generated)
 
@@ -35,11 +35,13 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 ### Root
 - `.gitignore` (2 lines)
 - `about.html` (285 lines): About · Vibe Rounds
-- `index.html` (11549 lines): Vibe Rounds · Clinical analytics on FHIR data
+- `index.html` (11557 lines): Vibe Rounds · Clinical analytics on FHIR data
 - `login.html` (68 lines): Sign in · Vibe Rounds
 - `vibe-rounds-project-patterns-approach.html` (609 lines): Vibe Rounds: pattern encyclopedia, article, plan and build chunks (11 of 13 done)
 - `analytics.js` (3747 lines): analytics.js: the analytics engine and everything it registers, in one file
 - `batch-reserved.test.js` (53 lines): FHIR_EMR_INTEGRATION.md EMR-1: the batch names `emr` and `emr_<number>` are refused for import and delete. Starts the real server on a REAL database.
+- `case-file-routes.js` (44 lines): Check a case file, route (S3.09b). POST /api/case-file/check: one FHIR Bundle in, { success, result } out, result as slice-check.js `checkModules`
+- `case-file-routes.test.js` (63 lines): S3.09b: POST /api/case-file/check on the REAL server (spawned; no database needed: it starts anyway and this route never uses one).
 - `disease-ckd-check.js` (25 lines)
 - `disease-e2e-check.js` (137 lines): resourceType -> [table, [[column, type, value(resource)]]]
 - `disease-module.js` (899 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
@@ -64,7 +66,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `readonly-lock.js` (16 lines): db-readonly.sql sets default privileges, so every table the app makes later is readable by vibe_readonly. These hold secrets or one
 - `research.js` (207 lines): Research tab: AI-proposed study plans, checked by the server, run one step at a time.
 - `security.js` (1118 lines): security.js: sign-in, audit log and the read-only SQL guard, in one file (replaces sql-guard.js, auth.js, audit.js).
-- `server.js` (1576 lines): Sanitize batch ID for use as table name suffix
+- `server.js` (1577 lines): Sanitize batch ID for use as table name suffix
 - `slice-check.js` (43 lines): Which disease modules suit a patient (S3.09a, program/CONNECTOME_SLICES.md in the EMR repo). Pure: no database, no network, no clock, nothing stored or logged.
 - `slice-check.test.js` (46 lines): S3.09a: which Cohort disease modules a patient suits, on the four S1.05 Bundles; copies are byte-identical to VCC. Run: node --test slice-check.test.js
 - `synthetic-disease.js` (293 lines): Synthetic data for the disease modules (disease-modules/*.json), added on top of what synthetic.js already generates.
@@ -72,7 +74,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (33 lines)
-- `ARCHITECTURE.md` (96 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (121 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
