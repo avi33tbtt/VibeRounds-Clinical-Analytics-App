@@ -8,7 +8,7 @@ const el = id => document.getElementById(id);
 const node = (tag, text) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; return n; };
 const clear = n => { while (n.firstChild) n.removeChild(n.firstChild); };
 const KIND = { module: 'Disease module' };
-let busy = false, asking = null, last = null;
+let busy = false, asking = null, last = null, problems = [];
 
 const say = (t, bad) => { const m = el('mkMsg'); m.textContent = t; m.style.color = bad ? '#b00020' : ''; };
 const keyOf = x => `${x.kind}|${x.id}`;
@@ -52,6 +52,8 @@ function draw(j) {
     for (const i of gone) box.appendChild(row({ ...i, newerOffered: false }, i));
   }
   if (!offered.length && !gone.length) box.appendChild(node('p', 'Nothing is offered or installed.'));
+  if (j.problems) problems = j.problems;   // from server start; only the list call sends them
+  for (const x of problems) box.appendChild(node('p', `Not used since the server started: ${x.id}: ${x.error}.`));
 }
 
 // fetch with the app's session cookie; a refusal throws with the server's own words
@@ -77,7 +79,8 @@ async function call(path, method, body, done) {
   } finally { busy = false; for (const b of el('mkCard').querySelectorAll('button')) b.disabled = false; }
 }
 
-const DONE = { install: 'Installed.', on: 'Switched on.', off: 'Switched off.', remove: 'Removed.' };
+const LATER = ' Applies after the server restarts.';
+const DONE = { install: 'Installed.' + LATER, on: 'Switched on.' + LATER, off: 'Switched off.' + LATER, remove: 'Removed.' + LATER };
 const act = (a, x) => call('/api/market/' + a, 'POST', { kind: x.kind, id: x.id }, DONE[a]);
 const load = () => call('/api/market/items', 'GET', undefined, 'Read from the last synced copy, checked just now.');
 const sync = () => call('/api/market/sync', 'POST', {}, 'Synced and checked. Nothing was installed.');

@@ -168,8 +168,8 @@ function validateProfile(p) {
   return { ok: errors.length === 0, errors };
 }
 
-// Reads disease-modules/*.json (skips names starting with "_"). Throws on the first invalid file. Resolves includes.
-function loadProfiles(dir = DIR) {
+// Reads disease-modules/*.json (skips names starting with "_"). Throws on the first invalid file.
+function readDir(dir) {
   const out = new Map();
   const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith('_')).sort() : [];
   for (const f of files) {
@@ -181,24 +181,69 @@ function loadProfiles(dir = DIR) {
     if (p.key !== f.replace(/\.json$/, '')) throw new Error(`disease-modules/${f}: key "${p.key}" must match the file name`);
     out.set(p.key, p);
   }
-  for (const p of out.values()) {
-    if (!p.includes) continue;
-    p.resolved = p.includes.map(k => {
-      const q = out.get(k);
-      if (!q) throw new Error(`disease-modules/${p.key}.json: includes "${k}" but no such profile`);
-      if (q.includes) throw new Error(`disease-modules/${p.key}.json: includes "${k}", which is itself combined (not allowed)`);
-      return q;
-    });
-    const o = p.overlap || {};   // overlap names must exist in every included profile
-    for (const q of p.resolved) {
-      for (const c of o.sharedClasses || []) if (!(q.drugClasses || []).some(d => d.name === c)) throw new Error(`disease-modules/${p.key}.json: overlap.sharedClasses "${c}" is not a drug class of "${q.key}"`);
-      for (const m of o.sharedMonitoring || []) if (!(q.monitoring || []).some(x => x.item === m)) throw new Error(`disease-modules/${p.key}.json: overlap.sharedMonitoring "${m}" is not a monitoring item of "${q.key}"`);
-      if (o.bothControlled && !q.control) throw new Error(`disease-modules/${p.key}.json: overlap.bothControlled needs "${q.key}" to have a control section`);
-    }
-  }
   return out;
 }
+// Resolves one combined profile against the set; throws in words.
+function resolveIncludes(p, out) {
+  if (!p.includes) return;
+  p.resolved = p.includes.map(k => {
+    const q = out.get(k);
+    if (!q) throw new Error(`disease-modules/${p.key}.json: includes "${k}" but no such profile`);
+    if (q.includes) throw new Error(`disease-modules/${p.key}.json: includes "${k}", which is itself combined (not allowed)`);
+    return q;
+  });
+  const o = p.overlap || {};   // overlap names must exist in every included profile
+  for (const q of p.resolved) {
+    for (const c of o.sharedClasses || []) if (!(q.drugClasses || []).some(d => d.name === c)) throw new Error(`disease-modules/${p.key}.json: overlap.sharedClasses "${c}" is not a drug class of "${q.key}"`);
+    for (const m of o.sharedMonitoring || []) if (!(q.monitoring || []).some(x => x.item === m)) throw new Error(`disease-modules/${p.key}.json: overlap.sharedMonitoring "${m}" is not a monitoring item of "${q.key}"`);
+    if (o.bothControlled && !q.control) throw new Error(`disease-modules/${p.key}.json: overlap.bothControlled needs "${q.key}" to have a control section`);
+  }
+}
 
+// S3.11c2b: built-in files plus installed Marketplace modules that are ON ({ items: [{ item, content }], problems }, as market-active.js active()).
+// An installed module with a built-in key replaces it. A bad built-in file still throws; a bad installed module never does: it is left out and said
+// in `errors` ([{ id, error }]), and the built-in of that key (if any) stays. A combined module is resolved against the final set.
+function loadProfilesChecked(dir = DIR, installed = { items: [], problems: [] }) {
+  const base = readDir(dir), extra = new Map();
+  const errors = installed.problems.map(x => ({ id: x.id, error: x.error }));
+  const drop = (key, why) => { extra.delete(key); errors.push({ id: key, error: `${why}; left out` }); };
+  for (const { item, content } of installed.items) {
+    const v = validateProfile(content);
+    if (!v.ok) errors.push({ id: item.id, error: `invalid profile (${v.errors[0]}); left out` });
+    else if (content.key !== item.id) errors.push({ id: item.id, error: `its key "${content.key}" does not match its id; left out` });
+    else extra.set(item.id, content);
+  }
+  for (;;) {   // each failed pass removes at least one installed module, so this ends
+    const out = new Map([...base, ...extra].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+    let again = false;
+    for (const p of out.values()) {
+      try {
+        resolveIncludes(p, out);
+        if (extra.size) for (const name of p.analytics || []) if (BUILDERS[name]) BUILDERS[name](() => ({}), p);   // trial build: register() must not fail at start
+      } catch (e) {
+        const guilty = extra.has(p.key) ? [p.key] : (p.includes || []).filter(k => extra.has(k));
+        if (!guilty.length) throw e;
+        for (const k of guilty) drop(k, e.message);
+        again = true; break;
+      }
+    }
+    if (!again) return { profiles: out, errors };
+  }
+}
+
+// Option 2 (owner, S3.11c2a): the installed list is read once, when the server starts; a change applies after a restart.
+let started = null;
+function startup() {
+  if (!started) {
+    started = loadProfilesChecked(DIR, require('./market-active').active());
+    for (const e of started.errors) console.warn(`[marketplace] module ${e.id}: ${e.error}`);
+  }
+  return started;
+}
+// The app's own folder includes the installed modules; any other folder is read as it is.
+function loadProfiles(dir = DIR) {
+  return dir === DIR ? startup().profiles : loadProfilesChecked(dir).profiles;
+}
 
 // ---------------------------------------------------------------- SQL blocks (task C0)
 // Shared by every disease analytic. They return CTE text (no leading comma), written against the scoped views
@@ -645,7 +690,7 @@ function register(h, profiles = loadProfiles()) {
   return ids;
 }
 
-module.exports = { SCHEMA, validateProfile, loadProfiles, LOINC_RANGE, register, cohortCte, latestLab, allResults, drugUse, codeMatch, BUILDERS };
+module.exports = { SCHEMA, validateProfile, loadProfiles, loadProfilesChecked, startup, LOINC_RANGE, register, cohortCte, latestLab, allResults, drugUse, codeMatch, BUILDERS };
 
 // ---------------------------------------------------------------- selftest
 if (require.main === module && process.argv.includes('--selftest')) {

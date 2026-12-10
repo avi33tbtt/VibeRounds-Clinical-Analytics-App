@@ -31,7 +31,7 @@ const TEXT = {
 const fail = (res, k) => { const [s, c, e] = TEXT[k]; return res.status(s).json({ success: false, code: c, error: e }); };
 class Refuse extends Error { constructor(k) { super(k); this.key = k; } }
 
-function register(app, { env = process.env, now = () => new Date(), syncFrom = sync.syncFrom } = {}) {
+function register(app, { env = process.env, now = () => new Date(), syncFrom = sync.syncFrom, startProblems = () => require('./disease-module').startup().errors } = {}) {
   const { file, copies, cache } = paths(env);
   let queue = Promise.resolve();   // one change at a time
   const exclusive = fn => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
@@ -56,8 +56,8 @@ function register(app, { env = process.env, now = () => new Date(), syncFrom = s
 
   app.get('/api/market/items', run(async (req, res) => {
     const state = readInstalled();
-    let mp; try { mp = await readMarket(); } catch (e) { if (e instanceof Refuse && e.key !== 'damaged') return res.status(TEXT[e.key][0]).json({ success: false, code: TEXT[e.key][1], error: TEXT[e.key][2], installed: state.items }); throw e; }
-    res.json({ success: true, ...view(state, mp) });
+    let mp; try { mp = await readMarket(); } catch (e) { if (e instanceof Refuse && e.key !== 'damaged') return res.status(TEXT[e.key][0]).json({ success: false, code: TEXT[e.key][1], error: TEXT[e.key][2], installed: state.items, problems: startProblems() }); throw e; }
+    res.json({ success: true, ...view(state, mp), problems: startProblems() });
   }));
 
   app.post('/api/market/sync', run(async (req, res) => {

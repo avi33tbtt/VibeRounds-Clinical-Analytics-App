@@ -19,7 +19,7 @@ const readDir = dir => fs.readdirSync(path.join(__dirname, dir)).filter(f => f.e
 let cache = null;
 function installed() {
   if (cache) return cache;
-  const modules = new Map(readDir('disease-modules').map(m => [m.key, { key: m.key, title: m.title }]));
+  const modules = new Map([...require('./disease-module').loadProfiles().values()].map(m => [m.key, { key: m.key, title: m.title }]));
   const all = readDir('connectome/slices');
   const slices = all.filter(s => { const m = /^cohort\.module\.(.+)$/.exec(s.package.id); return !m || modules.has(m[1]); });
   for (const s of slices) { const v = validateSlice(s); if (!v.ok) throw new Error(`slice ${s.id}: ${v.errors[0]}`); }

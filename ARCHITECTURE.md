@@ -27,7 +27,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
 | which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `case-file-ui.js` (Import data tab card), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js`, `case-file-ui.test.js` |
-| what the Marketplace offers and what an admin installed (S3.11) | `market-install.js` (verified offer list of disease modules, install record with who and when, pinned copies, tampered file refused), `market-routes.js` (admin routes `/api/market/*`, permission `market:admin`, audit `market.*` in `security.js`), `market-active.js` (where the installs live), `market-ui.js` (Import data tab card, S3.11c1), `market-ui.test.js`, `market-ui.check.py` (browser check), `connectome/marketplace/` (VCC reader and sync copies, never edit), `market-install.test.js`, `market-routes.test.js` (`npm run test:market`) |
+| what the Marketplace offers and what an admin installed (S3.11) | `market-install.js` (verified offer list of disease modules, install record with who and when, pinned copies, tampered file refused), `market-routes.js` (admin routes `/api/market/*`, permission `market:admin`, audit `market.*` in `security.js`), `market-active.js` (where the installs live, which modules are on), `disease-module.js` `startup` (installed modules read once at server start, S3.11c2b), `market-use.test.js`, `market-ui.js` (Import data tab card, S3.11c1), `market-ui.test.js`, `market-ui.check.py` (browser check), `connectome/marketplace/` (VCC reader and sync copies, never edit), `market-install.test.js`, `market-routes.test.js` (`npm run test:market`) |
 
 ## File map (generated)
 
@@ -47,7 +47,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `case-file-ui.test.js` (22 lines): S3.09c: the "Check case files" card in the Import data tab and its script. The browser check (headless Chromium) is in the tracker row.
 - `disease-ckd-check.js` (25 lines)
 - `disease-e2e-check.js` (137 lines): resourceType -> [table, [[column, type, value(resource)]]]
-- `disease-module.js` (899 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
+- `disease-module.js` (944 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
 - `disease-sql-check.js` (438 lines)
 - `disease-v1-check.js` (36 lines)
 - `diseases.js` (1815 lines): Vibe Rounds: disease profiles (plan chunk 0.1). Pure functions, no database, no network.
@@ -60,11 +60,13 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `lab-ranges-d.test.js` (37 lines): Reference ranges, MAIN app, tasks D1 and D2: node --test lab-ranges-d.test.js
 - `lab-ranges.js` (411 lines): Reference ranges, shared by both VibeRounds apps (same file in MAIN and CASE). Pure functions, no database, no network.
 - `lab-ranges.test.js` (65 lines): Reference ranges, MAIN app: node --test lab-ranges.test.js
-- `market-active.js` (12 lines): Where the Marketplace installs live (S3.11b). PROTOTYPE. Synthetic data only.
+- `market-active.js` (21 lines): Where the Marketplace installs live (S3.11b). PROTOTYPE. Synthetic data only.
 - `market-install.js` (125 lines): S3.11a: what the Marketplace offers the Cohort app (disease modules), and the record of what an admin installed. PROTOTYPE. Synthetic data only.
 - `market-install.test.js` (85 lines): S3.11a: verified read, install record, tampered file refused. A small Marketplace is built in a temp folder; no network, no database.
 - `market-routes.js` (96 lines): S3.11b: Marketplace install routes for the Cohort app (disease modules). PROTOTYPE. Synthetic data only. Admin only (security.js ROUTE_PERMISSIONS: market:admin).
 - `market-routes.test.js` (168 lines): S3.11b: /api/market/* with the real sign-in and audit code of this app (in-memory stores, a small Marketplace in a temp folder; no network, no database).
+- `market-ui.js` (94 lines): Marketplace install, screen (S3.11c1). Card in the Import data tab, for administrators: what the last synced Marketplace offers to the Cohort app
+- `market-ui.test.js` (20 lines): S3.11c1: the Marketplace card in the Import data tab and its script. The browser check is market-ui.check.py.
 - `pathways.js` (585 lines): Care pathways: what the patients of the current scope actually went through after a chosen diagnosis.
 - `pattern-ai.js` (763 lines): Pattern AI (chunk 12). All model calls for the Patterns tab live in this file; patterns.js is not changed by it.
 - `patterns-sql-check.js` (165 lines)
@@ -82,12 +84,13 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (34 lines)
-- `ARCHITECTURE.md` (132 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (135 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
 - `PLAN.md` (222 lines): VibeRounds Clinical Analytics App: Implementation Plan (small chunks)
 - `README.md` (400 lines): Vibe Rounds
+- `market-ui.check.py` (73 lines)
 - `db-readonly.sql` (52 lines): Vibe Rounds: SELECT-only database role for every query that runs user-written SQL (cohort criteria) and all analytics.
 - `drop-disease-tables.sql` (4 lines): Optional, run once as the database owner: removes the two tables the disease / department plan created.
 
