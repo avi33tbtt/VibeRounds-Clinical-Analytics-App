@@ -116,10 +116,12 @@ const REACTIONS = {
 };
 
 // ---- Immunizations (CVX). Representative demo codes: verify against the CDC CVX table before real use ----
+// `snomedDraft`: SNOMED CT vaccine codes the EMR feed may use. DRAFT PLACEHOLDERS, typed from memory, NOT checked against a SNOMED CT release
+// (programme row S3.06b3, owner 2026-12-10; real codes come with S10). Coverage counts them with the CVX code; they are never shown as verified.
 const IMMUNIZATIONS = {
-  influenza: { code: '140', display: 'Influenza, seasonal, injectable, preservative free', terms: ['influenza vaccine', 'flu shot', 'flu vaccine'], doses: 'annual' },
-  tdap:      { code: '115', display: 'Tdap (tetanus, diphtheria, acellular pertussis)',     terms: ['tdap', 'tetanus', 'td booster'],               doses: 'every 10 years' },
-  covid19:   { code: '208', display: 'COVID-19 mRNA vaccine, 30 mcg/0.3 mL',               terms: ['covid-19 vaccine', 'covid vaccine', 'sars-cov-2 vaccine'], doses: '2-dose series plus boosters' }
+  influenza: { code: '140', display: 'Influenza, seasonal, injectable, preservative free', terms: ['influenza vaccine', 'flu shot', 'flu vaccine'], doses: 'annual', snomedDraft: ['46233009'] },
+  tdap:      { code: '115', display: 'Tdap (tetanus, diphtheria, acellular pertussis)',     terms: ['tdap', 'tetanus', 'td booster'],               doses: 'every 10 years', snomedDraft: ['412588001'] },
+  covid19:   { code: '208', display: 'COVID-19 mRNA vaccine, 30 mcg/0.3 mL',               terms: ['covid-19 vaccine', 'covid vaccine', 'sars-cov-2 vaccine'], doses: '2-dose series plus boosters', snomedDraft: ['1119349007'] }
 };
 
 // Which medications are expected first-line treatment for each condition (treatment-pattern analytics)

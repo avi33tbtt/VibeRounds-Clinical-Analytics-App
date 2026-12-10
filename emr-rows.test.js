@@ -5,7 +5,7 @@
 // emr-feed.fixture.json is a copy of the case app's test fixture: the json_content of every row the EMR projector wrote (de-identified, SNOMED-only
 // conditions, blood pressure component rows, year-only birth dates, one SNOMED CT vaccine). The app refuses to import into `emr` (EMR-1), so the rows
 // are imported by this app's own route under another name and the tables renamed.
-// The test marked KNOWN GAP asserts what the app does TODAY. When the gap is fixed it fails: change the expected number then.
+// A test marked KNOWN GAP asserts what the app does TODAY. When the gap is fixed it fails: change the expected number then. (None open since S3.06b3.)
 const test = require('node:test');
 const assert = require('node:assert');
 const { spawn } = require('node:child_process');
@@ -91,9 +91,14 @@ test('RxNorm ingredient codes: metformin and the ACE inhibitor are counted for t
   }
 });
 
-test('KNOWN GAP: vaccination coverage matches CVX only, so the SNOMED CT influenza vaccine is not counted', { skip }, async () => {
+test('vaccination coverage counts the SNOMED CT influenza vaccine (draft code, S3.06b3) as well as CVX', { skip }, async () => {
   assert.strictEqual(ofType('Immunization')[0].vaccineCode.coding[0].system, 'http://snomed.info/sct');
   assert.strictEqual((await db.query('SELECT vaccine_code FROM fhir_immunization_emr')).rows[0].vaccine_code, '46233009');
   const flu = (await run('vaccination_coverage', 'v4'))('recent').find((r) => r.vaccine === 'influenza');
-  assert.strictEqual(flu.vaccinated, 0);
+  assert.strictEqual(flu.vaccinated, ofType('Immunization').length);   // one vaccine in the feed, one patient
+  const ever = (await run('vaccination_coverage', 'v3'))('coverage').find((r) => r.vaccine === 'influenza');
+  assert.strictEqual(ever.vaccinated, flu.vaccinated);
+  // the other vaccines are not touched by the influenza code
+  const rest = (await run('vaccination_coverage', 'v4'))('recent').filter((r) => r.vaccine !== 'influenza');
+  assert.ok(rest.every((r) => r.vaccinated === 0));
 });

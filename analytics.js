@@ -1581,16 +1581,20 @@ module.exports = function extend(k) {
   };
   const vaxList = (a, q) => Object.entries(T.IMMUNIZATIONS).filter(([key]) => !Object.hasOwn(T.IMMUNIZATIONS, a.vaccine) || key === a.vaccine)
     .map(([key, d]) => `(${q.add(key, 'text')}, ${q.add(d.code, 'text')}, ${q.add(VAX_MIN_AGE[key] != null ? VAX_MIN_AGE[key] : 0, 'numeric')})`).join(', ');
-  // Shared frame: pp = one row per patient with age and group; vx = vaccines; cnt = doses per patient and vaccine (optionally date-limited).
+  // The codes that count as a vaccine: its CVX code and its draft SNOMED CT codes (S3.06b3: unverified placeholders, see knowledge.js).
+  const vaxCodes = (a, q) => Object.entries(T.IMMUNIZATIONS).filter(([key]) => !Object.hasOwn(T.IMMUNIZATIONS, a.vaccine) || key === a.vaccine)
+    .flatMap(([key, d]) => [d.code, ...(d.snomedDraft || [])].map(code => `(${q.add(key, 'text')}, ${q.add(code, 'text')})`)).join(', ');
+  // Shared frame: pp = one row per patient with age and group; vx = vaccines; vc = codes per vaccine; cnt = doses per patient and vaccine (optionally date-limited).
   const vaxFrame = (a, c, q, doseWhere) => {
     const by = Object.hasOwn(VAX_GROUP, a.by) ? a.by : 'none';
     return { by, sql: `${c.with},
       pa AS (SELECT p.*, ((SELECT d FROM ref) - p.birth_date) / 365.25 AS age FROM p),
       pp AS (SELECT patient_id, age, ${VAX_GROUP[by]} AS grp FROM pa),
       vx(vaccine, code, min_age) AS (VALUES ${vaxList(a, q)}),
-      cnt AS (SELECT patient_id, code, count(*)::int AS doses FROM im ${doseWhere} GROUP BY 1, 2),
+      vc(vaccine, code) AS (VALUES ${vaxCodes(a, q)}),
+      cnt AS (SELECT im.patient_id, vc.vaccine, count(*)::int AS doses FROM im JOIN vc ON vc.code = im.code ${doseWhere} GROUP BY 1, 2),
       e AS (SELECT vx.vaccine, pp.grp, pp.age, COALESCE(cnt.doses, 0) AS doses
-            FROM vx JOIN pp ON pp.age >= vx.min_age LEFT JOIN cnt ON cnt.patient_id = pp.patient_id AND cnt.code = vx.code)` };
+            FROM vx JOIN pp ON pp.age >= vx.min_age LEFT JOIN cnt ON cnt.patient_id = pp.patient_id AND cnt.vaccine = vx.vaccine)` };
   };
   const vaxCoverage = (a, c, q, doseWhere) => {
     const f = vaxFrame(a, c, q, doseWhere);
@@ -1611,7 +1615,7 @@ module.exports = function extend(k) {
     id: 'vaccination_coverage', category: 'Prevention', title: 'Vaccination coverage',
     description: 'Share of eligible patients vaccinated, per vaccine, optionally by age band, gender, payer or income (payer and income are demo data). Eligible = age at the as-of date at least 6 months (influenza), 5 years (COVID-19) or 11 years (Tdap); patients with no birth date are excluded. V2: ever vaccinated (codes only, no dates). V4: vaccinated within the recent window (default 12 months before the as-of date), plus COVID-19 series completion (started, 2 or more doses = primary series complete, 3 or more = with booster). Groups under 30 are flagged as unstable. Batches without immunization data show 0%.',
     params: vaxParams,
-    v3: (a, c) => [S('coverage', 'Ever vaccinated (by CVX code)', q => vaxCoverage(a, c, q, ''))],
+    v3: (a, c) => [S('coverage', 'Ever vaccinated (by CVX code or draft SNOMED CT code)', q => vaxCoverage(a, c, q, ''))],
     v4: (a, c) => {
       const m = Math.min(Math.max(Math.round(num(a.months, 12)), 1), 120);
       const upTo = `occurrence_date::date <= (SELECT d FROM ref)`;
