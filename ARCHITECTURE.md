@@ -27,7 +27,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
 | which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `case-file-ui.js` (Import data tab card), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js`, `case-file-ui.test.js` |
-| what the Marketplace offers and what an admin installed (S3.11) | `market-install.js` (verified offer list of disease modules, install record with who and when, pinned copies, tampered file refused), `market-routes.js` (admin routes `/api/market/*`, permission `market:admin`, audit `market.*` in `security.js`), `market-active.js` (where the installs live, which modules are on), `disease-module.js` `startup` (installed modules read once at server start, S3.11c2b), `market-use.test.js`, `market-ui.js` (Import data tab card, S3.11c1), `market-ui.test.js`, `market-ui.check.py` (browser check), `connectome/marketplace/` (VCC reader and sync copies, never edit), `market-install.test.js`, `market-routes.test.js` (`npm run test:market`) |
+| what the Marketplace offers and what an admin installed (S3.11) | `market-install.js` (verified offer list of disease modules, install record with who and when, pinned copies, tampered file refused), `market-routes.js` (admin routes `/api/market/*`, permission `market:admin`, audit `market.*` in `security.js`), `market-active.js` (where the installs live, which modules are on), `disease-module.js` `startup` (installed modules read once at server start, S3.11c2b), `market-use.test.js`, `market-use.check.py` (browser check across restarts), `market-ui.js` (Import data tab card, S3.11c1), `market-ui.test.js`, `market-ui.check.py` (browser check), `connectome/marketplace/` (VCC reader and sync copies, never edit), `market-install.test.js`, `market-routes.test.js` (`npm run test:market`) |
 
 ## File map (generated)
 
@@ -67,6 +67,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `market-routes.test.js` (168 lines): S3.11b: /api/market/* with the real sign-in and audit code of this app (in-memory stores, a small Marketplace in a temp folder; no network, no database).
 - `market-ui.js` (94 lines): Marketplace install, screen (S3.11c1). Card in the Import data tab, for administrators: what the last synced Marketplace offers to the Cohort app
 - `market-ui.test.js` (20 lines): S3.11c1: the Marketplace card in the Import data tab and its script. The browser check is market-ui.check.py.
+- `market-use.test.js` (81 lines): S3.11c2b: installed Marketplace modules that are ON are used from the next server start. Off, removed and altered copies are not.
 - `pathways.js` (585 lines): Care pathways: what the patients of the current scope actually went through after a chosen diagnosis.
 - `pattern-ai.js` (763 lines): Pattern AI (chunk 12). All model calls for the Patterns tab live in this file; patterns.js is not changed by it.
 - `patterns-sql-check.js` (165 lines)
@@ -84,7 +85,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (34 lines)
-- `ARCHITECTURE.md` (135 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (138 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
