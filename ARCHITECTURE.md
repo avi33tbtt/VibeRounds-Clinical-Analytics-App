@@ -27,6 +27,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
 | which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `case-file-ui.js` (Import data tab card), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js`, `case-file-ui.test.js` |
+| what the Marketplace offers and what an admin installed (S3.11) | `market-install.js` (verified offer list of disease modules, install record with who and when, pinned copies, tampered file refused), `connectome/marketplace/` (VCC reader and sync copies, never edit), `market-install.test.js` (`npm run test:market`) |
 
 ## File map (generated)
 
@@ -38,10 +39,12 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `index.html` (11557 lines): Vibe Rounds · Clinical analytics on FHIR data
 - `login.html` (68 lines): Sign in · Vibe Rounds
 - `vibe-rounds-project-patterns-approach.html` (609 lines): Vibe Rounds: pattern encyclopedia, article, plan and build chunks (11 of 13 done)
-- `analytics.js` (3747 lines): analytics.js: the analytics engine and everything it registers, in one file
+- `analytics.js` (3751 lines): analytics.js: the analytics engine and everything it registers, in one file
 - `batch-reserved.test.js` (53 lines): FHIR_EMR_INTEGRATION.md EMR-1: the batch names `emr` and `emr_<number>` are refused for import and delete. Starts the real server on a REAL database.
 - `case-file-routes.js` (44 lines): Check a case file, route (S3.09b). POST /api/case-file/check: one FHIR Bundle in, { success, result } out, result as slice-check.js `checkModules`
 - `case-file-routes.test.js` (63 lines): S3.09b: POST /api/case-file/check on the REAL server (spawned; no database needed: it starts anyway and this route never uses one).
+- `case-file-ui.js` (85 lines): Check case files, screen (S3.09c). Card in the Import data tab: choose one or more EMR case files (each a FHIR Bundle of ONE patient), see which disease modules
+- `case-file-ui.test.js` (22 lines): S3.09c: the "Check case files" card in the Import data tab and its script. The browser check (headless Chromium) is in the tracker row.
 - `disease-ckd-check.js` (25 lines)
 - `disease-e2e-check.js` (137 lines): resourceType -> [table, [[column, type, value(resource)]]]
 - `disease-module.js` (899 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
@@ -51,9 +54,9 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `e2e-cohort-binding.js` (76 lines): End-to-end check of cohort <-> population binding against a RUNNING server (default http://localhost:3055) with
 - `e2e-patterns.js` (118 lines): End-to-end check of the pattern encyclopedia against a RUNNING server.
 - `emr-readonly.test.js` (103 lines): FHIR_EMR_INTEGRATION.md EMR-3 on a REAL database with REAL roles: `vibe_readonly`, made by this repo's db-readonly.sql, reads the EMR feed
-- `emr-rows.test.js` (99 lines): FHIR_EMR_INTEGRATION.md EMR-2: cohorts and disease modules on EMR-shaped rows. Starts the real server on a REAL database. PROTOTYPE. Synthetic data only.
+- `emr-rows.test.js` (104 lines): FHIR_EMR_INTEGRATION.md EMR-2: cohorts and disease modules on EMR-shaped rows. Starts the real server on a REAL database. PROTOTYPE. Synthetic data only.
 - `evidence.js` (2572 lines): evidence.js: everything added for the Phase 4 evidence tools, in one file (replaces llm.js, pico-parse.js, pico-templates.js, compare.js, patient-explorer.js).
-- `knowledge.js` (1785 lines): knowledge.js: terminology, SNOMED query builder, cohort knowledge graph and the FHIR server connector, in one file
+- `knowledge.js` (1787 lines): knowledge.js: terminology, SNOMED query builder, cohort knowledge graph and the FHIR server connector, in one file
 - `lab-ranges-d.test.js` (37 lines): Reference ranges, MAIN app, tasks D1 and D2: node --test lab-ranges-d.test.js
 - `lab-ranges.js` (411 lines): Reference ranges, shared by both VibeRounds apps (same file in MAIN and CASE). Pure functions, no database, no network.
 - `lab-ranges.test.js` (65 lines): Reference ranges, MAIN app: node --test lab-ranges.test.js
@@ -73,8 +76,8 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `synthetic.js` (740 lines): Synthetic FHIR R4 data generator for Vibe Rounds.
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
-- `package.json` (33 lines)
-- `ARCHITECTURE.md` (121 lines): Cohort analytics app architecture
+- `package.json` (34 lines)
+- `ARCHITECTURE.md` (124 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
@@ -84,7 +87,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `drop-disease-tables.sql` (4 lines): Optional, run once as the database owner: removes the two tables the disease / department plan created.
 
 ### `connectome/`
-- `PROVENANCE.json` (48 lines)
+- `PROVENANCE.json` (60 lines)
 
 ### `connectome/connectome/`
 - `matcher.js` (218 lines): Shared matcher, S6.14 (program/CONNECTOME_SLICES.md in the EMR repo, docs/SLICES.md). Pure, no dependencies, no clock, no network. By code, no LLM.

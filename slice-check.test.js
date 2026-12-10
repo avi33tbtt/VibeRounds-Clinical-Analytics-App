@@ -13,7 +13,7 @@ const fit = r => r.modules.map(m => `${m.key}:${m.fit}`);
 
 test('the copied matcher, extractor and slices are the VCC bytes', () => {
   const prov = JSON.parse(fs.readFileSync(path.join(__dirname, 'connectome', 'PROVENANCE.json'), 'utf8'));
-  assert.strictEqual(prov.files.length, 8);
+  assert.strictEqual(prov.files.length, 10);   // 8 + marketplace/reader.js and sync.js (S3.11a)
   for (const f of prov.files) assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, f.local))).digest('hex'), f.sha256, f.local);
 });
 

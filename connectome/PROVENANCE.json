@@ -1,6 +1,6 @@
 {
   "format": "connectome-copy-provenance/1",
-  "note": "Byte-identical copies, never edited here. A change is made in VCC and copied again. Selftests run in VCC (matcher.js and slice.js read VCC fixture paths). Slices are draft and synthetic; codes demo-1, not checked against a release (S0.10).",
+  "note": "Byte-identical copies, never edited here. A change is made in VCC and copied again. Selftests run in VCC (matcher.js and slice.js read VCC fixture paths). Slices are draft and synthetic; codes demo-1, not checked against a release (S0.10). Per-file \"commit\" (S3.11a): marketplace/reader.js and sync.js are the VCC bytes at that commit (last changed in 034c8a5), the same bytes as the Case app copies; the other files are from the top-level commit.",
   "source": "https://github.com/avi33tbtt/VibeRounds-Clinical-Connectome-VCC-FHIR",
   "commit": "8a1ab71",
   "files": [
@@ -43,6 +43,18 @@
       "upstream": "fixtures/slices/dm2-htn.slice.json",
       "local": "connectome/slices/dm2-htn-signals.slice.json",
       "sha256": "1178637ecc25bf84eedd34be864303144ead147baaa14f0b95c626dba94470eb"
+    },
+    {
+      "upstream": "src/marketplace/reader.js",
+      "local": "connectome/marketplace/reader.js",
+      "sha256": "0ab23fe57a9fd7418cbc06b3e4e41678bfa4a22fa5a74fed9eb5e337cb8cfaf3",
+      "commit": "cb5a9fc"
+    },
+    {
+      "upstream": "src/marketplace/sync.js",
+      "local": "connectome/marketplace/sync.js",
+      "sha256": "28d0eb0a8dc6f4292b14482857ab574b678b8c7aefc66c841cabf568e4991e1d",
+      "commit": "cb5a9fc"
     }
   ]
 }
