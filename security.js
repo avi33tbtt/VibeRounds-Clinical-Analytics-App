@@ -204,7 +204,8 @@ const DEFAULT_ROLE = 'admin';
 //   ['DELETE', /^\/api\/(batches|batch-groups|cohorts)\//, 'data:delete'],
 const ROUTE_PERMISSIONS = [
   ['*', /^\/api\/audit(\/|$)/, 'audit:read'],          // the audit log: admin only today (admin has '*')
-  ['POST', /^\/api\/patterns\/[^/]+\/(status|certainty)$/, 'patterns:review']   // pattern review: reviewer or admin (patterns.js checks again)
+  ['POST', /^\/api\/patterns\/[^/]+\/(status|certainty)$/, 'patterns:review'],   // pattern review: reviewer or admin (patterns.js checks again)
+  ['*', /^\/api\/market(\/|$)/, 'market:admin']                                    // S3.11b: listing, syncing, installing from the Marketplace: admin only (admin has '*')
 ];
 
 function can(user, permission) {
@@ -491,6 +492,7 @@ module.exports.selftest = () => {
     assert.strictEqual(requiredPermission('POST', '/api/patterns/p_one/run'), 'app:access'); assert.strictEqual(requiredPermission('PUT', '/api/patterns/p_one'), 'app:access');
     assert.ok(can({ role: 'reviewer' }, 'app:access') && can({ role: 'reviewer' }, 'patterns:review') && !can({ role: 'reviewer' }, 'audit:read'));
     assert.strictEqual(requiredPermission('GET', '/api/audit'), 'audit:read');
+    assert.strictEqual(requiredPermission('GET', '/api/market/items'), 'market:admin'); assert.strictEqual(requiredPermission('POST', '/api/market/install'), 'market:admin'); assert.ok(can({ role: 'admin' }, 'market:admin') && !can({ role: 'reviewer' }, 'market:admin'));   // S3.11b
     let clock = 0; const th = makeThrottle({ max: 3, windowMs: 1000, now: () => clock });
     th.fail('k'); th.fail('k'); assert.ok(!th.blocked('k')); th.fail('k'); assert.ok(th.blocked('k')); clock = 2000; assert.ok(!th.blocked('k'));
 
@@ -683,6 +685,12 @@ const RULES = [
   ['POST',   /^\/api\/analytics\/custom\/run$/, 'analytics.custom_sql', 'analytics', { capture: 'sql' }],
   ['POST',   /^\/api\/readiness\/check$/, 'readiness.check', 'analytics'],
   ['POST',   /^\/api\/case-file\/check$/, 'case.file_check', 'analytics'],   // S3.09b: the uploaded Bundle is never recorded; only that a check was made
+  // S3.11b: Marketplace install, action only (no capture group, so no target; the item named in the body is not recorded)
+  ['POST',   /^\/api\/market\/sync$/, 'market.sync', 'admin'],
+  ['POST',   /^\/api\/market\/install$/, 'market.install', 'admin'],
+  ['POST',   /^\/api\/market\/on$/, 'market.on', 'admin'],
+  ['POST',   /^\/api\/market\/off$/, 'market.off', 'admin'],
+  ['POST',   /^\/api\/market\/remove$/, 'market.remove', 'admin'],
   // pattern encyclopedia: who created, edited, reviewed, changed certainty of, or ran which pattern (target = pattern id).
   // patterns.js adds the from/to values and the reason through req.auditDetails; the full note is in pattern_history.
   ['POST',   /^\/api\/patterns$/, 'pattern.create', 'pattern'],
@@ -968,6 +976,8 @@ module.exports.selftest = () => {
     assert.strictEqual(classify('POST', '/api/pico/parse').action, 'ai.request');
     assert.strictEqual(classify('POST', '/api/research/plan').action, 'ai.request'); assert.strictEqual(classify('POST', '/api/research/run-step').action, 'research.step');
     assert.strictEqual(classify('POST', '/api/case-file/check').action, 'case.file_check'); assert.strictEqual(classify('POST', '/api/case-file/check').opts.capture, undefined); assert.strictEqual(classify('POST', '/api/readiness/check').action, 'readiness.check'); assert.ok(classify('POST', '/api/readiness/profile').ignore);
+    for (const a of ['sync', 'install', 'on', 'off', 'remove']) { const c = classify('POST', '/api/market/' + a); assert.strictEqual(c.action, 'market.' + a); assert.strictEqual(c.opts.capture, undefined); }   // S3.11b: action only
+    assert.strictEqual(classify('GET', '/api/market/items'), null);
     assert.strictEqual(classify('POST', '/api/analytics/catalog/run').action, 'analytics.run'); assert.strictEqual(classify('POST', '/api/analytics/custom/run').action, 'analytics.custom_sql');
     assert.strictEqual(classify('GET', '/api/demographics/population-details').action, 'data.view'); assert.strictEqual(classify('GET', '/api/analytics/catalog'), null);
     assert.deepStrictEqual(CAPTURE.analytic({ id: 'pico_study', mode: 'v4', args: { concept: 'diabetes', iv: '861007', nested: { a: 1 } } }), { analytic: 'pico_study', mode: 'v4', params: { concept: 'diabetes', iv: '861007' }, enrich: undefined });

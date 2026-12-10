@@ -17,7 +17,7 @@
     "test:reserved": "node --test batch-reserved.test.js",
     "test:ranges": "node --test lab-ranges.test.js lab-ranges-d.test.js",
     "test:slices": "node --test slice-check.test.js case-file-routes.test.js case-file-ui.test.js",
-    "test:market": "node --test market-install.test.js"
+    "test:market": "node --test market-install.test.js market-routes.test.js"
   },
   "engines": {
     "node": ">=18"

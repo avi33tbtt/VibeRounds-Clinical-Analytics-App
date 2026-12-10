@@ -153,6 +153,8 @@ async function verifyReadOnly() {
 // Endpoint to fetch the "hello world" message from the DB
 // S3.09b: which disease modules suit one patient's case file. Stateless: nothing written, nothing from the file logged (audit rule case.file_check, security.js).
 require('./case-file-routes').register(app, { env: process.env });
+// S3.11b: Marketplace install for disease modules: admin only (market:admin); list, sync on request, install, on, off, remove; audited by action only (market.*)
+require('./market-routes').register(app, { env: process.env });
 
 app.get('/api/hello', async (req, res) => {
   try {
