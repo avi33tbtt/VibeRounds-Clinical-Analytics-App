@@ -1517,6 +1517,7 @@ app.get(['/', '/index.html'], (req, res) => res.sendFile(path.join(__dirname, 'i
 app.get('/about', (req, res) => res.sendFile(path.join(__dirname, 'about.html')));
 // Patterns tab script (no data in it; the data comes from the signed-in /api/patterns routes)
 app.get('/case-file-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'case-file-ui.js')));
+app.get('/market-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'market-ui.js')));
 app.get('/patterns-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'patterns-ui.js')));
 // Initialize database schema on server start (creates tables if they don't exist)
 async function initializeDatabaseSchema() {

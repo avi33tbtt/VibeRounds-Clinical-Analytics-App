@@ -3701,6 +3701,12 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
             <div id="cfResult" style="overflow-x:auto"></div>
             <p><button id="cfImport" type="button" hidden>Use these files in the import below</button></p>
         </details>
+        <details class="card" id="mkCard" style="margin:0 0 16px;padding:10px 14px;border:1px solid #cfd8dc;border-radius:8px">
+            <summary><b>Marketplace: disease modules</b> (administrators)</summary>
+            <p>Lists what the last synced Marketplace offers to this app. Nothing is installed unless you press Install. Sync only reads the Marketplace and checks every file; a file that fails the check is refused and nothing changes. Draft items are labelled draft. <b>Installed modules are not used by the analytics yet.</b></p>
+            <p><button id="mkSync" type="button">Sync from the Marketplace</button> <button id="mkRefresh" type="button">Refresh list</button> <span id="mkMsg" role="status"></span></p>
+            <div id="mkList"></div>
+        </details>
         <p>Upload FHIR files (JSON Bundle, NDJSON, or CSV) to extract structured data with standardized codes. The preprocessing extracts patient demographics, conditions, observations, and medications with their standardized codes (SNOMED CT, LOINC, RxNorm, ICD-10) for immediate use in analytics. Download the normalized summary for database import or further processing.</p>
         
         <!-- File Selection Input -->
@@ -11380,6 +11386,7 @@ async function enBulk() {
 </script>
 <script src="/patterns-ui.js"></script>
 <script src="/case-file-ui.js"></script>
+<script src="/market-ui.js"></script>
 <script src="/api/lab-ranges/module.js"></script>
 <script id="refranges-ui">
 // Reference ranges screen (B6/B7) and the shared range loader used by the patient view (B8). Talks to /api/lab-ranges, /api/overrides and /api/lab-units.
