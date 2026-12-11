@@ -3699,6 +3699,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
             <p>Choose one or more case files downloaded from the EMR (each a FHIR Bundle of one patient, up to 2 MB). The check shows which disease modules apply to each file. It does not import or save anything. A file can hold identified records: use synthetic data only.</p>
             <p><label>Case files <input type="file" id="cfFiles" accept=".json,application/json" multiple></label> <button id="cfCheck" type="button">Check files</button> <span id="cfMsg" role="status"></span></p>
             <div id="cfResult" style="overflow-x:auto"></div>
+            <div id="cfSpecs" style="overflow-x:auto"></div>
             <p><button id="cfImport" type="button" hidden>Use these files in the import below</button></p>
         </details>
         <details class="card" id="mkCard" style="margin:0 0 16px;padding:10px 14px;border:1px solid #cfd8dc;border-radius:8px">

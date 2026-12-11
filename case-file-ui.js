@@ -1,6 +1,7 @@
 // Check case files, screen (S3.09c). Card in the Import data tab: choose one or more EMR case files (each a FHIR Bundle of ONE patient), see which disease modules
 // apply to each (POST /api/case-file/check, one call per file, nothing stored), then optionally hand the same files to the existing import below, which puts
 // them in one batch (the data-use box, batch name and import password work as before; the server refuses the batch name emr).
+// S7.09c3: also lists which analytics specs (what can be measured) the checked files can feed, counted over the files. Nothing is computed here.
 // One patient only shows which modules apply: cohort results need many patients. Text only (textContent). Nothing is stored in the browser.
 // Self-test: the browser check in the tracker row (S3.09c) and case-file-ui.test.js.
 (function () {
@@ -12,6 +13,7 @@ const MAX_BYTES = 2 * 1024 * 1024, MAX_FILES = 50;   // 2 MB is the route's limi
 const FIT = { complete: 'all the data is there', partial: 'some of the data is there' };
 let files = [], busy = false, token = 0;
 
+const STATE_WORDS = { ready: 'ready', partial: 'partial', missing: 'missing', refused: 'cannot be used' };
 const say = t => { el('cfMsg').textContent = t; };
 const modText = r => r.modules.map(m => `${m.title} (${FIT[m.fit] || m.fit}${m.draft ? ', draft' : ''})`).join('; ');
 
@@ -24,15 +26,37 @@ async function checkOne(f) {
     const j = await r.json().catch(() => null);
     if (r.status === 401) { location.assign('/login'); return { error: 'sign in required' }; }
     if (!r.ok || !j || !j.success) return { error: (j && j.error) || `HTTP ${r.status}` };
-    return { result: j.result };
+    return { result: j.result, specs: j.specs };
   } catch (e) { return { error: 'could not reach the server' }; }
+}
+
+// Per spec, over the checked files: how many are ready, partial, missing (S7.09c3). Text only.
+function drawSpecs(rows) {
+  const box = el('cfSpecs'); clear(box);
+  const ok = rows.filter(r => !r.error && r.specs && Array.isArray(r.specs.specs));
+  if (!ok.length) return;
+  const by = new Map();
+  for (const r of ok) for (const s of r.specs.specs) {
+    const e = by.get(s.id) || { name: s.name, draft: s.draft, measure: s.measure, counts: { ready: 0, partial: 0, missing: 0, refused: 0 } };
+    e.counts[s.state]++; by.set(s.id, e);
+  }
+  if (!by.size) { box.appendChild(node('p', 'No measures are installed for the cohort app.')); return; }
+  box.appendChild(node('p', `Measures the checked files can feed (${ok.length} file(s)):`));
+  for (const e of by.values()) {
+    const card = node('div'); card.className = 'cf-spec';
+    card.appendChild(node('h4', `${e.name}${e.draft ? ' (draft)' : ''}`));
+    if (e.measure) card.appendChild(node('p', `Measures: ${e.measure.label}.`));
+    card.appendChild(node('p', Object.keys(STATE_WORDS).filter(k => e.counts[k]).map(k => `${STATE_WORDS[k]} in ${e.counts[k]}`).join(', ') + '. Nothing is computed from the files.'));
+    box.appendChild(card);
+  }
+  if (!ok[0].specs.demo && ok.every(r => r.specs.counts.ready === 0)) box.appendChild(node('p', '(Draft content is hidden unless demo mode is on.)'));
 }
 
 async function check() {
   if (busy) return;
   const picked = Array.from(el('cfFiles').files || []);
   const mine = ++token;
-  clear(el('cfResult')); el('cfImport').hidden = true; files = [];
+  clear(el('cfResult')); clear(el('cfSpecs')); el('cfImport').hidden = true; files = [];
   if (!picked.length) { say('Choose one or more files.'); return; }
   if (picked.length > MAX_FILES) { say(`Choose at most ${MAX_FILES} files at a time.`); return; }
   busy = true; el('cfCheck').disabled = true;
@@ -59,6 +83,7 @@ async function check() {
   box.appendChild(node('p', count.size ? `Across ${ok} checked file(s): ` + [...count].map(([t, n]) => `${t} in ${n}`).join(', ') + '. One patient only shows which modules apply; cohort results need many patients.' : `No disease module applies to the ${ok} checked file(s).`));
   const w = rows.find(r => !r.error && r.result.withoutSlice && r.result.withoutSlice.length);
   if (w) box.appendChild(node('p', `Not covered yet (no slice): ${w.result.withoutSlice.join(', ')}.`));
+  drawSpecs(rows);
   el('cfImport').hidden = false;
   say(`Checked ${picked.length} file(s). Nothing was stored.`);
 }
@@ -80,6 +105,6 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!el('cfCheck')) return;
   el('cfCheck').addEventListener('click', check);
   el('cfImport').addEventListener('click', toImport);
-  el('cfFiles').addEventListener('change', () => { token++; files = []; clear(el('cfResult')); el('cfImport').hidden = true; say(''); });
+  el('cfFiles').addEventListener('change', () => { token++; files = []; clear(el('cfResult')); clear(el('cfSpecs')); el('cfImport').hidden = true; say(''); });
 });
 })();

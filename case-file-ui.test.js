@@ -10,7 +10,7 @@ const html = read('index.html'), ui = read('case-file-ui.js'), server = read('se
 
 test('the card sits in the Import data tab, before the existing import, and every id the script uses exists once', () => {
   const tab = html.slice(html.indexOf('id="tab4"'), html.indexOf('id="processBtn"'));
-  for (const id of ['cfFiles', 'cfCheck', 'cfMsg', 'cfResult', 'cfImport', 'dataAttest']) assert.strictEqual((tab.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, id);
+  for (const id of ['cfFiles', 'cfCheck', 'cfMsg', 'cfResult', 'cfSpecs', 'cfImport', 'dataAttest']) assert.strictEqual((tab.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, id);
   assert.ok(html.includes('<script src="/case-file-ui.js"></script>'));
   assert.ok(server.includes("'/case-file-ui.js'"));
 });

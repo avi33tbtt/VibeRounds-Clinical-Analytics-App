@@ -61,3 +61,18 @@ test('refusals: not a Bundle, many patients, bad JSON, too large; fixed text, ne
   const tl = await s.post(big);
   assert.deepStrictEqual([tl.status, (await tl.json()).code], [413, 'TOO_LARGE']);
 });
+
+test('S7.09c3: the answer also says which analytics specs the file can feed (draft only with SLICES_DEMO); modules unchanged', async t => {
+  const d = await start(t, { AUTH_DISABLED: 'true', SLICES_DEMO: 'true' });
+  const j = await (await d.post(bundle('pt-dm2htn-c'))).json();
+  assert.strictEqual(j.specs.format, 'cohort-spec-check/1');
+  assert.deepStrictEqual(j.specs.specs.map(s => [s.id, s.state, s.draft]), [['dm.hba1c-recency', 'ready', true]]);
+  assert.deepStrictEqual(j.result.modules.map(m => m.key), ['dm2', 'dm2-htn', 'htn']);
+  const f = await (await d.post(bundle('pt-fever-d'))).json();
+  assert.deepStrictEqual(f.specs.specs.map(s => s.state), ['missing']);
+  const n = await start(t, { AUTH_DISABLED: 'true' });
+  const k = await (await n.post(bundle('pt-dm2htn-c'))).json();
+  assert.deepStrictEqual([k.specs.demo, k.specs.specs.map(s => s.state)], [false, ['missing']]);
+  assert.strictEqual((await n.post({ resourceType: 'Patient' })).status, 400);
+  assert.ok(!/pt-dm2htn-c|Synthetic/.test(JSON.stringify(j.specs)));
+});
