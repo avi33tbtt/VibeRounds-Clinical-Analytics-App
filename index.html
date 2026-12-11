@@ -2273,6 +2273,11 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                         <summary class="an-sum"><h4 style="display:inline; margin:0;">Existing Cohorts <span id="cohortsCount" style="font-weight:400; font-size:13px; "></span></h4></summary>
                         <div id="cohortsList" class="cohorts-table-container" style="margin-top: 10px;"></div>
                     </details>
+                    <details class="an-collapse" id="csCard" style="margin-top:10px;">
+                        <summary class="an-sum"><h4 style="display:inline; margin:0;">Measures a cohort can feed</h4></summary>
+                        <p><label>Cohort <select id="csCohort"></select></label> <button id="csCount" type="button">Count</button> <span id="csMsg" role="status"></span></p>
+                        <div id="csResult" style="overflow-x:auto"></div>
+                    </details>
                 </div>
                 
                 <!-- Clinical Analytics Section -->
@@ -11387,6 +11392,7 @@ async function enBulk() {
 </script>
 <script src="/patterns-ui.js"></script>
 <script src="/case-file-ui.js"></script>
+<script src="/cohort-specs-ui.js"></script>
 <script src="/market-ui.js"></script>
 <script src="/api/lab-ranges/module.js"></script>
 <script id="refranges-ui">

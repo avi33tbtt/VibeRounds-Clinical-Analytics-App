@@ -155,6 +155,8 @@ async function verifyReadOnly() {
 require('./case-file-routes').register(app, { env: process.env });
 // S3.11b: Marketplace install for disease modules: admin only (market:admin); list, sync on request, install, on, off, remove; audited by action only (market.*)
 require('./market-routes').register(app, { env: process.env });
+// S7.09c4c: which analytics specs a cohort can feed (counts over its patients), read-only
+require('./cohort-specs-routes').register(app, { readPool, pool, sqlGuard, env: process.env });
 
 app.get('/api/hello', async (req, res) => {
   try {
@@ -1516,6 +1518,7 @@ app.get(['/', '/index.html'], (req, res) => res.sendFile(path.join(__dirname, 'i
 // Public About page: no sign-in needed (the auth gate only guards /, /index.html and /api/*), so it is open to signed-in and signed-out visitors alike.
 app.get('/about', (req, res) => res.sendFile(path.join(__dirname, 'about.html')));
 // Patterns tab script (no data in it; the data comes from the signed-in /api/patterns routes)
+app.get('/cohort-specs-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'cohort-specs-ui.js')));
 app.get('/case-file-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'case-file-ui.js')));
 app.get('/market-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'market-ui.js')));
 app.get('/patterns-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'patterns-ui.js')));
