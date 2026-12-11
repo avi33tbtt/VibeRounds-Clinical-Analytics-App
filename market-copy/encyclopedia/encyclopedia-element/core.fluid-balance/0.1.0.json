@@ -1,0 +1,31 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.fluid-balance",
+  "version": "0.1.0",
+  "name": "Fluid balance",
+  "definition": "Records fluid intake and urine output totals over 24 hours. A missing total is never read as zero. Migrated field set (intake, output, balance, catheter, ioNotes); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "bindings": [
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "intake",
+      "localCode": "fluid-intake-24h"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "output",
+      "localCode": "urine-output-24h"
+    }
+  ],
+  "governance": {
+    "provenance": "Migrated from artefacts/core.fluid-balance/0.1.0.json (sha256 4f7fe89ead0d12c925e5aaa6480a48576fa815afabbfc42e9eb8f967ebfdcd60) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

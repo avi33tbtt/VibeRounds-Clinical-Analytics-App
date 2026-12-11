@@ -1,0 +1,37 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "ckd.kidney-function",
+  "version": "0.1.0",
+  "name": "Kidney function measurements",
+  "definition": "Records repeated eGFR, creatinine and albumin-creatinine ratio values as entered or taken from a device. A missing value is never zero. Migrated field set (egfr, creat, uacr); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "bindings": [
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "egfr",
+      "localCode": "egfr"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "creat",
+      "localCode": "creatinine"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "uacr",
+      "localCode": "albumin-creatinine-ratio"
+    }
+  ],
+  "governance": {
+    "provenance": "Migrated from artefacts/ckd.kidney-function/0.1.0.json (sha256 a978f0cc7f3b5e413509429b7bdd95fdcfcc54d60ccf5ae74a2b5055c66db51c) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.body-mass-index",
+  "version": "0.1.0",
+  "name": "Body mass index",
+  "definition": "A body mass index value, calculated from height and weight. Synthetic, not reviewed.",
+  "kind": "observation",
+  "status": "draft",
+  "value": {
+    "valueType": "quantity",
+    "unit": "kg/m2",
+    "plausibleRange": {
+      "low": 8,
+      "high": 100
+    }
+  },
+  "anchor": {
+    "fhirResource": "Observation",
+    "fhirPath": "Observation.valueQuantity",
+    "codes": [
+      {
+        "system": "http://loinc.org",
+        "code": "39156-5",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S7.04c (encyclopedia 3.2), synthetic, not reviewed. Code written from general knowledge and not checked against a LOINC release (S0.10). Named by core.metabolic-risk-relations (S7.04c).",
+    "license": "Code reference only; no terminology content copied."
+  }
+}

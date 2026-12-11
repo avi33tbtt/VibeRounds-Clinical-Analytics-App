@@ -1,0 +1,25 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "ckd.core",
+  "version": "0.1.0",
+  "name": "Chronic kidney disease core",
+  "definition": "Records the kidney disease stage as entered and the recorded cause. Nothing here derives a stage from a measurement. Migrated field set (ckdStage, ckdCause); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "bindings": [
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "ckd_stage",
+      "localCode": "ckd-stage"
+    }
+  ],
+  "governance": {
+    "provenance": "Migrated from artefacts/ckd.core/0.1.0.json (sha256 2b178efe3ce469a1eaedec41a3251c77efeec7a831aab90f6fde0bc0975d6cab) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

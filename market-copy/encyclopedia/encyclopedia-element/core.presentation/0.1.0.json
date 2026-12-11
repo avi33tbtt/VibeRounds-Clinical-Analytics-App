@@ -1,0 +1,17 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.presentation",
+  "version": "0.1.0",
+  "name": "Presentation",
+  "definition": "Records the presenting complaint, its history and the past medical history as free text written by a clinician. Migrated field set (cc, hpi, pmh); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "governance": {
+    "provenance": "Migrated from artefacts/core.presentation/0.1.0.json (sha256 ea1156da2739a56299f0bc57ce75b76f8b2f869a8cb7e892a83a0aefd5434db2) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

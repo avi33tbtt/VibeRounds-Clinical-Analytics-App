@@ -1,0 +1,25 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.blood-pressure",
+  "version": "0.1.0",
+  "name": "Blood pressure panel",
+  "definition": "A blood pressure reading with systolic and diastolic parts, taken together. Synthetic, not reviewed.",
+  "kind": "observation",
+  "status": "draft",
+  "anchor": {
+    "fhirResource": "Observation",
+    "fhirPath": "Observation.component",
+    "codes": [
+      {
+        "system": "http://loinc.org",
+        "code": "85354-9",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S7.04c (encyclopedia 3.2), synthetic, not reviewed. Code written from general knowledge and not checked against a LOINC release (S0.10). Named by core.metabolic-risk-relations (S7.04c).",
+    "license": "Code reference only; no terminology content copied."
+  }
+}

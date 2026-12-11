@@ -1,0 +1,24 @@
+{
+  "format": "vibe-encyclopedia-analytics-spec/1",
+  "type": "analytics-spec",
+  "id": "dm.hba1c-recency",
+  "version": "0.1.0",
+  "name": "Days since the last HbA1c (draft)",
+  "description": "How long ago HbA1c was last recorded, for one case or across a cohort. Synthetic, not reviewed.",
+  "status": "draft",
+  "apps": ["case", "cohort"],
+  "dependencies": [
+    { "kind": "element", "id": "dm.hba1c", "version": "0.1.0" },
+    { "kind": "element", "id": "dm.type-2-diabetes", "version": "0.1.0" }
+  ],
+  "inputs": [
+    { "id": "hba1c", "elementId": "dm.hba1c", "role": "measure" },
+    { "id": "diabetes", "elementId": "dm.type-2-diabetes", "role": "group-by" }
+  ],
+  "measure": { "kind": "days-since-last", "input": "hba1c", "label": "Days since the last HbA1c" },
+  "relatedPackage": { "id": "dm.glycaemic-monitoring-gap", "version": "0.1.0" },
+  "governance": {
+    "provenance": "Authored by S7.05d (encyclopedia 4.4), synthetic, not reviewed. The related package computes a time since HbA1c among other things; the two are not checked to give the same answer. Not a clinical recommendation.",
+    "license": "Synthetic demo content; no terminology content copied."
+  }
+}

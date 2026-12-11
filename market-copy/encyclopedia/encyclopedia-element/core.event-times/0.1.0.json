@@ -1,0 +1,17 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.event-times",
+  "version": "0.1.0",
+  "name": "Event times",
+  "definition": "Records when an event began and arrived, with how certain the start time is. An unknown time is never replaced by a default. Migrated field set (onsetTime, onsetTimeCertainty, arrivalTime); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "governance": {
+    "provenance": "Migrated from artefacts/core.event-times/0.1.0.json (sha256 57e79718c40e8bf6acb5b45246fb4a14e8bf2333fe1e8c7a551ffcb0b3ac2c22) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

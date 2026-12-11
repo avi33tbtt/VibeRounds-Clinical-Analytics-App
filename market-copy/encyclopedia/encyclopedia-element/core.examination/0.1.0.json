@@ -1,0 +1,17 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.examination",
+  "version": "0.1.0",
+  "name": "Examination",
+  "definition": "Records the examination findings as free text written by a clinician. Migrated field set (exam); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "governance": {
+    "provenance": "Migrated from artefacts/core.examination/0.1.0.json (sha256 f0ca369471d012ea00eeda0db8ce7efa894a59c5e7f20f390868639f9d553e38) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

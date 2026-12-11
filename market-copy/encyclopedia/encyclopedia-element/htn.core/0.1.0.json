@@ -1,0 +1,37 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "htn.core",
+  "version": "0.1.0",
+  "name": "Hypertension core",
+  "definition": "Records the hypertension type as entered and blood pressure readings that reuse the shared vital sign concepts. It stores no reference values. Migrated field set (htnType, sbp, dbp); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "bindings": [
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "htn_type",
+      "localCode": "htn-type"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "sbp",
+      "localCode": "systolic-pressure"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "dbp",
+      "localCode": "diastolic-pressure"
+    }
+  ],
+  "governance": {
+    "provenance": "Migrated from artefacts/htn.core/0.1.0.json (sha256 fc0d6f79e927d0cf65bc0ea1d06fa729e19d1149855c03be04d9b4f8bd2bcd87) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

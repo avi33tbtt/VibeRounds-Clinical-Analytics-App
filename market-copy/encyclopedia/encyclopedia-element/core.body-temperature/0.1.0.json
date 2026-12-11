@@ -1,0 +1,33 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.body-temperature",
+  "version": "0.1.0",
+  "name": "Body temperature",
+  "definition": "A measured body temperature. Synthetic, not reviewed.",
+  "kind": "observation",
+  "status": "draft",
+  "value": {
+    "valueType": "quantity",
+    "unit": "Cel",
+    "plausibleRange": {
+      "low": 25,
+      "high": 45
+    }
+  },
+  "anchor": {
+    "fhirResource": "Observation",
+    "fhirPath": "Observation.valueQuantity",
+    "codes": [
+      {
+        "system": "http://loinc.org",
+        "code": "8310-5",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S7.04c (encyclopedia 3.2), synthetic, not reviewed. Code written from general knowledge and not checked against a LOINC release (S0.10). Named by core.fever-relations (S6.16); same code as docs/examples.",
+    "license": "Code reference only; no terminology content copied."
+  }
+}

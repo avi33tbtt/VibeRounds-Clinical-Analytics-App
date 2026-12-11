@@ -1,0 +1,34 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "dm.type-2-diabetes",
+  "version": "0.1.0",
+  "name": "Type 2 diabetes mellitus",
+  "definition": "A recorded diagnosis of type 2 diabetes. Synthetic, not reviewed.",
+  "kind": "condition",
+  "status": "draft",
+  "anchor": {
+    "fhirResource": "Condition",
+    "fhirPath": "Condition.code",
+    "codes": [
+      {
+        "system": "http://snomed.info/sct",
+        "code": "44054006",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S7.04c (encyclopedia 3.2), synthetic, not reviewed. Code written from general knowledge and not checked against a SNOMED CT release (S0.10). Named by dm.hba1c-relations (S6.16). ICD-10 crosswalk added by S7.03b: draft, from general knowledge, not checked against an ICD-10 release.",
+    "license": "Code reference only; no terminology content copied."
+  },
+  "crosswalks": [
+    {
+      "system": "http://hl7.org/fhir/sid/icd-10",
+      "code": "E11",
+      "mapType": "broader",
+      "sourceVersion": "ICD-10 (WHO), edition not verified (S0.10)",
+      "reviewStatus": "draft"
+    }
+  ]
+}

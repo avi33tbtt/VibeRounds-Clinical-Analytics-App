@@ -1,0 +1,33 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "dm.hba1c",
+  "version": "0.1.0",
+  "name": "HbA1c",
+  "definition": "A measured glycated haemoglobin (HbA1c). A missing result is never zero. Synthetic, not reviewed.",
+  "kind": "observation",
+  "status": "draft",
+  "value": {
+    "valueType": "quantity",
+    "unit": "%",
+    "plausibleRange": {
+      "low": 3,
+      "high": 20
+    }
+  },
+  "anchor": {
+    "fhirResource": "Observation",
+    "fhirPath": "Observation.valueQuantity",
+    "codes": [
+      {
+        "system": "http://loinc.org",
+        "code": "4548-4",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S7.04c (encyclopedia 3.2), synthetic, not reviewed. Code written from general knowledge and not checked against a LOINC release (S0.10). Named by dm.hba1c-relations (S6.16).",
+    "license": "Code reference only; no terminology content copied."
+  }
+}

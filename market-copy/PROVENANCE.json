@@ -1,0 +1,123 @@
+{
+  "format": "market-copy-provenance/1",
+  "note": "Byte-identical copies, never edited here. A change is made in the Marketplace and copied again (node market-copy-sync.js <clone>). Draft and synthetic content; codes are demo codes, not checked against a release (S0.10).",
+  "source": "https://github.com/avi33tbtt/Vibe-Rounds---Marketplace",
+  "commit": "5f77446",
+  "files": [
+    {
+      "upstream": "scripts/analytics-spec-reader.js",
+      "local": "market-copy/scripts/analytics-spec-reader.js",
+      "sha256": "f60a464b9f5e8fd676d8dcf689e99352a087f662b82168c390b48e118cf739cb"
+    },
+    {
+      "upstream": "scripts/analytics-spec-schema.js",
+      "local": "market-copy/scripts/analytics-spec-schema.js",
+      "sha256": "ebf7a36a8d8a7b128ebd20f0ff1368b429e12a683eee0da8c89894f4e6e02c98"
+    },
+    {
+      "upstream": "scripts/resolve-inbound.js",
+      "local": "market-copy/scripts/resolve-inbound.js",
+      "sha256": "0094ae4245d01a2cd1cdb15f429da1a1150f67d5f0f2a92fe16f5368ebc941a4"
+    },
+    {
+      "upstream": "scripts/graph-queries.js",
+      "local": "market-copy/scripts/graph-queries.js",
+      "sha256": "60ab7fa8a6718c43b57e04a749fd42f7a957f0d04671ca0c227565b25f65c859"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/ckd.core/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/ckd.core/0.1.0.json",
+      "sha256": "b85a8fc2e51be1eee7d5a7d3cc826f13c8b75ad20d676a31b5357b311fecb23b"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/ckd.kidney-function/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/ckd.kidney-function/0.1.0.json",
+      "sha256": "082e960f59ae03cd978d2081b7335e82b0840da291b8be8eda0041e2b04adbda"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.assessment-plan/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.assessment-plan/0.1.0.json",
+      "sha256": "d4f69ae2226bab3b3dbb760b8c576363d6dbf7b1d69d508c2cb7ad5824e7e034"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.blood-pressure/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.blood-pressure/0.1.0.json",
+      "sha256": "47dce0eac3b066093b65dd29482c7d496aef591fbdf7a3e8dcd3ab5a9a65cdb3"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.body-mass-index/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.body-mass-index/0.1.0.json",
+      "sha256": "27c3bb0d4e7efabbe0c7644e3faedf5906751f86606528cbc14f7337b8fbbea9"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.body-temperature/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.body-temperature/0.1.0.json",
+      "sha256": "6c2a36c32a4a47ad775c2f738a2342e725e783a80fe601e28ac5a8141582b07d"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.event-times/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.event-times/0.1.0.json",
+      "sha256": "df9164f6620b0de1abf66ae7fe8e762a38cb77aed8e43641c0b39cc95a134d70"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.examination/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.examination/0.1.0.json",
+      "sha256": "b7da0ca0f9837082f86ad79384a5f5289d01536e251abff1b56a01a843771ca7"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.fever/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.fever/0.1.0.json",
+      "sha256": "ce2a5e9c13037e0d2a26629fcd46856deb6f26f16c50d24cd69614dbb25abb91"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.fluid-balance/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.fluid-balance/0.1.0.json",
+      "sha256": "9f827a0dc5ccd010760912ccdb1aa12f834e9c1600d545b06483dedf4d729815"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.presentation/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.presentation/0.1.0.json",
+      "sha256": "3e0ce72daf5e514c487d2067bfb84e0d844abd4896405aca62ca54aa2acee67f"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.vitals/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.vitals/0.1.0.json",
+      "sha256": "9f681c3a8ad7aad3e4de5888b9740bc61e521cf56554c981fcc9dfa3e33565da"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/dm.core/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/dm.core/0.1.0.json",
+      "sha256": "e612983e7dc0febe226db6aed23c29ed5ae5300a5b4568fd391f63a87a148e49"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/dm.glycaemic-monitoring/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/dm.glycaemic-monitoring/0.1.0.json",
+      "sha256": "88e5e6d0566c5baeff8817bc8da105cbf9b7bd5e1903b29495a72d8e09fc6706"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/dm.hba1c/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/dm.hba1c/0.1.0.json",
+      "sha256": "92deadd6e548a1f823f4c52b7401659e74545b85b8d295f75026112d095e810d"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/dm.type-2-diabetes/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/dm.type-2-diabetes/0.1.0.json",
+      "sha256": "0b6034c2d5b0daa2597fb9daf40458c9f5f7c6014fc8bbd2b0dba4bd896ee108"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/htn.core/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/htn.core/0.1.0.json",
+      "sha256": "35ee811c4d5bed764822973cdac7047d618d16aefc62772fe504e4fa91ada532"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/htn.hypertension/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/htn.hypertension/0.1.0.json",
+      "sha256": "85fe073995ac33d154744c9fa9f935f69841e9445f1f828ba9a19e9db7b3aee6"
+    },
+    {
+      "upstream": "encyclopedia/analytics-spec/dm.hba1c-recency/0.1.0.json",
+      "local": "market-copy/encyclopedia/analytics-spec/dm.hba1c-recency/0.1.0.json",
+      "sha256": "858676f49e9dee7cfa908218a3775cebf6bafdc2796d66825e9fa34b1ab5e21b"
+    }
+  ]
+}

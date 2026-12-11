@@ -1,0 +1,55 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.vitals",
+  "version": "0.1.0",
+  "name": "Vital signs",
+  "definition": "Records repeated vital sign readings as entered or taken from a device. Migrated field set (hr, bpSys, bpDia, rr, temp, spo2); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "bindings": [
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "hr",
+      "localCode": "pulse-rate"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "bp_sys",
+      "localCode": "systolic-pressure"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "bp_dia",
+      "localCode": "diastolic-pressure"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "rr",
+      "localCode": "respiratory-rate"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "temp",
+      "localCode": "temperature"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "spo2",
+      "localCode": "oxygen-saturation"
+    }
+  ],
+  "governance": {
+    "provenance": "Migrated from artefacts/core.vitals/0.1.0.json (sha256 5b7d213429bb30433b850b20a2207687ab61272d8409d1f0b239148b1ad012aa) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

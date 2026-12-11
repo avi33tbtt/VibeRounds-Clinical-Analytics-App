@@ -1,0 +1,31 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "dm.glycaemic-monitoring",
+  "version": "0.1.0",
+  "name": "Glycaemic monitoring",
+  "definition": "Records repeated glucose and HbA1c readings as entered or taken from a device. A missing reading is never zero. Migrated field set (glu, hba1c); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "bindings": [
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "glu",
+      "localCode": "glucose"
+    },
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "hba1c",
+      "localCode": "hba1c"
+    }
+  ],
+  "governance": {
+    "provenance": "Migrated from artefacts/dm.glycaemic-monitoring/0.1.0.json (sha256 470f0042b99fe3c0cad73f86227298863b1af642fa4cc4443c9bcf66400d2f42) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

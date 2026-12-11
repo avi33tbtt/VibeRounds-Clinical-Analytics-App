@@ -1,0 +1,17 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.assessment-plan",
+  "version": "0.1.0",
+  "name": "Assessment and plan",
+  "definition": "Records the assessment and the plan as free text written by a clinician. The plan holds what a clinician wrote; the element never suggests, orders or automates anything. Migrated field set (assessment, plan); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "governance": {
+    "provenance": "Migrated from artefacts/core.assessment-plan/0.1.0.json (sha256 b7a6d279f8f6580457666ccaf55ca7d9a57616cd34fe347a9c124945c53046b7) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}

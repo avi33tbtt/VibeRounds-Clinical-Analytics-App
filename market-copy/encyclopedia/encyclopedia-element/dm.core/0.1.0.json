@@ -1,0 +1,25 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "dm.core",
+  "version": "0.1.0",
+  "name": "Diabetes core",
+  "definition": "Records the diabetes type, duration as entered, medicines taken and reported complications. It suggests no regimen. Migrated field set (dmType, dmDuration, dmMeds, dmComp, dmHypo); not one clinical concept. Synthetic demo, not reviewed.",
+  "kind": "composite",
+  "status": "draft",
+  "anchor": {
+    "codes": []
+  },
+  "bindings": [
+    {
+      "scope": "internal",
+      "app": "emr",
+      "formField": "dm_type",
+      "localCode": "dm-type"
+    }
+  ],
+  "governance": {
+    "provenance": "Migrated from artefacts/dm.core/0.1.0.json (sha256 a9bf87d54d7e3b1603fab5086eb9ce32063b9639a6afeb82b35fe7da35a295a7) by S7.02c. Field set kept as a composite; its local codes are bindings only, unverified, no SNOMED CT, LOINC or RxNorm code assigned.",
+    "license": "Local demo codes only; no terminology content copied."
+  }
+}
