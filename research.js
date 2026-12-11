@@ -155,8 +155,8 @@ function register(app, pool, opts = {}) {
       res.set('Cache-Control', 'no-store');
       const input = cleanBody(req.body);                                   // validate before anything is sent
       const cfg = await E.getConfig(pool);
-      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings (OpenRouter)" first');
-      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings (OpenRouter)" first');
+      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings" first');
+      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings" first');
       const inv = await loadInventory(engine());
       const text = await E.askModel(cfg, buildMessages(input, inv), { fetchImpl: opts.fetch, timeoutMs: opts.timeoutMs || 90000, json: true, maxTokens: 2200 });
       res.json({ success: true, ai_generated: true, model: cfg.model, ...cleanPlans(text, inv) });

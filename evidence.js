@@ -38,7 +38,16 @@ const module = { exports: {} };
 //
 // Where values come from: settings saved from the UI (table app_settings, Step 4.6) win over .env, and .env
 // (OPENROUTER_API_KEY, OPENROUTER_MODEL) is the fallback. The table may not exist yet: that is treated as "nothing saved".
-const KEY_NAME = 'openrouter_api_key', MODEL_NAME = 'openrouter_model';
+const KEY_NAME = 'openrouter_api_key', MODEL_NAME = 'openrouter_model', PROVIDER_NAME = 'llm_provider';   // the key/model names are kept so saved settings keep working; they now hold the active provider's key and model
+// Providers the user can pick. The key is sent only to the provider's own host. 'openai' style = /chat/completions; Claude uses its Messages API.
+const PROVIDERS = {
+  openrouter: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1/chat/completions', kind: 'openai', hint: 'provider/model-name' },
+  openai: { label: 'ChatGPT (OpenAI)', url: 'https://api.openai.com/v1/chat/completions', kind: 'openai', hint: 'gpt-4o-mini' },
+  anthropic: { label: 'Claude (Anthropic)', url: 'https://api.anthropic.com/v1/messages', kind: 'anthropic', hint: 'claude-sonnet-4-5' },
+  gemini: { label: 'Gemini (Google)', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', kind: 'openai', hint: 'gemini-2.5-flash' }
+};
+const cleanProvider = v => (typeof v === 'string' && Object.prototype.hasOwnProperty.call(PROVIDERS, v.trim()) ? v.trim() : '');
+const labelOf = cfg => PROVIDERS[cleanProvider(cfg && cfg.provider) || 'openrouter'].label;
 const MODEL_RE = /^[A-Za-z0-9._:/-]{3,100}$/;   // openrouter.ai/models slug, e.g. provider/model-name or provider/model:free
 
 const cleanKey = v => (typeof v === 'string' && v.trim().length <= 500 && !/[\u0000-\u001f\s]/.test(v.trim()) ? v.trim() : '');
@@ -47,7 +56,7 @@ const cleanModel = v => (typeof v === 'string' && MODEL_RE.test(v.trim()) ? v.tr
 async function savedSettings(pool) {
   if (!pool) return {};
   try {
-    const r = await pool.query('SELECT key, value FROM app_settings WHERE key = ANY($1)', [[KEY_NAME, MODEL_NAME]]);
+    const r = await pool.query('SELECT key, value FROM app_settings WHERE key = ANY($1)', [[KEY_NAME, MODEL_NAME, PROVIDER_NAME]]);
     return Object.fromEntries(r.rows.map(x => [x.key, x.value]));
   } catch (err) {
     if (err.code === '42P01') return {};           // app_settings is created in Step 4.6 / by Initialize Schema
@@ -59,7 +68,9 @@ async function getConfig(pool) {
   const saved = await savedSettings(pool);
   const savedKey = cleanKey(saved[KEY_NAME]), envKey = cleanKey(process.env.OPENROUTER_API_KEY);
   const savedModel = cleanModel(saved[MODEL_NAME]), envModel = cleanModel(process.env.OPENROUTER_MODEL);
+  const provider = cleanProvider(saved[PROVIDER_NAME]) || cleanProvider(process.env.LLM_PROVIDER) || 'openrouter';
   return {
+    provider,
     apiKey: savedKey || envKey,
     keySource: savedKey ? 'saved' : envKey ? 'env' : 'none',
     model: savedModel || envModel,
@@ -69,7 +80,7 @@ async function getConfig(pool) {
 
 // What the browser may see. The last 4 characters are shown only for keys of 12+ characters so a short key is never half-revealed.
 function publicView(cfg) {
-  return { hasKey: !!cfg.apiKey, keyLast4: cfg.apiKey.length >= 12 ? cfg.apiKey.slice(-4) : '', model: cfg.model, keySource: cfg.keySource, modelSource: cfg.modelSource };
+  return { provider: cfg.provider || 'openrouter', providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, { label: v.label, hint: v.hint }])), hasKey: !!cfg.apiKey, keyLast4: cfg.apiKey.length >= 12 ? cfg.apiKey.slice(-4) : '', model: cfg.model, keySource: cfg.keySource, modelSource: cfg.modelSource };
 }
 
 // ---- Step 4.6: saving. The key goes in as plain text in app_settings (fine for a local demo; on a shared server use .env).
@@ -82,6 +93,11 @@ const isPlain = o => o !== null && typeof o === 'object' && !Array.isArray(o) &&
 function cleanSave(body) {
   if (!isPlain(body)) throw bad('Request body must be a JSON object');
   const out = {};
+  if (body.provider !== undefined && body.provider !== null && body.provider !== '') {
+    const pv = cleanProvider(body.provider);
+    if (!pv) throw bad('provider must be one of: ' + Object.keys(PROVIDERS).join(', '));
+    out[PROVIDER_NAME] = pv;
+  }
   if (body.apiKey !== undefined && body.apiKey !== null && body.apiKey !== '') {
     if (typeof body.apiKey !== 'string') throw bad('apiKey must be text');
     const k = body.apiKey.trim();
@@ -90,9 +106,9 @@ function cleanSave(body) {
   if (body.model !== undefined && body.model !== null && body.model !== '') {
     if (typeof body.model !== 'string') throw bad('model must be text');
     const m = body.model.trim();
-    if (m) { if (!MODEL_RE.test(m)) throw bad('model must be 3-100 characters: letters, digits and . _ : / - (for example provider/model-name)'); out[MODEL_NAME] = m; }
+    if (m) { if (!MODEL_RE.test(m)) throw bad('model must be 3-100 characters: letters, digits and . _ : / - (for example gpt-4o-mini or provider/model-name)'); out[MODEL_NAME] = m; }
   }
-  if (!Object.keys(out).length) throw bad('Send a model slug, an API key, or both');
+  if (!Object.keys(out).length) throw bad('Send a provider, a model, an API key, or any of them');
   return out;
 }
 
@@ -108,39 +124,61 @@ async function saveSettings(pool, pairs) {
   }
 }
 
-// ---- Step 4.7: test connection. One tiny request to OpenRouter with the saved key; the reply never contains the key.
-const OR_URL = 'https://openrouter.ai/api/v1/chat/completions';
+// ---- Step 4.7: test connection, and the one place that talks to a provider (request). The reply never contains the key.
+const OR_URL = PROVIDERS.openrouter.url;
 const TEST_TIMEOUT_MS = 15000;
 const HTTP_MSG = {
-  401: 'Unauthorized: OpenRouter rejected the API key',
+  401: 'Unauthorized: the provider rejected the API key',
   403: 'Forbidden: the API key is not allowed to use this model',
-  402: 'Payment required: the OpenRouter account has no credits for this model',
-  404: 'Model not found: check the model slug on openrouter.ai/models',
-  408: 'OpenRouter timed out',
-  429: 'Rate limited by OpenRouter (free models are limited more strictly): try again in a minute'
+  402: 'Payment required: the provider account has no credits for this model',
+  404: 'Model not found: check the model name for this provider',
+  408: 'The provider timed out',
+  429: 'Rate limited by the provider (free models are limited more strictly): try again in a minute'
 };
+const httpMsg = (cfg, status) => HTTP_MSG[status] ? HTTP_MSG[status].replace('the provider', labelOf(cfg)).replace('The provider', labelOf(cfg)) : `${labelOf(cfg)} returned HTTP ${status}`;
+
+// Sends messages to the configured provider and returns the model's text. Throws { status } errors (never the key).
+// opts: { fetchImpl, timeoutMs, maxTokens, temperature, json }
+async function request(cfg, messages, { fetchImpl = globalThis.fetch, timeoutMs = TEST_TIMEOUT_MS, maxTokens = 400, temperature, json = false, allowEmpty = false } = {}) {
+  const P = PROVIDERS[cleanProvider(cfg.provider) || 'openrouter'], label = P.label, err = (m, st) => Object.assign(new Error(m), { status: st || 502 });
+  if (typeof fetchImpl !== 'function') throw err('This Node version has no built-in fetch: use Node 18 or newer', 500);
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
+  let headers = { 'Content-Type': 'application/json' }, body;
+  if (P.kind === 'anthropic') {
+    headers['x-api-key'] = cfg.apiKey; headers['anthropic-version'] = '2023-06-01';
+    const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n') + (json ? '\n\nReply with one JSON object only: no prose and no code fence.' : ''), turns = [];
+    for (const m of messages.filter(m => m.role !== 'system')) { const last = turns[turns.length - 1]; if (last && last.role === m.role) last.content += '\n\n' + m.content; else turns.push({ role: m.role, content: m.content }); }
+    if (!turns.length || turns[0].role !== 'user') turns.unshift({ role: 'user', content: 'Follow the instructions above.' });
+    body = { model: cfg.model, max_tokens: maxTokens, ...(system.trim() ? { system: system.trim() } : {}), messages: turns, ...(temperature !== undefined ? { temperature } : {}) };
+  } else {
+    headers.Authorization = `Bearer ${cfg.apiKey}`;
+    if (cleanProvider(cfg.provider) === 'openrouter' || !cleanProvider(cfg.provider)) headers['X-Title'] = 'Vibe Rounds';
+    const newOpenAi = cleanProvider(cfg.provider) === 'openai';   // current ChatGPT models need max_completion_tokens and accept only the default temperature
+    body = { model: cfg.model, messages, [newOpenAi ? 'max_completion_tokens' : 'max_tokens']: maxTokens, ...(temperature !== undefined && !newOpenAi ? { temperature } : {}), ...(json ? { response_format: { type: 'json_object' } } : {}) };
+  }
+  try {
+    const r = await fetchImpl(P.url, { method: 'POST', signal: ctl.signal, headers, body: JSON.stringify(body) });
+    if (!r.ok) throw err(httpMsg(cfg, r.status));
+    let j = null; try { j = await r.json(); } catch { /* below */ }
+    if (!j || typeof j !== 'object') throw err(`${label} sent a reply that is not JSON`);
+    if (j.error) throw err(`${label} reported an error for this model: check the model name and your account`);
+    let text;
+    if (P.kind === 'anthropic') { const parts = Array.isArray(j.content) ? j.content.filter(c => c && c.type === 'text' && typeof c.text === 'string') : []; text = parts.length ? parts.map(c => c.text).join('') : undefined; }
+    else { const m = Array.isArray(j.choices) ? j.choices[0]?.message?.content : undefined; text = Array.isArray(m) ? m.filter(c => c && typeof c.text === 'string').map(c => c.text).join('') : m; }
+    if (typeof text !== 'string' && allowEmpty && (P.kind === 'anthropic' ? Array.isArray(j.content) : Array.isArray(j.choices) && j.choices.length)) return '';   // the connection test only needs proof that the provider answered
+    if (typeof text !== 'string') throw err(`${label} reply had no completion: check the model name and your account`);
+    return text;
+  } catch (e) {
+    if (e.status) throw e;
+    throw err(e && e.name === 'AbortError' ? `No answer from ${label} within ${Math.round(timeoutMs / 1000)} seconds` : `Could not reach ${label} (network error)`);
+  } finally { clearTimeout(timer); }
+}
 
 // Returns { ok, ms, model, error? }. Never throws, never includes the key, never returns the model's text.
 async function testConnection(cfg, { fetchImpl = globalThis.fetch, timeoutMs = TEST_TIMEOUT_MS } = {}) {   // undefined options fall back to the defaults
-  const t0 = Date.now(), ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
-  const done = (ok, error) => ({ ok, ms: Date.now() - t0, model: cfg.model, ...(ok ? {} : { error }) });
-  try {
-    if (typeof fetchImpl !== 'function') return done(false, 'This Node version has no built-in fetch: use Node 18 or newer');
-    const r = await fetchImpl(OR_URL, {
-      method: 'POST', signal: ctl.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}`, 'X-Title': 'Vibe Rounds' },
-      body: JSON.stringify({ model: cfg.model, messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 5 })
-    });
-    if (!r.ok) return done(false, HTTP_MSG[r.status] || `OpenRouter returned HTTP ${r.status}`);
-    let j = null;
-    try { j = await r.json(); } catch { /* handled below */ }
-    if (!j || typeof j !== 'object') return done(false, 'OpenRouter sent a reply that is not JSON');
-    if (j.error) return done(false, 'OpenRouter reported an error for this model: check the model slug and your account');
-    if (!Array.isArray(j.choices) || !j.choices.length) return done(false, 'OpenRouter reply had no completion');
-    return done(true);
-  } catch (err) {
-    return done(false, err && err.name === 'AbortError' ? `No answer from OpenRouter within ${Math.round(timeoutMs / 1000)} seconds` : 'Could not reach OpenRouter (network error)');
-  } finally { clearTimeout(timer); }
+  const t0 = Date.now(), done = (ok, error) => ({ ok, ms: Date.now() - t0, model: cfg.model, ...(ok ? {} : { error }) });
+  try { await request(cfg, [{ role: 'user', content: 'Reply OK' }], { fetchImpl, timeoutMs, maxTokens: 5, allowEmpty: true }); return done(true); }
+  catch (e) { return done(false, e.status ? e.message : `Could not reach ${labelOf(cfg)} (network error)`); }
 }
 
 function registerLlm(app, pool, opts = {}) {
@@ -158,7 +196,10 @@ function registerLlm(app, pool, opts = {}) {
   app.post('/api/llm/settings', async (req, res) => {
     try {
       res.set('Cache-Control', 'no-store');
-      await saveSettings(pool, cleanSave(req.body));
+      const pairs = cleanSave(req.body), now = await getConfig(pool);
+      // A key belongs to one provider: when the provider changes, a new key and model must come with it (a key is never sent to another provider's host).
+      if (pairs[PROVIDER_NAME] && pairs[PROVIDER_NAME] !== now.provider && now.keySource === 'saved' && (!pairs[KEY_NAME] || !pairs[MODEL_NAME])) throw bad('You changed the provider: enter that provider\'s API key and model too');
+      await saveSettings(pool, pairs);
       res.json({ success: true, ...publicView(await getConfig(pool)) });
     } catch (err) {
       console.error('Saving LLM settings failed:', err.status ? err.message : (err.code || 'error'));   // never the body
@@ -188,6 +229,11 @@ module.exports = registerLlm;
 module.exports.getConfig = getConfig;
 module.exports.testConnection = testConnection;
 module.exports.OR_URL = OR_URL;
+module.exports.request = request;
+module.exports.PROVIDERS = PROVIDERS;
+module.exports.PROVIDER_NAME = PROVIDER_NAME;
+module.exports.httpMsg = httpMsg;
+module.exports.labelOf = labelOf;
 module.exports.HTTP_MSG = HTTP_MSG;
 module.exports.publicView = publicView;
 module.exports.KEY_NAME = KEY_NAME;
@@ -214,10 +260,26 @@ module.exports.selftest = () => {
         const quiet = console.error; console.error = () => {}; await h[`${method} /api/llm/settings`]({ body }, res); console.error = quiet; return out; }; };
     const SECRET = 'sk-or-v1-abcdef1234567890WXYZ', SECRET2 = 'sk-or-v1-zzzzzzzzzzzzzzzz7777';
     try {
+      // ---- providers: ChatGPT, Claude, Gemini use their own host, headers and reply shape; a key is never reused for another provider
+      {
+        const seen = [], mk = j => async (u, o) => { seen.push([u, o]); return { ok: true, status: 200, json: async () => j }; };
+        const base = { apiKey: 'k-12345678', model: 'm-model' }, msgs = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }];
+        assert.strictEqual(await request({ ...base, provider: 'openai' }, msgs, { fetchImpl: mk({ choices: [{ message: { content: 'A' } }] }), temperature: 0, json: true }), 'A');
+        let b = JSON.parse(seen[0][1].body); assert.strictEqual(seen[0][0], 'https://api.openai.com/v1/chat/completions'); assert.strictEqual(b.max_completion_tokens, 400); assert.strictEqual(b.temperature, undefined); assert.deepStrictEqual(b.response_format, { type: 'json_object' });
+        assert.strictEqual(await request({ ...base, provider: 'gemini' }, msgs, { fetchImpl: mk({ choices: [{ message: { content: 'G' } }] }), temperature: 0 }), 'G');
+        assert.strictEqual(seen[1][0], 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'); assert.strictEqual(seen[1][1].headers.Authorization, 'Bearer k-12345678');
+        assert.strictEqual(await request({ ...base, provider: 'anthropic' }, msgs, { fetchImpl: mk({ content: [{ type: 'text', text: 'C' }] }), json: true }), 'C');
+        b = JSON.parse(seen[2][1].body); assert.strictEqual(seen[2][0], 'https://api.anthropic.com/v1/messages'); assert.strictEqual(seen[2][1].headers['x-api-key'], 'k-12345678'); assert.strictEqual(seen[2][1].headers.Authorization, undefined);
+        assert.match(b.system, /^sys/); assert.deepStrictEqual(b.messages, [{ role: 'user', content: 'hi' }]); assert.strictEqual(b.max_tokens, 400);
+        await assert.rejects(request({ ...base, provider: 'anthropic' }, msgs, { fetchImpl: async () => ({ ok: false, status: 401 }) }), /Claude \(Anthropic\)/);
+        assert.deepStrictEqual(cleanSave({ provider: 'gemini', apiKey: 'abcdefgh1', model: 'gemini-2.5-flash' }), { llm_provider: 'gemini', [KEY_NAME]: 'abcdefgh1', [MODEL_NAME]: 'gemini-2.5-flash' });
+        assert.throws(() => cleanSave({ provider: 'evil', model: 'abc' }), /provider must be/);
+      }
       // ---- 4.5: reading
       setEnv(undefined, undefined);
       let call = mkApp(mkPool()), r = await call('GET');
-      assert.deepStrictEqual(r.body, { success: true, hasKey: false, keyLast4: '', model: '', keySource: 'none', modelSource: 'none' });
+      assert.strictEqual(r.body.provider, 'openrouter'); assert.deepStrictEqual(Object.keys(r.body.providers).sort(), ['anthropic', 'gemini', 'openai', 'openrouter']);
+      assert.deepStrictEqual({ ...r.body, provider: undefined, providers: undefined }, { success: true, hasKey: false, keyLast4: '', model: '', keySource: 'none', modelSource: 'none', provider: undefined, providers: undefined });
       assert.strictEqual(r.headers['Cache-Control'], 'no-store');
       setEnv(`  ${SECRET} `, 'openai/gpt-4o-mini');
       r = await mkApp(mkPool())('GET');
@@ -422,23 +484,9 @@ function toForm(j) {
     labels: { condition: T.CONDITIONS[concept].display, intervention: nm(xdict, iv), comparison: nm(xdict, cmp), outcome: OUTCOMES[outcome] + (outcome === 'dx' ? ': ' + nm(T.CONDITIONS, ocode).join(', ') : ''), days }, notes };
 }
 
-// ---- the call to OpenRouter (returns the model's text; never the key)
+// ---- the call to the chosen provider (returns the model's text; never the key)
 async function askModel(cfg, messages, { fetchImpl = globalThis.fetch, timeoutMs = PARSE_TIMEOUT_MS, json = true, maxTokens = 400 } = {}) {
-  if (typeof fetchImpl !== 'function') throw bad('This Node version has no built-in fetch: use Node 18 or newer', 500);
-  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const r = await fetchImpl(llm.OR_URL, { method: 'POST', signal: ctl.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}`, 'X-Title': 'Vibe Rounds' },
-      body: JSON.stringify({ model: cfg.model, messages, max_tokens: maxTokens, temperature: 0, ...(json ? { response_format: { type: 'json_object' } } : {}) }) });
-    if (!r.ok) throw bad(llm.HTTP_MSG[r.status] || `OpenRouter returned HTTP ${r.status}`, 502);
-    let j = null; try { j = await r.json(); } catch { /* below */ }
-    const text = j && !j.error && Array.isArray(j.choices) ? j.choices[0]?.message?.content : undefined;
-    if (typeof text !== 'string') throw bad('OpenRouter reply had no completion: check the model slug and your account', 502);
-    return text;
-  } catch (err) {
-    if (err.status) throw err;
-    throw bad(err && err.name === 'AbortError' ? `No answer from OpenRouter within ${Math.round(timeoutMs / 1000)} seconds` : 'Could not reach OpenRouter (network error)', 502);
-  } finally { clearTimeout(timer); }
+  return llm.request(cfg, messages, { fetchImpl, timeoutMs, maxTokens, temperature: 0, json });
 }
 
 // ---- Step 4.10: plain-language explanation of a PICO/PECO result.
@@ -613,8 +661,8 @@ function registerInsights(app, pool, opts = {}) {
       res.set('Cache-Control', 'no-store');
       const payload = cleanInsights(req.body);                  // validate and shrink before anything is sent
       const cfg = await llm.getConfig(pool);
-      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings (OpenRouter)" first');
-      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings (OpenRouter)" first');
+      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings" first');
+      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings" first');
       const scope = req.body.scope;
       const text = cleanInsightsText(await askModel(cfg, buildInsightsMessages(payload, scope), { fetchImpl: opts.fetch, timeoutMs: opts.timeoutMs || 60000, json: false, maxTokens: scope === 'all' ? INS.OUT_ALL : INS.OUT_ONE }));
       res.json({ success: true, ai_generated: true, text, model: cfg.model, sent: { runs: payload.runs.length, results: payload.result_count, dropped: payload.dropped } });
@@ -704,8 +752,8 @@ function registerResearch(app, pool, opts = {}) {
       const payload = cleanInsights({ scope: 'all', runs: b.runs });   // same shrinking as insights: no patient ids, big tables cut
       const catalog = cleanCatalog(b.catalog), decisions = cleanDecisions(b.decisions);
       const cfg = await llm.getConfig(pool);
-      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings (OpenRouter)" first');
-      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings (OpenRouter)" first');
+      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings" first');
+      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings" first');
       const ctx = { cohort: String(b.cohort || 'none (all patients)').slice(0, 80), population: String(b.population || '').slice(0, 120) };
       const mode = ['v1', 'v2', 'v4'].includes(b.custom_mode) ? b.custom_mode : (b.custom_mode === 'v3' ? 'v2' : b.custom_mode === 'v5' ? 'v4' : '');   // the custom query runs on the plain scoped views, so enriched modes are not offered: an old v3 (saved before the rename) means V2, v5 means V4
       const ro = { custom: b.allow_custom === true && !!mode, mode };      // opt-in: other callers keep getting catalog suggestions only

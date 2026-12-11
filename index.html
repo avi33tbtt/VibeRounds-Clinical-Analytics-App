@@ -2883,12 +2883,14 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 </script>
 
                         <details id="anLlmBox" style="margin-top:30px; padding:8px 12px;  border-radius:6px; font-size:13px;">
-                            <summary style="cursor:pointer; font-weight:bold;">AI settings (OpenRouter) <span id="anLlmSummary" class="an-muted"></span></summary>
-                            <p class="an-muted" style="margin:8px 0;">Used only to turn a typed question into the PICO/PECO form. The model never sees patient data and never writes SQL. The key is kept on the server (saved in this database as plain text: fine for a local demo; on a shared server use <code>.env</code>) and is never shown again. Do not expose this app without authentication.</p>
+                            <summary style="cursor:pointer; font-weight:bold;">AI settings <span id="anLlmSummary" class="an-muted"></span></summary>
+                            <p class="an-muted" style="margin:8px 0;">Pick ChatGPT, Claude, Gemini or OpenRouter and paste your own key. Used only to turn a typed question into the PICO/PECO form. The model never sees patient data and never writes SQL. The key is kept on the server (saved in this database as plain text: fine for a local demo; on a shared server use <code>.env</code>) and is never shown again. Do not expose this app without authentication.</p>
                             <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+                                <label style="display:flex; flex-direction:column; gap:3px; font-size:12px; ">AI provider
+                                    <select id="anLlmProvider" onchange="llmProviderChanged()" style="padding:7px; min-width:170px; border-radius:4px; font-size:13px;"><option value="openrouter">OpenRouter</option><option value="openai">ChatGPT (OpenAI)</option><option value="anthropic">Claude (Anthropic)</option><option value="gemini">Gemini (Google)</option></select></label>
                                 <label style="display:flex; flex-direction:column; gap:3px; font-size:12px; ">API key (leave blank to keep the saved key)
-                                    <input id="anLlmKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="sk-or-..." style="padding:7px; min-width:240px;  border-radius:4px; font-size:13px;"></label>
-                                <label style="display:flex; flex-direction:column; gap:3px; font-size:12px; ">Model (openrouter.ai/models)
+                                    <input id="anLlmKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="your API key" style="padding:7px; min-width:240px;  border-radius:4px; font-size:13px;"></label>
+                                <label style="display:flex; flex-direction:column; gap:3px; font-size:12px; ">Model name
                                     <input id="anLlmModel" type="text" spellcheck="false" placeholder="provider/model-name" style="padding:7px; min-width:240px;  border-radius:4px; font-size:13px;"></label>
                                 <button id="anLlmSave" class="btn-secondary" onclick="saveLlmSettings()">Save</button>
                                 <button id="anLlmTest" class="btn-secondary" onclick="testLlm()">Test connection</button>
@@ -7301,9 +7303,19 @@ function setLlmStatus(msg, isError, id) {
     const el = document.getElementById(id || 'anLlmStatus');
     if (el) { el.textContent = msg || ''; el.style.color = isError ? '#c62828' : ''; }
 }
+const LLM_HINTS = { openrouter: 'provider/model-name', openai: 'gpt-4o-mini', anthropic: 'claude-sonnet-4-5', gemini: 'gemini-2.5-flash' };
+let llmSavedProvider = '';
+function LLM_PROVIDER_TOUCHED() { const pv = document.getElementById('anLlmProvider'); return !!pv && pv.value !== llmSavedProvider; }
+function llmProviderChanged() {
+    const p = document.getElementById('anLlmProvider').value, m = document.getElementById('anLlmModel');
+    if (m) m.placeholder = LLM_HINTS[p] || 'model name';
+}
 function showLlmSettings(d) {
-    const sum = document.getElementById('anLlmSummary');
-    if (sum) sum.textContent = `(${d.hasKey ? 'key saved' + (d.keyLast4 ? ' ending ' + d.keyLast4 : '') : 'no key'}; model: ${d.model || 'none'})`;
+    const sum = document.getElementById('anLlmSummary'), pv = document.getElementById('anLlmProvider');
+    llmSavedProvider = d.provider || llmSavedProvider;
+    if (pv && d.provider && document.activeElement !== pv) { pv.value = d.provider; llmProviderChanged(); }
+    const pl = d.providers && d.providers[d.provider] ? d.providers[d.provider].label : '';
+    if (sum) sum.textContent = `(${pl ? pl + '; ' : ''}${d.hasKey ? 'key saved' + (d.keyLast4 ? ' ending ' + d.keyLast4 : '') : 'no key'}; model: ${d.model || 'none'})`;
     const m = document.getElementById('anLlmModel');
     if (m && d.model && document.activeElement !== m) m.value = d.model;
 }
@@ -7318,10 +7330,10 @@ async function loadLlmSettings() {
 async function saveLlmSettings() {
     const btn = document.getElementById('anLlmSave'), keyEl = document.getElementById('anLlmKey');
     try {
-        const apiKey = keyEl.value.trim(), model = document.getElementById('anLlmModel').value.trim(), body = {};
+        const apiKey = keyEl.value.trim(), model = document.getElementById('anLlmModel').value.trim(), body = { provider: document.getElementById('anLlmProvider').value };
         if (apiKey) body.apiKey = apiKey;
         if (model) body.model = model;
-        if (!apiKey && !model) { setLlmStatus('Enter a model, an API key, or both.', true); return; }
+        if (!apiKey && !model && !LLM_PROVIDER_TOUCHED()) { setLlmStatus('Enter a model, an API key, or both.', true); return; }
         btn.disabled = true; setLlmStatus('Saving...');
         const r = await anPost('/api/llm/settings', body);
         if (!r.success) throw new Error(r.error || 'Save failed');

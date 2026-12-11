@@ -379,8 +379,8 @@ function register(app, { engine, pool, readPool, fail, scopeOf, methodInfo, askM
       const b = req.body || {}, mode = String(b.mode || '').toLowerCase(), question = cleanQuestion(b.question);
       if (customBadMode(mode)) throw bad(customBadMode(mode));
       const cfg = await getConfig(pool);
-      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings (OpenRouter)" first');
-      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings (OpenRouter)" first');
+      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings" first');
+      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings" first');
       let reply = '', out = null, err = null;
       for (let attempt = 0; attempt < 2 && !out; attempt++) {                 // one automatic repair if the query breaks a rule of the mode
         reply = await askModel(cfg, buildMessages(question, mode, attempt ? { reply, error: err } : null), { fetchImpl, timeoutMs: 60000, json: true, maxTokens: 1200 });
@@ -403,8 +403,8 @@ function register(app, { engine, pool, readPool, fail, scopeOf, methodInfo, askM
       const subject = cleanSubject(b.name);
       if (customBadMode(mode)) throw bad(customBadMode(mode));
       const cfg = await getConfig(pool);
-      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings (OpenRouter)" first');
-      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings (OpenRouter)" first');
+      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings" first');
+      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings" first');
       const ask = msgs => askModel(cfg, msgs, { fetchImpl, timeoutMs: 90000, json: true, maxTokens: 4000 });
       let reply = await ask(buildPlanMessages(kind, subject, mode, null)), r = checkPlan(parsePlan(reply), mode);
       if (r.bad.length) {                                                       // one automatic repair for the whole plan
@@ -427,8 +427,8 @@ function register(app, { engine, pool, readPool, fail, scopeOf, methodInfo, askM
       if (customBadMode(mode)) throw bad(customBadMode(mode));
       const messages = cleanChat(b.messages);
       const cfg = await getConfig(pool);
-      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings (OpenRouter)" first');
-      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings (OpenRouter)" first');
+      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings" first');
+      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings" first');
       const ask = msgs => askModel(cfg, msgs, { fetchImpl, timeoutMs: 60000, json: true, maxTokens: 1200 });
       if (intent === 'query') {                                                // same answer as /generate, with the conversation as context
         let reply = '', out = null, err = null;

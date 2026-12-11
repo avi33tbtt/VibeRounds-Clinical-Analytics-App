@@ -408,8 +408,8 @@ function makeWordCase(pool, opts = {}) {
   return async function wordCase(input) {
     const E = opts.evidence || require('./evidence');
     const cfg = await (opts.getConfig || E.getConfig)(pool);
-    if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings (OpenRouter)" first');
-    if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings (OpenRouter)" first');
+    if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings" first');
+    if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings" first');
     const facts = wordingFacts(input, opts.dictionary || require('./terminology'));   // age_band is deliberately not used
     const ask = (messages) => (opts.askModel || E.askModel)(cfg, messages, { fetchImpl: opts.fetch, timeoutMs: opts.timeoutMs || 60000, json: false, maxTokens: WORD.MAX_TOKENS });
     const msgs = wordingMessages(facts.events);
@@ -432,8 +432,8 @@ function register(app, pool, opts = {}) {
   // shared by the draft and the assistant: key, model, engine and the cohort's inventory
   const modelCfg = async () => {
     const cfg = await (opts.getConfig || evidence().getConfig)(pool);
-    if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings (OpenRouter)" first');
-    if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings (OpenRouter)" first');
+    if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings" first');
+    if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings" first');
     return cfg;
   };
   const engineOf = (app_) => {
@@ -507,8 +507,8 @@ function register(app, pool, opts = {}) {
       if (!(typeof rid === 'number' && Number.isSafeInteger(rid) && rid > 0)) throw bad('run_id must be a whole number: run the pattern first');
       const E = evidence();
       const cfg = await (opts.getConfig || E.getConfig)(pool);
-      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings (OpenRouter)" first');
-      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings (OpenRouter)" first');
+      if (!cfg.apiKey) throw bad('No API key saved: save one in "AI settings" first');
+      if (!cfg.model) throw bad('No model saved: save a model slug in "AI settings" first');
       let pat, run;
       try {
         pat = (await pool.query(PATTERN_SQL, [id])).rows[0];
