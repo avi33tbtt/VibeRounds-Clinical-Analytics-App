@@ -13,11 +13,11 @@
 
 ## Security (programme review `docs/SECURITY_REVIEW_S8_14.md` in the EMR repo)
 - 11: the role `reviewer` can reach almost everything, including deleting batches and batch groups, without the import password.
-- 12: the global JSON limit is 10 GB (`server.js`), enough for a signed-in user to exhaust memory.
-- 13: started on its own it listens on every network address; the stack holds it to this machine. Otherwise use a firewall or reverse proxy.
+- 12: **fixed (S8.15g5a)**: ordinary routes read at most `JSON_MAX_BYTES` (default 6 MB); the two file imports (`/api/import-fhir`, `/api/snomed/hierarchy/load`) take `IMPORT_MAX_BYTES` (default 512 MB); saved sessions keep their 100 MB cap. A signed-in user can still send 100 MB to the sessions routes.
+- 13: **fixed (S8.15g5a)**: it listens on 127.0.0.1 unless `HOST` is set (0.0.0.0 on Render). If you set `HOST` to a public address, use a firewall or reverse proxy.
 - 15: with a remote database over TLS the server certificate is not checked.
 - 16: no Content-Security-Policy or frame protection; no Host header check; pages use `innerHTML` widely.
-- 17: `Access-Control-Allow-Origin: *` on every route (cookies are not sent with it).
+- 17: **fixed (S8.15g5a)**: no CORS headers are sent; the pages are served by this app.
 - 18: the FHIR server fetch accepts private-network addresses unless `EHR_ALLOWED_HOSTS` is set.
 - 19: shares accounts, sessions and the audit log with the Case app in the stack.
 - Cohort `criteria_sql` is executed as raw SQL (existing design): do not expose this app without sign-in and the read-only role.

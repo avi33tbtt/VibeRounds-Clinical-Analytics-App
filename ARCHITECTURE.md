@@ -38,7 +38,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 ### Root
 - `.gitignore` (3 lines)
 - `about.html` (285 lines): About · Vibe Rounds
-- `index.html` (11571 lines): Vibe Rounds · Clinical analytics on FHIR data
+- `index.html` (11583 lines): Vibe Rounds · Clinical analytics on FHIR data
 - `login.html` (68 lines): Sign in · Vibe Rounds
 - `vibe-rounds-project-patterns-approach.html` (609 lines): Vibe Rounds: pattern encyclopedia, article, plan and build chunks (11 of 13 done)
 - `analytics.js` (3751 lines): analytics.js: the analytics engine and everything it registers, in one file
@@ -47,6 +47,10 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `case-file-routes.test.js` (78 lines): S3.09b: POST /api/case-file/check on the REAL server (spawned; no database needed: it starts anyway and this route never uses one).
 - `case-file-ui.js` (110 lines): Check case files, screen (S3.09c). Card in the Import data tab: choose one or more EMR case files (each a FHIR Bundle of ONE patient), see which disease modules
 - `case-file-ui.test.js` (22 lines): S3.09c: the "Check case files" card in the Import data tab and its script. The browser check (headless Chromium) is in the tracker row.
+- `cohort-specs-routes.js` (48 lines): Which analytics specs can a cohort feed? Route (S7.09c4c). GET /api/cohorts/:id/specs -> { success, result }, result as spec-cohort.js `countPopulationSpecs`
+- `cohort-specs-routes.test.js` (77 lines): S7.09c4c: GET /api/cohorts/:id/specs on the REAL server and a REAL database. PROTOTYPE. Synthetic data only.
+- `cohort-specs-ui.js` (61 lines): Measures a cohort can feed, screen (S7.09c4c). Card under "Existing Cohorts": choose a cohort, see per analytics spec how many of its patients are ready,
+- `cohort-specs-ui.test.js` (21 lines): S7.09c4c: the "Measures a cohort can feed" card and its script. The browser check (headless Chromium) is cohort-specs.check.py.
 - `disease-ckd-check.js` (25 lines)
 - `disease-e2e-check.js` (137 lines): resourceType -> [table, [[column, type, value(resource)]]]
 - `disease-module.js` (944 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
@@ -57,7 +61,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `e2e-patterns.js` (118 lines): End-to-end check of the pattern encyclopedia against a RUNNING server.
 - `emr-readonly.test.js` (103 lines): FHIR_EMR_INTEGRATION.md EMR-3 on a REAL database with REAL roles: `vibe_readonly`, made by this repo's db-readonly.sql, reads the EMR feed
 - `emr-rows.test.js` (104 lines): FHIR_EMR_INTEGRATION.md EMR-2: cohorts and disease modules on EMR-shaped rows. Starts the real server on a REAL database. PROTOTYPE. Synthetic data only.
-- `evidence.js` (2572 lines): evidence.js: everything added for the Phase 4 evidence tools, in one file (replaces llm.js, pico-parse.js, pico-templates.js, compare.js, patient-explorer.js).
+- `evidence.js` (2620 lines): evidence.js: everything added for the Phase 4 evidence tools, in one file (replaces llm.js, pico-parse.js, pico-templates.js, compare.js, patient-explorer.js).
 - `knowledge.js` (1787 lines): knowledge.js: terminology, SNOMED query builder, cohort knowledge graph and the FHIR server connector, in one file
 - `lab-ranges-d.test.js` (37 lines): Reference ranges, MAIN app, tasks D1 and D2: node --test lab-ranges-d.test.js
 - `lab-ranges.js` (411 lines): Reference ranges, shared by both VibeRounds apps (same file in MAIN and CASE). Pure functions, no database, no network.
@@ -81,7 +85,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `readonly-lock.js` (16 lines): db-readonly.sql sets default privileges, so every table the app makes later is readable by vibe_readonly. These hold secrets or one
 - `research.js` (207 lines): Research tab: AI-proposed study plans, checked by the server, run one step at a time.
 - `security.js` (1128 lines): security.js: sign-in, audit log and the read-only SQL guard, in one file (replaces sql-guard.js, auth.js, audit.js).
-- `server.js` (1583 lines): Sanitize batch ID for use as table name suffix
+- `server.js` (1578 lines): Sanitize batch ID for use as table name suffix
 - `slice-check.js` (43 lines): Which disease modules suit a patient (S3.09a, program/CONNECTOME_SLICES.md in the EMR repo). Pure: no database, no network, no clock, nothing stored or logged.
 - `slice-check.test.js` (46 lines): S3.09a: which Cohort disease modules a patient suits, on the four S1.05 Bundles; copies are byte-identical to VCC. Run: node --test slice-check.test.js
 - `spec-check.js` (77 lines): Which analytics specs can this case file (one patient) feed in the Cohort app? (S7.09c2; Marketplace encyclopedia chunk 7.3). Pure: no database, no network, no clock, not
@@ -94,13 +98,14 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (38 lines)
-- `ARCHITECTURE.md` (214 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (216 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
 - `PLAN.md` (222 lines): VibeRounds Clinical Analytics App: Implementation Plan (small chunks)
-- `README.md` (400 lines): Vibe Rounds
+- `README.md` (414 lines): Vibe Rounds
 - `case-file-spec.check.py` (55 lines)
+- `cohort-specs.check.py` (70 lines)
 - `market-ui.check.py` (73 lines)
 - `market-use.check.py` (77 lines)
 - `db-readonly.sql` (52 lines): Vibe Rounds: SELECT-only database role for every query that runs user-written SQL (cohort criteria) and all analytics.
@@ -138,6 +143,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `CASE_COHORT_PARITY.md` (88 lines): Case app and cohort app: parity of the DM2 and HTN analytics
 - `DISEASE_MODULE_DESIGN.md` (35 lines): Disease Module: Design (1 page)
 - `HOW_TO_ADD_A_DISEASE.md` (35 lines): How to add a disease
+- `KNOWN-LIMITS.md` (27 lines): Known limits (Cohort app, v0.1.0-demo candidate)
 
 ### `fixtures/emr-bundles/`
 - `pt-dm2-a.json` (228 lines)

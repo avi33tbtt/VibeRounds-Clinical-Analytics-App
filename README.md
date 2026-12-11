@@ -303,6 +303,16 @@ Open **Fetch from HAPI FHIR server**, choose how many patients (default 25, up t
 
 Anything that adds data to the database (`POST /api/import-fhir`, `/api/init-schema`, `/api/ehr/fetch`, `/api/snomed/hierarchy/load`) is locked. Set `IMPORT_PASSWORD` in `.env` (on Render: an environment variable) and restart. Without it every import is refused with HTTP 503. The browser asks for the password once per tab and sends it in the `X-Import-Password` header; 10 wrong attempts from one address lock it for 5 minutes. Reading and analytics are not affected.
 
+## Network and size settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `HOST` | `127.0.0.1` (`0.0.0.0` when `RENDER` is set) | address to listen on |
+| `JSON_MAX_BYTES` | `6mb` | largest JSON body on an ordinary route |
+| `IMPORT_MAX_BYTES` | `512mb` | largest body on `/api/import-fhir` and `/api/snomed/hierarchy/load` |
+
+No CORS headers are sent: the pages come from this app.
+
 ## Sign-in and roles
 
 The whole app is behind a login. Anonymous visitors are sent to `/login`, and every `/api/*` call without a session is answered with HTTP 401 before its body is read.

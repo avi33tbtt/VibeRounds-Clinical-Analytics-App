@@ -40,17 +40,11 @@ const safeTs = (v) => {
 const safeNum = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const safeJson = (o) => JSON.stringify(o).replace(/\\u0000/g, '');
 
-// Enable CORS for all routes
-app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, X-Import-Password');
-  next();
-});
+// S8.15g5 (finding 17): no CORS headers. The pages are served by this app (same origin), so no other site needs to read its answers.
 
 // Password lock for anything that imports data into the database. The password is IMPORT_PASSWORD (.env / Render env var).
 // Fail closed: with no IMPORT_PASSWORD set, imports are refused. It runs BEFORE the body parser, so an unauthenticated
-// request never has its (up to 10 GB) body read. The client sends it in the X-Import-Password header. The FHIR connector
+// request never has its (large) body read. The client sends it in the X-Import-Password header. The FHIR connector
 // imports through this same server over loopback, so it presents a per-process random token instead of the password.
 const crypto = require('crypto');
 const IMPORT_TOKEN = crypto.randomBytes(32).toString('hex');
@@ -87,7 +81,8 @@ app.use((req, res, next) => {
 require('./case-file-routes').limitBody(app);
 
 // Parse JSON bodies
-app.use(express.json({ limit: '10gb' })); // global parser runs first, so its limit must cover FHIR bundle imports
+// S8.15g5 (finding 12): a small limit for every route; only the file imports (IMPORT_MAX_BYTES) and saved sessions (100 MB) may be large (http-limits.js)
+app.use(require('./http-limits').jsonParser());
 
 // Step D.2c: the analytics condition dropdown is built from the data and cached per scope. Clear that cache after any
 // successful data-changing request (import, batch / group delete, cohort create/update/delete/activate, schema init).
@@ -535,8 +530,8 @@ app.delete('/api/sessions/:id', async (req, res) => {
 });
 
 // Endpoint to import FHIR data into batch-specific tables
-// Limit is 10GB per request (the client sends small chunks, so this is just headroom)
-app.post('/api/import-fhir', express.json({ limit: '10gb' }), async (req, res) => {
+// The body limit is IMPORT_MAX_BYTES (default 512 MB; the client sends small chunks), set by the global parser (http-limits.js)
+app.post('/api/import-fhir', async (req, res) => {
   console.log('Import FHIR endpoint called');
   const asked = req.body && req.body.batchId;
   if (typeof asked === 'string' && isReservedSuffix(sanitizeBatchId(asked))) return res.status(403).json(reservedBody('import'));
@@ -1560,7 +1555,7 @@ async function initializeDatabaseSchema() {
 
 // Start the HTTP server (no request timeout so long imports are not cut off)
 function startServer(cb) {
-  const srv = app.listen(port, cb);
+  const srv = app.listen(port, require('./http-limits').listenHost(), cb);   // S8.15g5 (finding 13): this machine only unless HOST is set or the app runs on Render
   srv.requestTimeout = 0;
   srv.headersTimeout = 120000;
   srv.keepAliveTimeout = 65000;
@@ -1571,13 +1566,13 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { setTimeout(() =
 
 initializeDatabaseSchema().then(() => {
   startServer(() => {
-    console.log(`Server running at http://localhost:${port}`);
+    console.log(`Server running at http://${require('./http-limits').listenHost()}:${port}`);
     
   });
 }).catch(err => {
   console.error('Failed to initialize database schema:', err);
   console.log('Server will start anyway - database initialization can be retried via the UI');
   startServer(() => {
-    console.log(`Server running at http://localhost:${port}`);
+    console.log(`Server running at http://${require('./http-limits').listenHost()}:${port}`);
   });
 });
