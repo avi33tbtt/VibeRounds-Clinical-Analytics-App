@@ -12,7 +12,7 @@
 - The AI researcher and pattern wording need an endpoint and key set by the person; not run against a real model in this programme (selftests use stand-ins). Output is not clinical advice.
 
 ## Security (programme review `docs/SECURITY_REVIEW_S8_14.md` in the EMR repo)
-- 11: the role `reviewer` can reach almost everything, including deleting batches and batch groups, without the import password.
+- 11 (fixed in S8.15g6b): imports (`/api/import-fhir`, `/api/init-schema`, `/api/ehr/fetch`, `/api/snomed/hierarchy/load`) need the permission `data:import` and deletes of batches and batch groups need `data:delete`; the role `reviewer` holds neither, so it gets 403. Cohort deletes are not covered.
 - 12: **fixed (S8.15g5a)**: ordinary routes read at most `JSON_MAX_BYTES` (default 6 MB); the two file imports (`/api/import-fhir`, `/api/snomed/hierarchy/load`) take `IMPORT_MAX_BYTES` (default 512 MB); saved sessions keep their 100 MB cap. A signed-in user can still send 100 MB to the sessions routes.
 - 13: **fixed (S8.15g5a)**: it listens on 127.0.0.1 unless `HOST` is set (0.0.0.0 on Render). If you set `HOST` to a public address, use a firewall or reverse proxy.
 - 15: fixed (S8.15g6a): the database certificate is checked; `DB_SSL_CA` adds an authority, `DB_SSL_INSECURE=true` turns the check off. Not tried against a remote database.

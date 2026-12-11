@@ -205,7 +205,10 @@ const DEFAULT_ROLE = 'admin';
 const ROUTE_PERMISSIONS = [
   ['*', /^\/api\/audit(\/|$)/, 'audit:read'],          // the audit log: admin only today (admin has '*')
   ['POST', /^\/api\/patterns\/[^/]+\/(status|certainty)$/, 'patterns:review'],   // pattern review: reviewer or admin (patterns.js checks again)
-  ['*', /^\/api\/market(\/|$)/, 'market:admin']                                    // S3.11b: listing, syncing, installing from the Marketplace: admin only (admin has '*')
+  ['*', /^\/api\/market(\/|$)/, 'market:admin'],                                   // S3.11b: listing, syncing, installing from the Marketplace: admin only (admin has '*')
+  // S8.15g6b (security finding 11): imports and deletes of data need their own permissions, which `reviewer` does not hold.
+  ['POST', /^\/api\/(import-fhir|init-schema|ehr\/fetch|snomed\/hierarchy\/load)$/, 'data:import'],   // same four routes the import password gate covers in server.js
+  ['DELETE', /^\/api\/(batches|batch-groups)\/[^/]+$/, 'data:delete']
 ];
 
 function can(user, permission) {
@@ -492,6 +495,10 @@ module.exports.selftest = () => {
     assert.strictEqual(requiredPermission('POST', '/api/patterns/p_one/run'), 'app:access'); assert.strictEqual(requiredPermission('PUT', '/api/patterns/p_one'), 'app:access');
     assert.ok(can({ role: 'reviewer' }, 'app:access') && can({ role: 'reviewer' }, 'patterns:review') && !can({ role: 'reviewer' }, 'audit:read'));
     assert.strictEqual(requiredPermission('GET', '/api/audit'), 'audit:read');
+    // S8.15g6b: imports and batch deletes need their own permission; a reviewer does not hold them, an admin does
+    for (const [m, p] of [['POST', '/api/import-fhir'], ['POST', '/api/init-schema'], ['POST', '/api/ehr/fetch'], ['POST', '/api/snomed/hierarchy/load']]) { assert.strictEqual(requiredPermission(m, p), 'data:import'); assert.ok(can({ role: 'admin' }, 'data:import') && !can({ role: 'reviewer' }, 'data:import')); }
+    for (const p of ['/api/batches/b1', '/api/batch-groups/base']) { assert.strictEqual(requiredPermission('DELETE', p), 'data:delete'); assert.ok(can({ role: 'admin' }, 'data:delete') && !can({ role: 'reviewer' }, 'data:delete')); }
+    assert.strictEqual(requiredPermission('GET', '/api/batches'), 'app:access'); assert.strictEqual(requiredPermission('DELETE', '/api/cohorts/c1'), 'app:access');
     assert.strictEqual(requiredPermission('GET', '/api/market/items'), 'market:admin'); assert.strictEqual(requiredPermission('POST', '/api/market/install'), 'market:admin'); assert.ok(can({ role: 'admin' }, 'market:admin') && !can({ role: 'reviewer' }, 'market:admin'));   // S3.11b
     let clock = 0; const th = makeThrottle({ max: 3, windowMs: 1000, now: () => clock });
     th.fail('k'); th.fail('k'); assert.ok(!th.blocked('k')); th.fail('k'); assert.ok(th.blocked('k')); clock = 2000; assert.ok(!th.blocked('k'));
@@ -1031,6 +1038,8 @@ module.exports.selftest = () => {
     app.use(express.json());
     app.post('/api/import-fhir', (req, res) => res.json({ success: true }));
     app.delete('/api/cohorts/:id', (req, res) => res.json({ success: true }));
+    app.delete('/api/batches/:id', (req, res) => res.json({ success: true }));
+    app.delete('/api/batch-groups/:id', (req, res) => res.json({ success: true }));
     app.get('/api/explorer/patient', (req, res) => res.json({ success: true }));
     app.get('/api/ping', (req, res) => res.json({ success: true }));
     app.post('/api/brand-new-write', (req, res) => res.json({ success: true }));
@@ -1104,6 +1113,15 @@ module.exports.selftest = () => {
       users[0].role = 'reviewer';
       r = await call('POST', '/api/patterns/p_one/status', { cookie, body: {} }); assert.strictEqual(r.status, 200, 'a reviewer may review');
       r = await call('GET', '/api/audit', { cookie }); assert.strictEqual(r.status, 403, 'a reviewer may not read the audit log');
+      // S8.15g6b: a reviewer gets 403 on batch deletes and imports (and the refusal is recorded), an admin does not
+      r = await call('DELETE', '/api/batches/b1', { cookie }); assert.strictEqual(r.status, 403, 'reviewer: batch delete refused');
+      r = await call('DELETE', '/api/batch-groups/base', { cookie }); assert.strictEqual(r.status, 403, 'reviewer: batch group delete refused');
+      r = await call('POST', '/api/import-fhir', { cookie, body: { batchId: 'b1', bundle: { entry: [] } } }); assert.strictEqual(r.status, 403, 'reviewer: import refused');
+      r = await call('DELETE', '/api/cohorts/c1', { cookie }); assert.strictEqual(r.status, 200, 'reviewer: other routes unchanged');
+      users[0].role = 'admin';
+      r = await call('DELETE', '/api/batches/b1', { cookie }); assert.strictEqual(r.status, 200, 'admin: batch delete allowed');
+      r = await call('DELETE', '/api/batch-groups/base', { cookie }); assert.strictEqual(r.status, 200, 'admin: batch group delete allowed');
+      r = await call('POST', '/api/import-fhir', { cookie, body: { batchId: 'b1', bundle: { entry: [] } } }); assert.strictEqual(r.status, 200, 'admin: import allowed');
       users[0].role = 'viewer';
       r = await call('POST', '/api/patterns/p_one/status', { cookie, body: {} }); assert.strictEqual(r.status, 403);
       users[0].role = 'admin';
