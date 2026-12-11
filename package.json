@@ -16,10 +16,10 @@
     "test:emr-rows": "node --test emr-rows.test.js",
     "test:reserved": "node --test batch-reserved.test.js",
     "test:ranges": "node --test lab-ranges.test.js lab-ranges-d.test.js",
-    "test:slices": "node --test slice-check.test.js case-file-routes.test.js case-file-ui.test.js spec-check.test.js",
+    "test:slices": "node --test slice-check.test.js case-file-routes.test.js case-file-ui.test.js spec-check.test.js spec-count.test.js",
     "test:market": "node --test market-install.test.js market-routes.test.js market-ui.test.js market-use.test.js",
     "test:market-copy": "node --test market-copy.test.js",
-    "test:specs": "node --test spec-check.test.js"
+    "test:specs": "node --test spec-check.test.js spec-count.test.js"
   },
   "engines": {
     "node": ">=18"

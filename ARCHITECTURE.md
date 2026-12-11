@@ -29,7 +29,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `case-file-ui.js` (Import data tab card), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js`, `case-file-ui.test.js`; the same route and card also answer which analytics specs the files can feed (S7.09c3): `spec-check.js`, `case-file-spec.check.py` (browser check) |
 | what the Marketplace offers and what an admin installed (S3.11) | `market-install.js` (verified offer list of disease modules, install record with who and when, pinned copies, tampered file refused), `market-routes.js` (admin routes `/api/market/*`, permission `market:admin`, audit `market.*` in `security.js`), `market-active.js` (where the installs live, which modules are on), `disease-module.js` `startup` (installed modules read once at server start, S3.11c2b), `market-use.test.js`, `market-use.check.py` (browser check across restarts), `market-ui.js` (Import data tab card, S3.11c1), `market-ui.test.js`, `market-ui.check.py` (browser check), `connectome/marketplace/` (VCC reader and sync copies, never edit), `market-install.test.js`, `market-routes.test.js` (`npm run test:market`) |
 | the Marketplace analytics-spec reader copy (S7.09c1) | `market-copy/` (byte copies from Marketplace, never edit; `PROVENANCE.json`), `market-copy-sync.js` (`node market-copy-sync.js <clone>`, `--check <clone>`), `market-copy.test.js` (`npm run test:market-copy`) |
-| which analytics specs a case file can feed (S7.09c2) | `spec-check.js` (pure: ready, partial, missing, refused per spec for the Cohort app), `spec-check.test.js` (`npm run test:specs`) |
+| which analytics specs a case file can feed (S7.09c2) | `spec-check.js` (pure: ready, partial, missing, refused per spec for the Cohort app; `countSpecs` counts them over many patients, S7.09c4a), `spec-check.test.js`, `spec-count.test.js` (`npm run test:specs`) |
 
 ## File map (generated)
 
@@ -84,19 +84,20 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `server.js` (1580 lines): Sanitize batch ID for use as table name suffix
 - `slice-check.js` (43 lines): Which disease modules suit a patient (S3.09a, program/CONNECTOME_SLICES.md in the EMR repo). Pure: no database, no network, no clock, nothing stored or logged.
 - `slice-check.test.js` (46 lines): S3.09a: which Cohort disease modules a patient suits, on the four S1.05 Bundles; copies are byte-identical to VCC. Run: node --test slice-check.test.js
-- `spec-check.js` (56 lines): Which analytics specs can this case file (one patient) feed in the Cohort app? (S7.09c2; Marketplace encyclopedia chunk 7.3). Pure: no database, no network, no clock, not
+- `spec-check.js` (77 lines): Which analytics specs can this case file (one patient) feed in the Cohort app? (S7.09c2; Marketplace encyclopedia chunk 7.3). Pure: no database, no network, no clock, not
 - `spec-check.test.js` (68 lines): S7.09c2: which analytics specs a case file can feed in the Cohort app. PROTOTYPE. Synthetic data only. Not for clinical use.
 - `synthetic-disease.js` (293 lines): Synthetic data for the disease modules (disease-modules/*.json), added on top of what synthetic.js already generates.
 - `synthetic.js` (740 lines): Synthetic FHIR R4 data generator for Vibe Rounds.
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (36 lines)
-- `ARCHITECTURE.md` (210 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (212 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
 - `PLAN.md` (222 lines): VibeRounds Clinical Analytics App: Implementation Plan (small chunks)
 - `README.md` (400 lines): Vibe Rounds
+- `case-file-spec.check.py` (55 lines)
 - `market-ui.check.py` (73 lines)
 - `market-use.check.py` (77 lines)
 - `db-readonly.sql` (52 lines): Vibe Rounds: SELECT-only database role for every query that runs user-written SQL (cohort criteria) and all analytics.

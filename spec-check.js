@@ -1,5 +1,6 @@
 'use strict';
 // Which analytics specs can this case file (one patient) feed in the Cohort app? (S7.09c2; Marketplace encyclopedia chunk 7.3). Pure: no database, no network, no clock, nothing stored or logged from the file.
+//   countSpecs(patients, { demo, specs }) counts the states over many patients (S7.09c4a); checkItems(items, opts) is one patient from items.
 //   checkSpecs(bundle, { demo, specs }) -> { format, demo, status, specs: [{ id, version, name, status, draft, measure, state, inputs, reason?, problems? }], counts }
 // One FHIR Bundle in (one patient; extractBundle throws an error with a `code` for anything else, as in slice-check.js). For each spec for the Cohort app:
 //   state "ready"    the measure and every group-by input are in the file
@@ -33,10 +34,10 @@ function codesOf(items, needsValue) {
   return out;
 }
 
-function checkSpecs(bundle, opts = {}) {
+// One patient's items ({ type, value, concepts: ['system|code'] }, as extractBundle gives them) -> the same answer as checkSpecs. No Bundle needed (S7.09c4a).
+function checkItems(items, opts = {}) {
   const demo = opts.demo === true;
   const { elements, specs: shipped } = known();
-  const items = extractBundle(bundle).items;
   const list = [];
   for (const spec of opts.specs || shipped) {
     const r = readSpec(spec, elements, { app: 'cohort' });
@@ -53,4 +54,24 @@ function checkSpecs(bundle, opts = {}) {
   return { format: FORMAT, demo, status: list.length ? 'checked' : 'no-specs', specs: list, counts };
 }
 
-module.exports = { FORMAT, checkSpecs };
+function checkSpecs(bundle, opts = {}) { return checkItems(extractBundle(bundle).items, opts); }
+
+// Many patients (S7.09c4a): `patients` is a list of item lists, one per patient. Counts per spec how many patients are ready, partial, missing; refused is a
+// property of the spec, so it counts every patient. Nothing about a patient is kept: only counts come out. Same rules as checkItems for each patient.
+//   countSpecs(patients, { demo, specs }) -> { format, demo, status, patients, specs: [{ id, version, name, status, draft, measure, counts: { ready, partial, missing, refused }, reason?, problems? }] }
+const COUNT_FORMAT = 'cohort-spec-count/1';
+function countSpecs(patients, opts = {}) {
+  const demo = opts.demo === true, by = new Map();
+  for (const items of patients) {
+    for (const s of checkItems(items, opts).specs) {
+      const e = by.get(s.id) || { id: s.id, version: s.version, name: s.name, status: s.status, draft: s.draft, measure: s.measure, counts: { ready: 0, partial: 0, missing: 0, refused: 0 },
+        ...(s.state === 'refused' ? { reason: s.reason, problems: s.problems } : {}) };
+      e.counts[s.state]++; by.set(s.id, e);
+    }
+  }
+  if (!patients.length) for (const s of checkItems([], opts).specs) by.set(s.id, { id: s.id, version: s.version, name: s.name, status: s.status, draft: s.draft, measure: s.measure, counts: { ready: 0, partial: 0, missing: 0, refused: 0 } });
+  const specs = [...by.values()].sort((a, b) => b.counts.ready - a.counts.ready || b.counts.partial - a.counts.partial || (a.id < b.id ? -1 : 1));
+  return { format: COUNT_FORMAT, demo, status: specs.length ? 'counted' : 'no-specs', patients: patients.length, specs };
+}
+
+module.exports = { FORMAT, COUNT_FORMAT, checkSpecs, checkItems, countSpecs };
