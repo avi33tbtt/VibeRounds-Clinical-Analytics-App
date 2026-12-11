@@ -15,8 +15,8 @@
 - 11: the role `reviewer` can reach almost everything, including deleting batches and batch groups, without the import password.
 - 12: **fixed (S8.15g5a)**: ordinary routes read at most `JSON_MAX_BYTES` (default 6 MB); the two file imports (`/api/import-fhir`, `/api/snomed/hierarchy/load`) take `IMPORT_MAX_BYTES` (default 512 MB); saved sessions keep their 100 MB cap. A signed-in user can still send 100 MB to the sessions routes.
 - 13: **fixed (S8.15g5a)**: it listens on 127.0.0.1 unless `HOST` is set (0.0.0.0 on Render). If you set `HOST` to a public address, use a firewall or reverse proxy.
-- 15: with a remote database over TLS the server certificate is not checked.
-- 16: no Content-Security-Policy or frame protection; no Host header check; pages use `innerHTML` widely.
+- 15: fixed (S8.15g6a): the database certificate is checked; `DB_SSL_CA` adds an authority, `DB_SSL_INSECURE=true` turns the check off. Not tried against a remote database.
+- 16: partly fixed (S8.15g6a): CSP, frame protection, Host check (`COHORT_ALLOWED_HOSTS`, needed when the app is reached by another name). The policy allows inline script and style, and pages use `innerHTML` widely.
 - 17: **fixed (S8.15g5a)**: no CORS headers are sent; the pages are served by this app.
 - 18: **fixed (S8.15g5b)**: before every request to a FHIR or token address (and at each redirect, at most 3, followed by hand) the name is resolved, and a name that leads to a private, loopback, link-local, shared or reserved address is refused. A host in `EHR_ALLOWED_HOSTS` is trusted as given, and a loopback name typed by the person is still allowed. DNS may change between the check and the request. Not tried against a real FHIR server.
 - 19: shares accounts, sessions and the audit log with the Case app in the stack.

@@ -5,8 +5,11 @@ const { from: copyFrom } = require('pg-copy-streams');
 const { pipeline } = require('stream/promises');
 const { Readable } = require('stream');
 const sqlGuard = require('./security').sqlGuard;
+const { sslOption } = require('./db-ssl');   // S8.15g6a (finding 15)
+if (String(process.env.DB_SSL_INSECURE).toLowerCase() === 'true') console.warn('DB_SSL_INSECURE=true: the database certificate is NOT checked.');
 const POP = require('./population');   // canonical population keys (batch:<suffix> / group:<base>) shared with analytics
 const app = express();
+app.use(require('./http-headers').securityHeaders());   // S8.15g6a (finding 16): mounted first
 const port = parseInt(process.env.PORT || '3001', 10); // Render sets PORT
 console.log('Server.js loaded');
 
@@ -101,14 +104,14 @@ const dbUrl = process.env.DATABASE_URL;
 const useSsl = process.env.DB_SSL === 'true' || (process.env.DB_SSL !== 'false' && !!dbUrl && /\.render\.com/.test(dbUrl));
 const pool = new Pool(dbUrl ? {
   connectionString: dbUrl,
-  ssl: useSsl ? { rejectUnauthorized: false } : false,
+  ssl: sslOption(process.env, useSsl),
 } : {
   user: process.env.DB_USER || 'user',
   host: process.env.DB_HOST || 'localhost',
   database: process.env.DB_NAME || 'testdb',
   password: process.env.DB_PASSWORD || 'password',
   port: parseInt(process.env.DB_PORT || '5433', 10),
-  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+  ssl: sslOption(process.env, process.env.DB_SSL === 'true'),
 });
 
 // Log the target without the password
@@ -123,9 +126,9 @@ console.log(dbUrl
 // bookkeeping, sign-in and the audit log. Set DATABASE_READONLY_URL (or DB_RO_USER + DB_RO_PASSWORD) and REQUIRE_READONLY=true.
 const roUrl = process.env.DATABASE_READONLY_URL;
 const roSsl = process.env.DB_SSL === 'true' || (process.env.DB_SSL !== 'false' && !!roUrl && /\.render\.com/.test(roUrl));
-const readPool = roUrl ? new Pool({ connectionString: roUrl, ssl: roSsl ? { rejectUnauthorized: false } : false, statement_timeout: 120000 })
+const readPool = roUrl ? new Pool({ connectionString: roUrl, ssl: sslOption(process.env, roSsl), statement_timeout: 120000 })
   : process.env.DB_RO_USER ? new Pool({ user: process.env.DB_RO_USER, password: process.env.DB_RO_PASSWORD || '', host: process.env.DB_HOST || 'localhost',
-      database: process.env.DB_NAME || 'testdb', port: parseInt(process.env.DB_PORT || '5433', 10), ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false, statement_timeout: 120000 })
+      database: process.env.DB_NAME || 'testdb', port: parseInt(process.env.DB_PORT || '5433', 10), ssl: sslOption(process.env, process.env.DB_SSL === 'true'), statement_timeout: 120000 })
   : pool;
 const hasReadOnlyPool = readPool !== pool;
 if (hasReadOnlyPool) readPool.on('error', e => console.error('Read-only pool error:', e.message));

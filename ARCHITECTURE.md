@@ -51,6 +51,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `cohort-specs-routes.test.js` (77 lines): S7.09c4c: GET /api/cohorts/:id/specs on the REAL server and a REAL database. PROTOTYPE. Synthetic data only.
 - `cohort-specs-ui.js` (61 lines): Measures a cohort can feed, screen (S7.09c4c). Card under "Existing Cohorts": choose a cohort, see per analytics spec how many of its patients are ready,
 - `cohort-specs-ui.test.js` (21 lines): S7.09c4c: the "Measures a cohort can feed" card and its script. The browser check (headless Chromium) is cohort-specs.check.py.
+- `db-ssl.js` (17 lines): Database TLS options (S8.15g6a, security finding 15). PROTOTYPE. Synthetic data only. Not for clinical use.
 - `disease-ckd-check.js` (25 lines)
 - `disease-e2e-check.js` (137 lines): resourceType -> [table, [[column, type, value(resource)]]]
 - `disease-module.js` (944 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
@@ -59,9 +60,12 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `diseases.js` (1815 lines): Vibe Rounds: disease profiles (plan chunk 0.1). Pure functions, no database, no network.
 - `e2e-cohort-binding.js` (76 lines): End-to-end check of cohort <-> population binding against a RUNNING server (default http://localhost:3055) with
 - `e2e-patterns.js` (118 lines): End-to-end check of the pattern encyclopedia against a RUNNING server.
+- `ehr-private-address.test.js` (58 lines): S8.15g5b (finding 18): the FHIR fetch refuses names that lead to a private network. No database; DNS is faked.
 - `emr-readonly.test.js` (103 lines): FHIR_EMR_INTEGRATION.md EMR-3 on a REAL database with REAL roles: `vibe_readonly`, made by this repo's db-readonly.sql, reads the EMR feed
 - `emr-rows.test.js` (104 lines): FHIR_EMR_INTEGRATION.md EMR-2: cohorts and disease modules on EMR-shaped rows. Starts the real server on a REAL database. PROTOTYPE. Synthetic data only.
 - `evidence.js` (2620 lines): evidence.js: everything added for the Phase 4 evidence tools, in one file (replaces llm.js, pico-parse.js, pico-templates.js, compare.js, patient-explorer.js).
+- `http-headers.js` (31 lines): Response headers and Host check (S8.15g6a, security finding 16). PROTOTYPE. Synthetic data only. Not for clinical use.
+- `http-headers.test.js` (36 lines): S8.15g6a: security findings 15 and 16. The last test starts the real server.js without a database.
 - `http-limits.js` (23 lines): Request size limits and listen address (S8.15g5, security findings 12 and 13). PROTOTYPE. Synthetic data only. Not for clinical use.
 - `http-limits.test.js` (67 lines): S8.15g5 (findings 12, 13, 17): body limits, listen address, no CORS. Needs no database.
 - `knowledge.js` (1828 lines): knowledge.js: terminology, SNOMED query builder, cohort knowledge graph and the FHIR server connector, in one file
@@ -87,7 +91,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `readonly-lock.js` (16 lines): db-readonly.sql sets default privileges, so every table the app makes later is readable by vibe_readonly. These hold secrets or one
 - `research.js` (207 lines): Research tab: AI-proposed study plans, checked by the server, run one step at a time.
 - `security.js` (1128 lines): security.js: sign-in, audit log and the read-only SQL guard, in one file (replaces sql-guard.js, auth.js, audit.js).
-- `server.js` (1578 lines): Sanitize batch ID for use as table name suffix
+- `server.js` (1581 lines): Sanitize batch ID for use as table name suffix
 - `slice-check.js` (43 lines): Which disease modules suit a patient (S3.09a, program/CONNECTOME_SLICES.md in the EMR repo). Pure: no database, no network, no clock, nothing stored or logged.
 - `slice-check.test.js` (46 lines): S3.09a: which Cohort disease modules a patient suits, on the four S1.05 Bundles; copies are byte-identical to VCC. Run: node --test slice-check.test.js
 - `spec-check.js` (77 lines): Which analytics specs can this case file (one patient) feed in the Cohort app? (S7.09c2; Marketplace encyclopedia chunk 7.3). Pure: no database, no network, no clock, not
@@ -100,7 +104,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (38 lines)
-- `ARCHITECTURE.md` (222 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (225 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
