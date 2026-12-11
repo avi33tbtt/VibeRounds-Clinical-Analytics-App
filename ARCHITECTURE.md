@@ -62,7 +62,9 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `emr-readonly.test.js` (103 lines): FHIR_EMR_INTEGRATION.md EMR-3 on a REAL database with REAL roles: `vibe_readonly`, made by this repo's db-readonly.sql, reads the EMR feed
 - `emr-rows.test.js` (104 lines): FHIR_EMR_INTEGRATION.md EMR-2: cohorts and disease modules on EMR-shaped rows. Starts the real server on a REAL database. PROTOTYPE. Synthetic data only.
 - `evidence.js` (2620 lines): evidence.js: everything added for the Phase 4 evidence tools, in one file (replaces llm.js, pico-parse.js, pico-templates.js, compare.js, patient-explorer.js).
-- `knowledge.js` (1787 lines): knowledge.js: terminology, SNOMED query builder, cohort knowledge graph and the FHIR server connector, in one file
+- `http-limits.js` (23 lines): Request size limits and listen address (S8.15g5, security findings 12 and 13). PROTOTYPE. Synthetic data only. Not for clinical use.
+- `http-limits.test.js` (67 lines): S8.15g5 (findings 12, 13, 17): body limits, listen address, no CORS. Needs no database.
+- `knowledge.js` (1828 lines): knowledge.js: terminology, SNOMED query builder, cohort knowledge graph and the FHIR server connector, in one file
 - `lab-ranges-d.test.js` (37 lines): Reference ranges, MAIN app, tasks D1 and D2: node --test lab-ranges-d.test.js
 - `lab-ranges.js` (411 lines): Reference ranges, shared by both VibeRounds apps (same file in MAIN and CASE). Pure functions, no database, no network.
 - `lab-ranges.test.js` (65 lines): Reference ranges, MAIN app: node --test lab-ranges.test.js
@@ -98,7 +100,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (38 lines)
-- `ARCHITECTURE.md` (216 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (222 lines): Cohort analytics app architecture
 - `CHANGES.md` (168 lines): Changes: Chunk 1 (remove disease module)
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo

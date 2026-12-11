@@ -1054,6 +1054,8 @@ const module = { exports: {} };
 // Self-test (mock servers, no network): node knowledge.js --selftest
 
 const crypto = require('crypto');
+const net = require('net');
+const dns = require('dns');
 
 const DEFAULT_BASE = String(process.env.EHR_BASE_URL || 'https://hapi.fhir.org/baseR4').replace(/\/+$/, '');
 const ALLOW_HTTP = process.env.EHR_ALLOW_HTTP === '1';
@@ -1105,6 +1107,35 @@ function guardUrl(raw, what = 'URL') {
   return u;
 }
 
+// S8.15g4c (finding 18): a name must not lead to a private network. guardUrl above checks the text of the address; these check where the
+// name really points, before every request (and again at each redirect). A host named in EHR_ALLOWED_HOSTS is trusted as given, and a
+// loopback name or number typed by the person (a FHIR server on this machine) stays allowed as before; any other name that resolves to
+// loopback, a private, link-local, shared (100.64/10), multicast or reserved address is refused. DNS can change between the check and the
+// request; the window is short, and EHR_ALLOWED_HOSTS closes it for a known server.
+function isPrivateAddress(ip) {
+  let a = String(ip).toLowerCase().replace(/^\[|\]$/g, '');
+  const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a) || /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a);
+  if (m) a = m[2] ? [parseInt(m[1], 16) >> 8, parseInt(m[1], 16) & 255, parseInt(m[2], 16) >> 8, parseInt(m[2], 16) & 255].join('.') : m[1];
+  if (net.isIPv4(a)) {
+    const [p, q] = a.split('.').map(Number);
+    return p === 0 || p === 10 || p === 127 || p >= 224 || (p === 100 && q >= 64 && q <= 127) || (p === 169 && q === 254) || (p === 172 && q >= 16 && q <= 31)
+      || (p === 192 && q === 168) || (p === 192 && q === 0 && a.startsWith('192.0.0.')) || (p === 198 && (q === 18 || q === 19));
+  }
+  if (net.isIPv6(a)) return a === '::' || a === '::1' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || /^ff/.test(a);
+  return true;   // not an address at all: refuse
+}
+async function guardResolved(u, what = 'URL', { lookup = dns.promises.lookup, allowed = ALLOWED_HOSTS } = {}) {
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (allowed.includes(host) || host === 'localhost' || host === '127.0.0.1' || host === '::1') return u;
+  const blocked = () => httpErr(400, `${what} points to a private-network address (add the host to EHR_ALLOWED_HOSTS to allow a trusted server)`);
+  if (net.isIP(host)) { if (isPrivateAddress(host)) throw blocked(); return u; }
+  let found;
+  try { found = await lookup(host, { all: true }); } catch (e) { throw httpErr(502, `${what}: the host name ${host} could not be resolved`); }
+  if (!found.length || found.some(x => isPrivateAddress(x.address))) throw blocked();
+  return u;
+}
+const checkOut = async (raw, what) => guardResolved(guardUrl(raw, what), what);
+
 // ---- auth ---------------------------------------------------------------------------------------------------
 function normalizeAuth(a) {
   a = a || {};
@@ -1149,7 +1180,7 @@ function makeClient(raw) {
   let tok = null, tokExp = 0, pending = null, tokenUrl = auth.tokenUrl;
 
   async function discoverTokenUrl(signal) {
-    const plain = async p => { const r = await fetch(`${base}${p}`, { headers: { Accept: 'application/json' }, signal }); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
+    const plain = async p => { await guardResolved(baseUrl, 'Server URL'); const r = await fetch(`${base}${p}`, { headers: { Accept: 'application/json' }, signal, redirect: 'error' }); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
     try { const j = await plain('/.well-known/smart-configuration'); if (j.token_endpoint) return j.token_endpoint; } catch (e) { /* try the capability statement */ }
     try {
       const cs = await plain('/metadata?_summary=true');
@@ -1163,7 +1194,7 @@ function makeClient(raw) {
 
   async function requestToken(signal) {
     if (!tokenUrl) tokenUrl = await discoverTokenUrl(signal);
-    guardUrl(tokenUrl, 'Token URL');
+    await checkOut(tokenUrl, 'Token URL');
     const body = new URLSearchParams({ grant_type: 'client_credentials' }), headers = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
     if (auth.scope) body.set('scope', auth.scope);
     if (auth.type === 'private_key_jwt') {
@@ -1171,7 +1202,7 @@ function makeClient(raw) {
       body.set('client_assertion', signJwt({ clientId: auth.clientId, tokenUrl, privateKey: auth.privateKey, kid: auth.kid, alg: auth.alg }));
     } else if (auth.clientAuth === 'post') { body.set('client_id', auth.clientId); body.set('client_secret', auth.clientSecret); }
     else headers.Authorization = 'Basic ' + Buffer.from(`${encodeURIComponent(auth.clientId)}:${encodeURIComponent(auth.clientSecret)}`).toString('base64');
-    const r = await fetch(tokenUrl, { method: 'POST', headers, body: body.toString(), signal });
+    const r = await fetch(tokenUrl, { method: 'POST', headers, body: body.toString(), signal, redirect: 'error' });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.access_token) throw httpErr(401, `Token request failed (${r.status}): ${j.error_description || j.error || 'no access_token in the answer'}`);
     tok = j.access_token; tokExp = Date.now() + (Number(j.expires_in) || 300) * 1000;
@@ -1192,13 +1223,23 @@ function makeClient(raw) {
 
   // GET (or other) with retry on 429 / 5xx and one token refresh on 401. Credentials are only sent to the configured server.
   async function request(url, { signal, accept = 'application/fhir+json', method = 'GET', headers: extra = {}, auth: useAuth } = {}) {
-    const u = guardUrl(url, 'URL'), sendAuth = useAuth !== false && u.origin === origin;
+    const u = await checkOut(url, 'URL'), sendAuth = useAuth !== false && u.origin === origin;
     let refreshed = false, force = false;
     for (let attempt = 0; attempt < 5; attempt++) {
       if (signal && signal.aborted) throw httpErr(499, 'Cancelled');
       const h = Object.assign({ Accept: accept }, extra, sendAuth ? await authHeaders(force, signal) : {});
       force = false;
-      const r = await fetch(url, { method, headers: h, signal });
+      // S8.15g4c: redirects are followed by hand, at most 3, each one checked again; credentials go only to the configured server's own origin
+      let r = null, cur = url;
+      for (let hop = 0; hop <= 3; hop++) {
+        const cu = hop ? await checkOut(cur, 'Redirect') : u;
+        r = await fetch(cur, { method, headers: cu.origin === origin ? h : { Accept: accept }, signal, redirect: 'manual' });
+        const loc = r.status >= 300 && r.status < 400 && r.headers.get('location');
+        if (!loc) break;
+        if (r.body) await r.body.cancel().catch(() => {});
+        if (hop === 3) throw httpErr(502, `Too many redirects from ${url.replace(/\?.*/, '')}`);
+        try { cur = new URL(loc, cur).href; } catch (e) { throw httpErr(502, 'The server sent a bad redirect address'); }
+      }
       if (r.ok) return r;
       const drop = () => r.body && r.body.cancel().catch(() => {});
       if (r.status === 401 && needsToken && sendAuth && !refreshed) { refreshed = true; force = true; await drop(); continue; }
@@ -1463,7 +1504,7 @@ function register(app, pool, { port, importToken }) {
 }
 
 module.exports = register;
-module.exports.pure = { inlineMedications, sameServer, runJob, newJob, makeClient, normalizeAuth, normalizeSource, buildQueries, signJwt, guardUrl, RESOURCES, DEFAULT_Q, STRICT_Q };
+module.exports.pure = { inlineMedications, sameServer, runJob, newJob, makeClient, normalizeAuth, normalizeSource, buildQueries, signJwt, guardUrl, guardResolved, isPrivateAddress, RESOURCES, DEFAULT_Q, STRICT_Q };
 
 // ---- self-test (mock FHIR servers + token endpoint + import endpoint) -------------------------------------------
 module.exports.selftest = () => {

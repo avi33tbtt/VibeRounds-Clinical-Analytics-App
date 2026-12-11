@@ -18,7 +18,7 @@
 - 15: with a remote database over TLS the server certificate is not checked.
 - 16: no Content-Security-Policy or frame protection; no Host header check; pages use `innerHTML` widely.
 - 17: **fixed (S8.15g5a)**: no CORS headers are sent; the pages are served by this app.
-- 18: the FHIR server fetch accepts private-network addresses unless `EHR_ALLOWED_HOSTS` is set.
+- 18: **fixed (S8.15g5b)**: before every request to a FHIR or token address (and at each redirect, at most 3, followed by hand) the name is resolved, and a name that leads to a private, loopback, link-local, shared or reserved address is refused. A host in `EHR_ALLOWED_HOSTS` is trusted as given, and a loopback name typed by the person is still allowed. DNS may change between the check and the request. Not tried against a real FHIR server.
 - 19: shares accounts, sessions and the audit log with the Case app in the stack.
 - Cohort `criteria_sql` is executed as raw SQL (existing design): do not expose this app without sign-in and the read-only role.
 - The owner decides in S8.15g which findings are fixed before the tags.
