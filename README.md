@@ -1,5 +1,9 @@
 # Vibe Rounds
 
+> **PROTOTYPE. Synthetic or de-identified, ethically approved and legally permitted data only. Not for clinical use.** Read [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md) before relying on anything. In the VibeRounds stack this app reads the EMR's de-identified feed tables, and can install extra disease modules from the Marketplace. Programme tracker and stack security review: the EMR repo (`program/TRACKER.md`, `docs/SECURITY_REVIEW_S8_14.md`).
+
+Quick check: `npm install`, then `npm test` (no database needed, about 10 seconds). Run: `npm start`.
+
 One README for the whole project (it replaces README_FEATURES.md, README_ANALYTICS.md and README_CLINICAL_ANALYTICS.md).
 
 ## Files
