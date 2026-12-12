@@ -38,7 +38,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 ### Root
 - `.gitignore` (3 lines)
 - `about.html` (285 lines): About · Vibe Rounds
-- `index.html` (11910 lines): Vibe Rounds · Clinical analytics on FHIR data
+- `index.html` (11911 lines): Vibe Rounds · Clinical analytics on FHIR data
 - `login.html` (68 lines): Sign in · Vibe Rounds
 - `vibe-rounds-project-patterns-approach.html` (608 lines): Vibe Rounds: pattern encyclopedia, article, plan and build chunks (11 of 13 done)
 - `analytics.js` (3759 lines): analytics.js: the analytics engine and everything it registers, in one file
@@ -54,7 +54,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `db-ssl.js` (17 lines): Database TLS options (S8.15g6a, security finding 15). PROTOTYPE. Synthetic data only. Not for clinical use.
 - `disease-ckd-check.js` (25 lines)
 - `disease-e2e-check.js` (138 lines): resourceType -> [table, [[column, type, value(resource)]]]
-- `disease-module.js` (1049 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
+- `disease-module.js` (1055 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
 - `disease-parity-check.js` (135 lines)
 - `disease-sql-check.js` (438 lines)
 - `disease-v1-check.js` (36 lines)
@@ -107,7 +107,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (39 lines)
-- `ARCHITECTURE.md` (270 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (271 lines): Cohort analytics app architecture
 - `CHANGES.md` (204 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
@@ -115,6 +115,8 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `README.md` (423 lines): Vibe Rounds
 - `case-file-spec.check.py` (55 lines)
 - `cohort-specs.check.py` (70 lines)
+- `copd-dashboard.check.py` (96 lines)
+- `hf-dashboard.check.py` (96 lines)
 - `market-ui.check.py` (78 lines)
 - `market-use.check.py` (90 lines)
 - `db-readonly.sql` (52 lines): Vibe Rounds: SELECT-only database role for every query that runs user-written SQL (cohort criteria) and all analytics.
