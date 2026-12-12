@@ -650,11 +650,13 @@ function register(app, pool, opts = {}) {
     const domain = String(q.domain || ''); if (!DOMAINS[domain]) throw httpError(400, 'Unknown domain.');
     const term = String(q.q || '').trim().slice(0, 100), lim = Math.min(Math.max(parseInt(q.limit, 10) || 30, 1), 100);
     const esc = term.replace(/[\\%_]/g, '\\$&');
-    const sys = String(q.system || ''); if (sys && !SYS_LABEL[sys]) throw httpError(400, 'Unknown code system.');
+    // one system or a comma list (the UI's "Other" is cvx + other)
+    const sysList = String(q.system || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (sysList.some(x => !SYS_LABEL[x])) throw httpError(400, 'Unknown code system.');
     const r = await pool.query(`SELECT code, sys, display, code_system, patients, patients_rollup, in_data FROM snomed_dictionary
-      WHERE domain = $1 AND ($2 = '' OR display ILIKE $3 OR code ILIKE $4) AND ($6 = '' OR sys = $6)
-      ORDER BY (lower(code) = lower($2)) DESC, patients_rollup DESC, display NULLS LAST, sys, code LIMIT $5`, [domain, term, `%${esc}%`, `${esc}%`, lim, sys]);
-    return { domain, system: sys, concepts: r.rows.map(x => ({ code: x.code, sys: x.sys, sysLabel: SYS_LABEL[x.sys] || x.sys, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data, hierarchy: HIER_SYS.includes(x.sys) })) };
+      WHERE domain = $1 AND ($2 = '' OR display ILIKE $3 OR code ILIKE $4) AND (cardinality($6::text[]) = 0 OR sys = ANY($6::text[]))
+      ORDER BY (lower(code) = lower($2)) DESC, patients_rollup DESC, display NULLS LAST, sys, code LIMIT $5`, [domain, term, `%${esc}%`, `${esc}%`, lim, sysList]);
+    return { domain, system: sysList.join(','), concepts: r.rows.map(x => ({ code: x.code, sys: x.sys, sysLabel: SYS_LABEL[x.sys] || x.sys, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data, hierarchy: HIER_SYS.includes(x.sys) })) };
   }
 
   // ---- expansion: selected codes -> codes that exist in the data -------------------------------------------------
