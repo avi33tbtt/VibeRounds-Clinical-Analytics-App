@@ -495,20 +495,46 @@ function parseFhirExpand(j) {
   const c = j && j.expansion && Array.isArray(j.expansion.contains) ? j.expansion.contains : [];
   return c.map(x => ({ code: String(x.code || '').trim(), display: String(x.display || '').trim() })).filter(x => x.code);
 }
+// RxNav approximateTerm.json (fuzzy / partial words): { approximateGroup: { candidate: [ { rxcui, score, source, name? } ] } }
+function parseRxApprox(j) {
+  const c = j && j.approximateGroup && Array.isArray(j.approximateGroup.candidate) ? j.approximateGroup.candidate : [];
+  const out = [], seen = new Set();
+  for (const x of c) { if (!x.rxcui || seen.has(x.rxcui) || (x.source && x.source !== 'RXNORM')) continue; seen.add(x.rxcui); out.push({ code: String(x.rxcui), display: String(x.name || '') }); }
+  return out;
+}
+// drugs.json only knows whole drug names ("acetaminophen"), so a half-typed word finds nothing there. approximateTerm.json also takes partial and
+// misspelled words but returns codes without names, so the names are looked up one by one (at most 10).
+async function rxnormOnline(term, f) {
+  const get = async u => { const r = await f(u, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(4000) }); if (!r.ok) throw new Error(`NLM RxNav answered ${r.status}`); return r.json(); };
+  const [d, a] = await Promise.allSettled([get(`${RXNAV}/drugs.json?name=${q1(term)}`), get(`${RXNAV}/approximateTerm.json?term=${q1(term)}&maxEntries=15`)]);
+  if (d.status === 'rejected' && a.status === 'rejected') throw d.reason;
+  const out = [], seen = new Set();
+  if (d.status === 'fulfilled') for (const x of parseRxNav(d.value)) { seen.add(x.code); out.push(x); }
+  if (a.status === 'fulfilled') {
+    const fresh = parseRxApprox(a.value).filter(x => !seen.has(x.code)).slice(0, 10);
+    const named = await Promise.allSettled(fresh.map(async x => x.display ? x : { code: x.code, display: String(((await get(`${RXNAV}/rxcui/${q1(x.code)}/properties.json`)).properties || {}).name || '') }));
+    for (const n of named) if (n.status === 'fulfilled' && n.value.display) out.push(n.value);
+  }
+  return out;
+}
 const ONLINE = {
   snomed: { label: 'HL7 terminology server (tx.fhir.org)', url: t => `${TX_SERVER}/ValueSet/$expand?url=${q1('http://snomed.info/sct?fhir_vs')}&filter=${q1(t)}&count=40`, parse: parseFhirExpand },
   icd10:  { label: 'NLM Clinical Tables (ICD-10-CM)',      url: t => `${NLM_CT}/icd10cm/v3/search?sf=code,name&df=code,name&maxList=40&terms=${q1(t)}`, parse: parseClinicalTables },
   loinc:  { label: 'NLM Clinical Tables (LOINC)',          url: t => `${NLM_CT}/loinc_items/v3/search?df=LOINC_NUM,LONG_COMMON_NAME&maxList=40&terms=${q1(t)}`, parse: parseClinicalTables },
-  rxnorm: { label: 'NLM RxNav (RxNorm)',                   url: t => `${RXNAV}/drugs.json?name=${q1(t)}`, parse: parseRxNav }
+  rxnorm: { label: 'NLM RxNav (RxNorm)',                   url: t => `${RXNAV}/drugs.json?name=${q1(t)}`, parse: parseRxNav, run: rxnormOnline }
 };
 const onlineCache = new Map();   // sys|term -> { at, rows }: 10 minutes, 300 entries, so typing does not hammer the public servers
 async function fetchOnline(sys, term, fetchImpl) {
   const src = ONLINE[sys]; if (!src) return [];
   const key = sys + '|' + term.toLowerCase(), hit = onlineCache.get(key);
   if (hit && Date.now() - hit.at < 600000) return hit.rows;
-  const res = await (fetchImpl || fetch)(src.url(term), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(4000) });
-  if (!res.ok) throw new Error(`${src.label} answered ${res.status}`);
-  const rows = src.parse(await res.json()).slice(0, 40);
+  let rows;
+  if (src.run) rows = (await src.run(term, fetchImpl || fetch)).slice(0, 40);
+  else {
+    const res = await (fetchImpl || fetch)(src.url(term), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(4000) });
+    if (!res.ok) throw new Error(`${src.label} answered ${res.status}`);
+    rows = src.parse(await res.json()).slice(0, 40);
+  }
   if (onlineCache.size >= 300) onlineCache.delete(onlineCache.keys().next().value);
   onlineCache.set(key, { at: Date.now(), rows });
   return rows;
@@ -1004,13 +1030,22 @@ function register(app, pool, opts = {}) {
   app.post('/api/snomed/query/build', wrap(req => buildQuery(req.body || {})));
   app.post('/api/snomed/hierarchy/load', wrap(req => loadHierarchy(req.body || {})));
   app.delete('/api/snomed/hierarchy', wrap(() => clearHierarchy()));
+  app.get('/api/snomed/online/test', wrap(async () => {
+    const probe = { snomed: 'diabetes', icd10: 'diabetes', loinc: 'glucose', rxnorm: 'acetamin' };
+    const results = await Promise.all(Object.keys(ONLINE).map(async sys => {
+      const t0 = Date.now();
+      try { onlineCache.delete(sys + '|' + probe[sys]); const rows = await fetchOnline(sys, probe[sys], opts.fetch); return { sys, label: ONLINE[sys].label, ok: rows.length > 0, count: rows.length, ms: Date.now() - t0, error: rows.length ? null : 'connected but no results for "' + probe[sys] + '"' }; }
+      catch (e) { return { sys, label: ONLINE[sys].label, ok: false, count: 0, ms: Date.now() - t0, error: e.name === 'TimeoutError' ? 'no answer in 4 seconds' : (e.cause && e.cause.code) || e.message }; }
+    }));
+    return { results };
+  }));
   app.post('/api/codedict/load', wrap(req => loadCodeDict(req.body || {})));
   app.delete('/api/codedict', wrap(req => clearCodeDict(req.query || {})));
 }
 
 module.exports = register;
 module.exports.DOMAINS = DOMAINS;
-module.exports._test = { lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS, parseClinicalTables, parseRxNav, parseFhirExpand, ONLINE, fetchOnline };
+module.exports._test = { lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS, parseClinicalTables, parseRxNav, parseRxApprox, parseFhirExpand, ONLINE, fetchOnline };
 
 // ---------------------------------------------------------------------------------------------------------------------
 module.exports.selftest = async () => {
@@ -1071,9 +1106,14 @@ module.exports.selftest = async () => {
   assert.deepStrictEqual(t.parseFhirExpand({ expansion: { contains: [{ system: 'http://snomed.info/sct', code: '44054006', display: 'Diabetes mellitus type 2 (disorder)' }] } }), [{ code: '44054006', display: 'Diabetes mellitus type 2 (disorder)' }]);
   assert.ok(t.ONLINE.snomed.url('type 2').includes('filter=type%202') && t.ONLINE.snomed.url('a').includes('snomed.info%2Fsct%3Ffhir_vs'));
   assert.ok(t.ONLINE.icd10.url('x&y').includes('terms=x%26y'), 'search text is encoded, never concatenated raw');
+  assert.deepStrictEqual(t.parseRxApprox({ approximateGroup: { candidate: [{ rxcui: '161', source: 'RXNORM' }, { rxcui: '161', source: 'RXNORM' }, { rxcui: '5', source: 'MMSL' }, { rxcui: '7', name: 'N' }] } }), [{ code: '161', display: '' }, { code: '7', display: 'N' }]);
+  // a half-typed drug name: drugs.json finds nothing, approximateTerm does, and names come from properties.json
+  const rxf = async u => ({ ok: true, status: 200, json: async () => u.includes('drugs.json') ? { drugGroup: {} } : u.includes('approximateTerm') ? { approximateGroup: { candidate: [{ rxcui: '161', source: 'RXNORM' }, { rxcui: '198440', source: 'RXNORM' }] } } : { properties: { name: u.includes('/161/') ? 'Acetaminophen' : 'Acetaminophen 500 MG Oral Tablet' } } });
+  assert.deepStrictEqual((await t.fetchOnline('rxnorm', 'acetamin', rxf)).map(x => x.code + ':' + x.display), ['161:Acetaminophen', '198440:Acetaminophen 500 MG Oral Tablet']);
+  assert.rejects(() => t.fetchOnline('rxnorm', 'zzrxdown', async () => ({ ok: false, status: 500 })), /500/);
   let calls = 0; const fx = body => async () => { calls++; return { ok: true, status: 200, json: async () => body }; };
-  assert.strictEqual((await t.fetchOnline('rxnorm', 'zzcachetest', fx({ drugGroup: { conceptGroup: [{ conceptProperties: [{ rxcui: '9', name: 'N' }] }] } }))).length, 1);
-  await t.fetchOnline('rxnorm', 'ZZCACHETEST', fx({})); assert.strictEqual(calls, 1, 'second identical search is served from the cache');
+  assert.strictEqual((await t.fetchOnline('icd10', 'zzcachetest', fx([1, [], null, [['E1', 'N']]]))).length, 1);
+  await t.fetchOnline('icd10', 'ZZCACHETEST', fx([])); assert.strictEqual(calls, 1, 'second identical search is served from the cache');
   await assert.rejects(() => t.fetchOnline('icd10', 'zzfail', async () => ({ ok: false, status: 503 })), /503/);
   assert.deepStrictEqual(await t.fetchOnline('other', 'x', fx({})), []);
   // demo hierarchy: every link endpoint has a name, no self links, no duplicates

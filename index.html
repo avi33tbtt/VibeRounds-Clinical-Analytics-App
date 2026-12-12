@@ -6030,6 +6030,13 @@ document.addEventListener('DOMContentLoaded', function () {
         try { localStorage.setItem(ONLINE_KEY, S.online ? '1' : '0'); } catch (x) { /* applies this session */ }
         renderOnline(); renderRules();
     });
+    $('sqOnlineTest').addEventListener('click', async () => {
+        const out = $('sqOnlineTestOut'); out.textContent = 'Testing...';
+        try {
+            const d = await api('/api/snomed/online/test');
+            out.innerHTML = d.results.map(x => '<div>' + (x.ok ? '&#10003; ' : '&#10007; ') + esc(uiLabel(x.sys)) + ': ' + (x.ok ? x.count + ' results in ' + x.ms + ' ms' : '<span class="sq-bad">' + esc(x.error) + '</span>') + '</div>').join('');
+        } catch (e) { out.textContent = e.message; }
+    });
     // ---------------- real dictionaries (optional) ----------------
     const DICT_OFF_KEY = 'vr.sq.dictOff';
     const loadDictOff = () => { try { const v = JSON.parse(localStorage.getItem(DICT_OFF_KEY) || '[]'); return new Set(Array.isArray(v) ? v : []); } catch (e) { return new Set(); } };
@@ -6410,6 +6417,7 @@ document.addEventListener('DOMContentLoaded', function () {
                         <p>Add live suggestions for SNOMED CT, ICD-10, LOINC and RxNorm from public servers, with nothing to download. Only the text you type in the search box is sent, never patient data. These are free public / test services, fine for trying the builder; for real use load your own dictionaries below or point the server settings at your licensed server. If a server is slow or down, your local suggestions still show.</p>
                         <label class="sq-check"><input type="checkbox" id="sqOnlineOn"> Use online servers for suggestions</label>
                         <div id="sqOnlineList" class="sq-dim"></div>
+                        <div class="sq-row"><button type="button" id="sqOnlineTest" class="btn-secondary">Test connection</button><span id="sqOnlineTestOut" class="sq-dim" aria-live="polite"></span></div>
                     </div>
                 </details>
 
