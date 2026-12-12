@@ -252,6 +252,7 @@ function resolveIncludes(p, out) {
 // in `errors` ([{ id, error }]), and the built-in of that key (if any) stays. A combined module is resolved against the final set.
 function loadProfilesChecked(dir = DIR, installed = { items: [], problems: [] }) {
   const base = readDir(dir), extra = new Map();
+  for (const k of installed.seeded || []) base.delete(k);   // S13.06b2: a built-in that was seeded as an installed item comes from its installed copy, or not at all when removed or off
   const errors = installed.problems.map(x => ({ id: x.id, error: x.error }));
   const drop = (key, why) => { extra.delete(key); errors.push({ id: key, error: `${why}; left out` }); };
   for (const { item, content } of installed.items) {

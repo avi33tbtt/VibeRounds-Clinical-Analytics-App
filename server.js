@@ -5,6 +5,7 @@ const { from: copyFrom } = require('pg-copy-streams');
 const { pipeline } = require('stream/promises');
 const { Readable } = require('stream');
 const sqlGuard = require('./security').sqlGuard;
+require('./market-active').ensureDefaults(process.env);   // S13.06b2: DM2, HTN and CKD become installed items on the first start (removable); before anything loads the modules
 const { sslOption } = require('./db-ssl');   // S8.15g6a (finding 15)
 if (String(process.env.DB_SSL_INSECURE).toLowerCase() === 'true') console.warn('DB_SSL_INSECURE=true: the database certificate is NOT checked.');
 const POP = require('./population');   // canonical population keys (batch:<suffix> / group:<base>) shared with analytics

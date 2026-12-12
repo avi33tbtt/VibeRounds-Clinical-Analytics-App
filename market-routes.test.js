@@ -163,6 +163,6 @@ test('the real server.js mounts the routes: anonymous 401 with sign-in on; with 
   }
   const off = await start({ AUTH_DISABLED: 'true' });
   const r = await fetch(off.base + '/api/market/items'), j = await r.json();
-  assert.strictEqual(r.status, 409); assert.strictEqual(j.code, 'MARKET_NOT_SYNCED'); assert.deepStrictEqual(j.installed, []);
-  assert.ok(!fs.existsSync(path.join(off.data, 'installed.json')));
+  assert.strictEqual(r.status, 409); assert.strictEqual(j.code, 'MARKET_NOT_SYNCED'); assert.deepStrictEqual(j.installed.map(i => `${i.id}:${i.by}:${i.on}`), ['ckd', 'dm2', 'dm2-htn', 'htn'].map(id => `${id}:built-in:true`));   // S13.06b2: the built-ins are installed items from the first start
+  assert.ok(fs.existsSync(path.join(off.data, 'installed.json')));   // written by the first start (the seed); nothing else changed it
 });

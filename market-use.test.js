@@ -59,7 +59,7 @@ test('altered copy, invalid profile, bad includes, damaged list: left out and sa
 });
 
 test('real server: read at start (catalog and case-file check); a change applies after a restart', async t => {
-  const s = setup([extra()]);
+  const s = setup([extra()]);   // note: save() below needs the list as the server left it
   const freePort = () => new Promise(r => { const x = net.createServer(); x.listen(0, () => { const { port } = x.address(); x.close(() => r(port)); }); });
   async function start() {
     const port = await freePort(), base = `http://127.0.0.1:${port}`;
@@ -73,9 +73,59 @@ test('real server: read at start (catalog and case-file check); a change applies
   let a = await start();
   assert.match(await a.catalog(), /htn_extra_/);
   assert.ok((await a.check()).result.withoutSlice.includes('htn-extra'));
-  s.save(M.setOn(s.state, { kind: 'module', id: 'htn-extra' }, false, who));
+  assert.match(await a.catalog(), /ckd_/, 'the built-in CKD is seeded at the first start and used');   // S13.06b2
+  const cur = () => M.loadInstalled(s.p.file);   // the server seeded the list at start: read it again
+  s.save(M.removeItem(M.setOn(cur(), { kind: 'module', id: 'htn-extra' }, false, who), { kind: 'module', id: 'ckd' }, who));
   assert.match(await a.catalog(), /htn_extra_/, 'unchanged until restart');
   a.stop(); a = await start();
   assert.doesNotMatch(await a.catalog(), /htn_extra_/);
+  assert.doesNotMatch(await a.catalog(), /ckd_/, 'CKD removed: its analytics are gone after a restart');
+  assert.match(await a.catalog(), /dm2_/, 'the other built-ins stay');
   assert.ok(!(await a.check()).result.withoutSlice.includes('htn-extra'));
+});
+
+// ---- S13.06b2: the built-ins are seeded as installed items; remove and install again ----
+const { ensureDefaults } = require('./market-active');
+const SD = require('./synthetic-disease');
+const fresh = () => { const env = { MARKET_DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'mkt-seed-')) }; return { env, p: paths(env), load: () => dm.loadProfilesChecked(undefined, active(env)) }; };
+const keys = r => [...r.profiles.keys()].sort();
+
+test('seeding: the four built-ins become installed items once; the app then loads them from their copies', () => {
+  const s = fresh();
+  assert.deepStrictEqual(ensureDefaults(s.env), ['ckd', 'dm2', 'dm2-htn', 'htn']);
+  assert.deepStrictEqual(ensureDefaults(s.env), []);   // second start: nothing new
+  const r = s.load(); assert.deepStrictEqual(r.errors, []); assert.deepStrictEqual(keys(r), ['ckd', 'dm2', 'dm2-htn', 'htn']);
+  const st = M.loadInstalled(s.p.file); assert.ok(st.items.every(i => i.on && i.by === 'built-in'));
+  assert.deepStrictEqual(keys(dm.loadProfilesChecked(undefined, { items: [], problems: [] })), ['ckd', 'dm2', 'dm2-htn', 'htn']);   // no installed list: the files, as before
+});
+
+test('remove CKD: its module and its generator are gone, also in a new load; a removed one is not seeded again', () => {
+  const s = fresh(); ensureDefaults(s.env);
+  M.saveInstalled(s.p.file, M.removeItem(M.loadInstalled(s.p.file), { kind: 'module', id: 'ckd' }, who));
+  ensureDefaults(s.env);   // "a restart"
+  const r = s.load(); assert.deepStrictEqual(keys(r), ['dm2', 'dm2-htn', 'htn']);
+  assert.ok(!SD.offered(r.profiles).some(o => /ckd/i.test(JSON.stringify(o))), 'the generator offers no CKD');
+});
+
+test('remove DM2: the combined dm2-htn is left out with a message, the rest loads', () => {
+  const s = fresh(); ensureDefaults(s.env);
+  M.saveInstalled(s.p.file, M.removeItem(M.loadInstalled(s.p.file), { kind: 'module', id: 'dm2' }, who));
+  const r = s.load(); assert.deepStrictEqual(keys(r), ['ckd', 'htn']);
+  assert.match(r.errors.map(e => `${e.id}: ${e.error}`).join('\n'), /dm2-htn: .*includes "dm2".*left out/);
+});
+
+test('install CKD again from a Marketplace: it is back, from the Marketplace bytes', () => {
+  const s = fresh(); ensureDefaults(s.env);
+  M.saveInstalled(s.p.file, M.removeItem(M.loadInstalled(s.p.file), { kind: 'module', id: 'ckd' }, who));
+  const ckd = Buffer.from(fs.readFileSync(path.join(__dirname, 'disease-modules', 'ckd.json'), 'utf8').replace('"title": "Chronic kidney disease"', '"title": "Chronic kidney disease (market)"'));
+  const mp = { verification: { ok: true }, readFile: () => ckd, readJson: () => JSON.parse(ckd), fhirFiles: () => [{ path: 'fhir/cohort/modules/ckd.json', role: 'disease-module', sha256: crypto.createHash('sha256').update(ckd).digest('hex'), bytes: ckd.length }] };
+  M.saveInstalled(s.p.file, M.installItem(M.loadInstalled(s.p.file), mp, { kind: 'module', id: 'ckd' }, who, { copiesDir: s.p.copies }));
+  ensureDefaults(s.env);
+  const r = s.load(); assert.deepStrictEqual(keys(r), ['ckd', 'dm2', 'dm2-htn', 'htn']); assert.strictEqual(r.profiles.get('ckd').title, 'Chronic kidney disease (market)');
+});
+
+test('seeding leaves a damaged installed list alone, and the built-ins load as before', () => {
+  const s = fresh(); fs.mkdirSync(path.dirname(s.p.file), { recursive: true }); fs.writeFileSync(s.p.file, '{ not json');
+  assert.deepStrictEqual(ensureDefaults(s.env), []); assert.strictEqual(fs.readFileSync(s.p.file, 'utf8'), '{ not json');
+  assert.deepStrictEqual(keys(s.load()), ['ckd', 'dm2', 'dm2-htn', 'htn']);
 });
