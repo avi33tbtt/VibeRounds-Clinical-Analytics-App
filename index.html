@@ -9258,7 +9258,7 @@ async function dashRun() {
     try {
         await dashRefreshHeader();
         dashProgress(0, 1, 'Loading analytics catalog...');
-        await ensureCatalog();
+        await ensureCatalog(); dashPlaybookRender();
         const jobs = [], notAvail = [];
         const pbIds = dashPlaybookIds();
         if (pbIds && !pbIds.length) { dashEl('dbBody').innerHTML = '<p class="an-muted db-empty">This playbook has no analytics selected. Tick some in the custom list.</p>'; return; }
@@ -9311,6 +9311,7 @@ const DASH_PLAYBOOKS = [
     { key: 'dm2', title: 'Disease: Type 2 diabetes', desc: 'Type 2 diabetes cohort: overview, control, treatment, monitoring, safety, complications and care gaps. Demo thresholds. Best with V4.', ids: ['dm2_overview', 'dm2_control', 'dm2_treatment', 'dm2_monitoring', 'dm2_safety', 'dm2_complications', 'dm2_care_gaps'] },
     { key: 'htn', title: 'Disease: Hypertension', desc: 'Hypertension cohort: overview, control, treatment, monitoring, safety and care gaps. Demo thresholds. Best with V4.', ids: ['htn_overview', 'htn_control', 'htn_treatment', 'htn_monitoring', 'htn_safety', 'htn_care_gaps'] },
     { key: 'dm2-htn', title: 'Disease: DM2 + HTN', desc: 'Patients with both type 2 diabetes and hypertension: overview and overlap. Demo thresholds. Best with V4.', ids: ['dm2_htn_overview', 'dm2_htn_overlap'] },
+    { key: 'hf', installable: true, title: 'Disease: Heart failure', desc: 'Heart failure cohort: overview, control (NT-proBNP), treatment, monitoring, safety, complications and care gaps. Demo thresholds. Best with V4.', ids: ['hf_overview', 'hf_control', 'hf_treatment', 'hf_monitoring', 'hf_safety', 'hf_complications', 'hf_care_gaps'] },
     { key: 'custom', title: 'Custom (pick analytics)', desc: 'Tick the analytics you want; your choice is remembered in this browser.', ids: [] }
 ];
 let DASH_CUSTOM = new Set();
@@ -9325,10 +9326,19 @@ function dashPlaybookIds() {
     if (pb.key === 'custom') return CAT.list.map(a => a.id).filter(id => DASH_CUSTOM.has(id));
     return pb.ids;
 }
+// an installable playbook (a disease installed from the Marketplace) is listed only while the catalog holds one of its analytics
+function dashPlaybookListed(p) { return !p.installable || CAT.list.some(a => p.ids.includes(a.id)); }
+function dashPlaybookRender() {
+    const sel = dashEl('dbPlaybook'); if (!sel) return;
+    const keep = sel.value;
+    sel.innerHTML = DASH_PLAYBOOKS.filter(dashPlaybookListed).map(p => `<option value="${p.key}">${escapeHtml(p.title)}</option>`).join('');
+    if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+    dashPlaybookChange();
+}
 function dashPlaybookInit() {
     const sel = dashEl('dbPlaybook'); if (!sel || sel.options.length) return;
-    sel.innerHTML = DASH_PLAYBOOKS.map(p => `<option value="${p.key}">${escapeHtml(p.title)}</option>`).join('');
-    dashPlaybookChange();
+    dashPlaybookRender();
+    ensureCatalog().then(dashPlaybookRender).catch(() => { /* not signed in or no data yet: installable playbooks stay hidden */ });
 }
 async function dashPlaybookChange() {
     const pb = dashPlaybook();
@@ -9442,7 +9452,7 @@ const DASH_DOMAINS = [
     { key: 'lab', title: 'Laboratory & diagnostics', q: 'What is being ordered, how do results look, and what is ordered together?', ids: ['lab_vital_summary', 'lab_ranges', 'test_ordering', 'lab_cooccurrence'] },
     { key: 'equity', title: 'Population & health equity', q: 'Who do we serve, and do outcomes or use differ between groups?', ids: ['demographics', 'equity_check', 'region_payer'] },
     { key: 'trust', title: 'Data trust', q: 'How complete and plausible is the data behind every number above?', ids: ['data_quality'] },
-    { key: 'disease', title: 'Disease modules', q: 'For type 2 diabetes, hypertension and both together: control, treatment, monitoring, safety and care gaps (demo thresholds).', ids: ['dm2_overview', 'dm2_control', 'dm2_treatment', 'dm2_monitoring', 'dm2_safety', 'dm2_complications', 'dm2_care_gaps', 'htn_overview', 'htn_control', 'htn_treatment', 'htn_monitoring', 'htn_safety', 'htn_care_gaps', 'dm2_htn_overview', 'dm2_htn_overlap'] },
+    { key: 'disease', title: 'Disease modules', q: 'For type 2 diabetes, hypertension and both together: control, treatment, monitoring, safety and care gaps (demo thresholds).', ids: ['dm2_overview', 'dm2_control', 'dm2_treatment', 'dm2_monitoring', 'dm2_safety', 'dm2_complications', 'dm2_care_gaps', 'htn_overview', 'htn_control', 'htn_treatment', 'htn_monitoring', 'htn_safety', 'htn_care_gaps', 'dm2_htn_overview', 'dm2_htn_overlap', 'hf_overview', 'hf_control', 'hf_treatment', 'hf_monitoring', 'hf_safety', 'hf_complications', 'hf_care_gaps'] },
     { key: 'tools', title: 'Research & data-curation tools', q: 'Evidence studies and suggestions for reviewers; not routine operational metrics.', ids: ['pico_study', 'peco_study', 'learned_terms', 'chronic_candidates', 'treatment_links'], collapsed: true }
 ];
 const DASH_OTHER = { key: 'other', title: 'Other analytics', q: '', ids: [] };
@@ -9496,7 +9506,7 @@ function dashScoreHtml(run) {
 
 // ---- disease summary strip (task E4): read from the disease analytics already in this run, no new query ----
 function dashDiseaseHtml(run) {
-    const rows = [['Type 2 diabetes', 'dm2'], ['Hypertension', 'htn'], ['DM2 + HTN', 'dm2_htn']].map(([title, k]) => {
+    const rows = [['Type 2 diabetes', 'dm2'], ['Hypertension', 'htn'], ['DM2 + HTN', 'dm2_htn'], ['Heart failure', 'hf']].map(([title, k]) => {
         const first = (topic, name) => { const s = dashSec(run, `${k}_${topic}`, name); return s && s.rows.length ? s.rows[0] : null; };
         const mode = topic => { const r = run.results.find(x => x.success && x.id === `${k}_${topic}`); return r ? String(r.mode || '').toUpperCase() : ''; };
         const tile = (label, value, sub) => `<div class="db-sc"><div class="l">${escapeHtml(label)}</div><div class="v">${value}</div><div class="s">${escapeHtml(sub)}</div></div>`;
