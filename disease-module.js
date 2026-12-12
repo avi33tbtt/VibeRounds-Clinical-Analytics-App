@@ -23,13 +23,18 @@ const LOINC_RANGE = {
   '2160-0': [0.1, 15, 'mg/dL'], // creatinine
   '33914-3': [0, 200, 'mL/min/{1.73_m2}'], // eGFR (code used by the case app)
   '18262-6': [20, 400, 'mg/dL'], // LDL (code used by the case app)
-  '38483-4': [0.1, 15, 'mg/dL'] // creatinine (code used by the case app)
+  '38483-4': [0.1, 15, 'mg/dL'], // creatinine (code used by the case app)
+  // S13.07a, for heart failure (demo codes, to be verified against a LOINC release)
+  '33762-6': [5, 70000, 'pg/mL'], // NT-proBNP
+  '10230-1': [5, 90, '%'], // left ventricular ejection fraction
+  '2951-2': [100, 180, 'mmol/L'] // sodium
 };
 // Settings for the synthetic data generator of this disease (synthetic-disease.js, synthetic.js). All demo values, all optional.
 //   cohortShare  share of adults (minAge and over) given the condition when this disease is asked for by key
 //   drug / attend  chance of a drug class / of a monitoring item, by the name used in the profile
-//   typical.uacr  median and spread (log scale) of the added UACR results
-function checkGenerator(g, errors) {
+//   typical.<lab>  median and spread (log scale) of the added results of a lab named in `labs` (S13.07a); a lab with no built-in scale is generated only with one.
+//                 potassium keeps its own shape.
+function checkGenerator(g, errors, labNames) {
   const obj = v => v !== null && typeof v === 'object' && !Array.isArray(v), rate = v => typeof v === 'number' && v >= 0 && v <= 1;
   const pos = v => typeof v === 'number' && Number.isFinite(v) && v > 0;
   if (!obj(g)) return errors.push('generator must be an object');
@@ -37,7 +42,7 @@ function checkGenerator(g, errors) {
   if (g.cohortShare !== undefined && !rate(g.cohortShare)) errors.push('generator.cohortShare must be a number from 0 to 1');
   if (g.minAge !== undefined && !(Number.isInteger(g.minAge) && g.minAge >= 18 && g.minAge <= 90)) errors.push('generator.minAge must be a whole number from 18 to 90');
   for (const f of ['drug', 'attend']) if (g[f] !== undefined && (!obj(g[f]) || !Object.values(g[f]).every(rate))) errors.push(`generator.${f} must map names to numbers from 0 to 1`);
-  if (g.typical !== undefined && (!obj(g.typical) || Object.keys(g.typical).some(k => k !== 'uacr') || !obj(g.typical.uacr) || !pos(g.typical.uacr.median) || !pos(g.typical.uacr.spread))) errors.push('generator.typical may hold only uacr with a median and a spread above 0');
+  if (g.typical !== undefined && (!obj(g.typical) || Object.entries(g.typical).some(([k, t]) => k === 'potassium' || !labNames.includes(k) || !obj(t) || !pos(t.median) || !pos(t.spread) || Object.keys(t).some(f => f !== 'median' && f !== 'spread')))) errors.push('generator.typical may hold only labs named in labs (not potassium), each with a median and a spread above 0');
 }
 
 const TOP = ['schema', 'key', 'title', 'version', 'status', 'condition', 'labs', 'drugClasses', 'control', 'monitoring', 'safety', 'complications', 'thresholds', 'analytics', 'includes', 'overlap', 'generator'];
@@ -74,7 +79,7 @@ function validateProfile(p) {
   if (!nonEmpty(p.version)) errors.push('version is missing');
   if (!STATUSES.includes(p.status)) errors.push(`status must be one of ${STATUSES.join(', ')}`);
   const combined = Array.isArray(p.includes);
-  if (p.generator !== undefined) checkGenerator(p.generator, errors);
+  if (p.generator !== undefined) checkGenerator(p.generator, errors, Array.isArray(p.labs) ? p.labs.map(l => l && l.name) : []);
   if (p.includes !== undefined) {
     if (!combined || !p.includes.length || p.includes.some(k => typeof k !== 'string')) errors.push('includes must be a non-empty array of profile keys');
     else if (p.includes.includes(p.key)) errors.push('includes cannot contain the profile itself');

@@ -34,7 +34,7 @@ const RATES = {
   }
 };
 // Usual range of an added result, by lab name (generator tuning, not clinical limits). potassium and uacr have their own shapes below.
-// A lab with no entry is not generated: a made-up scale would put nonsense values in front of the analytics.
+// A lab with no entry here and no `generator.typical` entry in its profile is not generated: a made-up scale would put nonsense values in front of the analytics.
 const TYPICAL = { hba1c: [6, 10], egfr: [50, 105], ldl: [60, 170], creatinine: [0.6, 1.4] };
 // the profile's own `generator` block wins over the RATES table above
 const rate = (prof, kind, name) => ((prof.generator || {})[kind] || {})[name] ?? ((RATES[prof.key] || {})[kind] || {})[name] ?? DEFAULT_RATE;
@@ -138,7 +138,8 @@ function addDiseaseData(entries, rng2, ctx) {
 
       // labs with no record yet (potassium, UACR): a series every 4 to 12 months from the onset
       for (const lab of prof.labs || []) {
-        if (p.ob.has(lab.loinc) || !(TYPICAL[lab.name] || lab.name === 'potassium' || lab.name === 'uacr')) continue;
+        const own = ((prof.generator || {}).typical || {})[lab.name];   // S13.07a: the profile's own scale for this lab
+        if (p.ob.has(lab.loinc) || !(own || TYPICAL[lab.name] || lab.name === 'potassium' || lab.name === 'uacr')) continue;
         const mon = (prof.monitoring || []).find(m => m.code === lab.loinc);
         const { r, between } = rr('ob:' + lab.name);
         if (r() >= (mon ? rate(prof, 'attend', mon.item) : DEFAULT_RATE)) continue;
@@ -149,7 +150,7 @@ function addDiseaseData(entries, rng2, ctx) {
         while (t < stop) {
           let v;
           if (lab.name === 'potassium') v = hyperK && t + 300 * DAY > stop ? between(5.6, 6.3) : 4.3 + (r() + r() - 1) * 0.5;
-          else if (lab.name === 'uacr') { const u = ((prof.generator || {}).typical || {}).uacr || { median: 18, spread: 1.6 }; v = Math.exp(Math.log(u.median) + (r() + r() + r() - 1.5) * u.spread); }
+          else if (own || lab.name === 'uacr') { const u = own || { median: 18, spread: 1.6 }; v = Math.exp(Math.log(u.median) + (r() + r() + r() - 1.5) * u.spread); }
           else v = between(...TYPICAL[lab.name]);
           v = Math.round(v * 10) / 10;
           push({ resourceType: 'Observation', status: 'final', category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'laboratory' }] }], code: coding(LOINC, lab.loinc, lab.name), subject, effectiveDateTime: iso(t), valueQuantity: { value: v, unit: lab.unit, system: 'http://unitsofmeasure.org', code: lab.unit }, text: div(`${lab.name}: ${v} ${lab.unit}`) });
@@ -340,6 +341,26 @@ if (require.main === module && process.argv.includes('--selftest')) {
     const cb = cohortBoosts('madeup', pr);
     ok(cb.length === 1 && cb[0].snomed[0] === '99999001' && cb[0].share === made.generator.cohortShare && cohortBoosts('madeup', load([]).profiles).length === 0, 'its generator block is read while installed and gone after');
     ok(checkWanted(false) === null && checkWanted(true) === null && checkWanted('dm2,htn,ckd') === null && /nokey/.test(checkWanted('nokey')), 'false, true and known keys pass; an unknown key is refused');
+  }
+  // S13.07a: a lab with no built-in scale is generated from the profile's own generator.typical; without one it is not
+  {
+    const DM = require('./disease-module'), fs = require('fs'), path = require('path');
+    const base = JSON.parse(fs.readFileSync(path.join(__dirname, 'disease-modules', 'ckd.json'), 'utf8'));
+    const lab = { name: 'ntprobnp', loinc: '33762-6', unit: 'pg/mL' };
+    const hf = { ...base, key: 'madelab', analytics: [], labs: [...base.labs, lab], monitoring: [], condition: { ...base.condition, codes: [{ system: 'SNOMED', code: '99999002' }] }, generator: { typical: { ntprobnp: { median: 900, spread: 0.8 } } } };
+    const run = prof => {
+      const entries = [];
+      for (let i = 0; i < 40; i++) entries.push({ resource: { resourceType: 'Patient', id: 'p' + i, birthDate: '1960-01-01' } }, { resource: { resourceType: 'Condition', id: 'c' + i, subject: { reference: 'Patient/p' + i }, code: { coding: [{ code: '99999002' }] }, onsetDateTime: '2020-01-01' } });
+      const seeded = k => { let h = [...k].reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 7); return () => (h = (Math.imul(h, 1664525) + 1013904223) >>> 0) / 4294967296; };
+      addDiseaseData(entries, seeded, { end: Date.parse('2026-01-01'), years: 6, stats: { medications: 0, observations: 0, procedures: 0, conditions: 0 }, only: 'madelab', profiles: new Map([[prof.key, prof]]) });
+      return entries.map(e => e.resource).filter(x => x.resourceType === 'Observation' && x.code.coding[0].code === lab.loinc).map(x => x.valueQuantity.value);
+    };
+    const v = run(hf), mid = [...v].sort((a, b) => a - b)[v.length >> 1];
+    ok(v.length > 40 && mid > 500 && mid < 1600 && v.every(x => x > 200 && x < 3100), `a new lab is generated on the profile's scale (${v.length} results, median ${mid})`);
+    ok(run({ ...hf, generator: {} }).length === 0, 'without a scale the new lab is not generated');
+    ok(DM.validateProfile(hf).ok, DM.validateProfile(hf).errors.join('; '));
+    for (const typical of [{ nosuchlab: { median: 1, spread: 1 } }, { potassium: { median: 4, spread: 0.1 } }, { ntprobnp: { median: 0, spread: 1 } }, { ntprobnp: { median: 9, spread: 1, low: 1 } }])
+      ok(!DM.validateProfile({ ...hf, generator: { typical } }).ok, 'refused: ' + JSON.stringify(typical));
   }
   console.log(`synthetic-disease selftest passed (${n} checks)`);
 }

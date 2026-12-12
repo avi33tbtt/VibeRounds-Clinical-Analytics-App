@@ -20,6 +20,7 @@ The generator option `disease` (`synthetic-disease.js`) only adds records to pat
 
 - patients with that SNOMED code, which `synthetic.js` must already create (otherwise the analytics show zeros);
 - possibly a `RATES` entry in `synthetic-disease.js` (drug classes, complications, exam attendance). Unlisted names use `DEFAULT_RATE`.
+- for a lab with no built-in scale, `generator.typical.<lab name>` with a `median` and a `spread` (log scale); without it that lab is not generated. The lab's LOINC code also needs a plausible range in `disease-module.js`.
 
 `npm run check:disease:e2e` checks every profile, so it will also report a new disease that has no synthetic patients.
 
