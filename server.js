@@ -60,7 +60,7 @@ app.locals.importToken = IMPORT_TOKEN;
 const audit = require('./security').audit(app, () => pool);
 const auth = require('./security').auth(app, () => pool, { importToken: IMPORT_TOKEN, audit });
 audit.routes();
-const IMPORT_GATED = new Set(['/api/import-fhir', '/api/init-schema', '/api/ehr/fetch', '/api/snomed/hierarchy/load']);
+const IMPORT_GATED = new Set(['/api/import-fhir', '/api/init-schema', '/api/ehr/fetch', '/api/snomed/hierarchy/load', '/api/codedict/load']);
 const sha = v => crypto.createHash('sha256').update(String(v)).digest();
 const sameSecret = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 const importFails = new Map();   // ip -> { n, until }: 10 wrong passwords locks that address for 5 minutes

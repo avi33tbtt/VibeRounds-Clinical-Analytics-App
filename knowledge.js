@@ -412,6 +412,65 @@ function pairsOf(list) {
   }
   return out.slice(0, 500);
 }
+// ---- user-loaded code dictionaries (ICD-10, LOINC, RxNorm, or any system as CSV) ---------------------------------------------------
+// Loaded files are kept apart from the patient data: code_dict (names) and code_dict_isa (parent links). They give the suggestion list real
+// names, and a hierarchy where the release has one. Nothing licensed ships with the app; the user supplies the files.
+const DICT_FORMATS = {
+  csv:           { label: 'CSV: code,name[,parent_code]', systems: ['icd10', 'loinc', 'rxnorm', 'cvx', 'other'] },
+  'icd10cm-order': { label: 'ICD-10-CM order file (icd10cm_order_YYYY.txt)', systems: ['icd10'] },
+  'loinc-csv':   { label: 'LOINC table (Loinc.csv)', systems: ['loinc'] },
+  'rxnorm-rrf':  { label: 'RxNorm names (RXNCONSO.RRF)', systems: ['rxnorm'] },
+  'rxnorm-rel':  { label: 'RxNorm links (RXNREL.RRF), after the names', systems: ['rxnorm'] }
+};
+// Which code types a system's loaded names are offered for (a dictionary of drugs must not suggest into diagnoses).
+const DICT_DOMAINS = { icd10: ['dx'], loinc: ['ob'], rxnorm: ['rx', 'al'], cvx: ['im'], other: ['dx', 'pr', 'rx', 'al', 'ob', 'im'] };
+// RxNorm term types, best name first: ingredient, then clinical drug forms, then the rest.
+const RX_TTY = ['IN', 'PIN', 'MIN', 'SCD', 'SBD', 'GPCK', 'BPCK', 'SCDG', 'SBDG', 'BN', 'DF', 'SCDF', 'SBDF'];
+const icdDot = c => (c.length > 3 && !c.includes('.') ? c.slice(0, 3) + '.' + c.slice(3) : c);
+// One line of a dictionary file -> { code, display, rank, parent } (a name), { child, parent } (a link) or null (skip). ctx keeps header columns between lines.
+function parseDictRow(format, line, ctx) {
+  if (!line || !line.trim()) return null;
+  if (format === 'icd10cm-order') {                    // fixed width: order(5) code(7, from col 6) billable(1) short(60) long(from col 77)
+    const code = line.slice(6, 13).trim(), display = line.slice(77).trim() || line.slice(16, 76).trim();
+    return code && display ? { code: icdDot(code), display, rank: 0 } : null;
+  }
+  if (format === 'loinc-csv') {
+    const f = parseCsvLine(line);
+    if (!ctx.cols) {
+      const up = f.map(x => x.trim().toUpperCase()), n = up.indexOf('LOINC_NUM');
+      if (n < 0) throw httpError(400, 'This does not look like Loinc.csv: no LOINC_NUM column in the first line.');
+      ctx.cols = { code: n, name: up.indexOf('LONG_COMMON_NAME') >= 0 ? up.indexOf('LONG_COMMON_NAME') : up.indexOf('COMPONENT'), status: up.indexOf('STATUS') };
+      return null;
+    }
+    const code = (f[ctx.cols.code] || '').trim(), display = (f[ctx.cols.name] || '').trim();
+    if (!code || !display || (ctx.cols.status >= 0 && /deprecated/i.test(f[ctx.cols.status] || ''))) return null;
+    return { code, display, rank: 0 };
+  }
+  if (format === 'rxnorm-rrf') {                       // RXCUI|LAT|TS|LUI|STT|SUI|ISPREF|RXAUI|SAUI|SCUI|SDUI|SAB|TTY|CODE|STR|...
+    const f = line.split('|');
+    if (f.length < 15 || f[11] !== 'RXNORM' || f[1] !== 'ENG') return null;
+    const r = RX_TTY.indexOf(f[12]);
+    return f[0] && f[14] ? { code: f[0], display: f[14], rank: r < 0 ? RX_TTY.length : r } : null;
+  }
+  if (format === 'rxnorm-rel') {                       // RXCUI1|RXAUI1|STYPE1|REL|RXCUI2|RXAUI2|STYPE2|RELA|...|SAB|...  REL is the relationship of the 2nd concept to the 1st
+    const f = line.split('|');
+    if (f.length < 11 || f[10] !== 'RXNORM' || !f[0] || !f[4] || f[0] === f[4]) return null;
+    if (f[3] === 'RN') return { child: f[4], parent: f[0] };
+    if (f[3] === 'RB') return { child: f[0], parent: f[4] };
+    return null;
+  }
+  const f = parseCsvLine(line);                        // generic csv
+  if (!ctx.seen) { ctx.seen = true; if (/^(code|id|concept)/i.test((f[0] || '').trim()) && /(name|display|term|desc)/i.test(f[1] || '')) return null; }
+  const code = (f[0] || '').trim(), display = (f[1] || '').trim(), parent = (f[2] || '').trim();
+  if (!code) return null;
+  return display ? { code, display, rank: 0, parent: parent && parent !== code ? parent : '' } : parent ? { child: code, parent } : null;
+}
+// Parent of an ICD-10 code by shape: E11.65 -> E11.6 -> E11, the longest shorter code that exists in the loaded set (or null).
+function icdParent(code, have) {
+  let c = code.replace('.', '');
+  while (c.length > 3) { c = c.slice(0, -1); const d = icdDot(c); if (have.has(d)) return d; }
+  return null;
+}
 // Record status (optional per rule): "any" = every record, "active" = only records that are currently active.
 // Conditions and allergies keep it in FHIR clinicalStatus (active / recurrence / relapse count as active; inactive, remission, resolved do not);
 // medications keep it in status (active). A record with no status at all is kept (it is not known to be inactive).
@@ -539,6 +598,13 @@ function register(app, pool, opts = {}) {
       domain TEXT NOT NULL, sys TEXT NOT NULL DEFAULT 'other', code TEXT NOT NULL, code_system TEXT, display TEXT,
       patients INT NOT NULL DEFAULT 0, records INT NOT NULL DEFAULT 0, patients_rollup INT NOT NULL DEFAULT 0, in_data BOOLEAN NOT NULL DEFAULT TRUE,
       PRIMARY KEY (domain, sys, code));
+    CREATE TABLE IF NOT EXISTS code_dict (sys TEXT NOT NULL, code TEXT NOT NULL, display TEXT, rank SMALLINT NOT NULL DEFAULT 0, source TEXT, loaded_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (sys, code));
+    CREATE INDEX IF NOT EXISTS idx_code_dict_name ON code_dict (sys, lower(display));
+    CREATE TABLE IF NOT EXISTS code_dict_isa (sys TEXT NOT NULL, child_code TEXT NOT NULL, parent_code TEXT NOT NULL, PRIMARY KEY (sys, child_code, parent_code));
+    CREATE INDEX IF NOT EXISTS idx_code_dict_isa_parent ON code_dict_isa (sys, parent_code);
+    -- every hierarchy the builder can walk: SNOMED CT links plus the links of loaded dictionaries
+    CREATE OR REPLACE VIEW code_edges AS SELECT 'snomed'::text AS sys, child_code AS child, parent_code AS parent FROM snomed_isa
+      UNION ALL SELECT sys, child_code, parent_code FROM code_dict_isa;
     CREATE TABLE IF NOT EXISTS snomed_hier_meta (id INT PRIMARY KEY DEFAULT 1, version BIGINT NOT NULL DEFAULT 0, updated_at TIMESTAMPTZ DEFAULT NOW());
     INSERT INTO snomed_hier_meta (id) VALUES (1) ON CONFLICT DO NOTHING;
   `).catch(e => { ready = null; throw e; }));
@@ -566,6 +632,11 @@ function register(app, pool, opts = {}) {
   const tbl = (type, s) => (s ? `fhir_${type}_${s}` : `fhir_${type}`);
 
   // ---- status ----------------------------------------------------------------------------------------------------
+  // SNOMED CT always (its links are loaded in step 1); other systems once a loaded dictionary brought links.
+  async function hierSystems() {
+    const r = await pool.query('SELECT DISTINCT sys FROM code_dict_isa');
+    return [...new Set([...HIER_SYS, ...r.rows.map(x => x.sys)])];
+  }
   async function status() {
     const meta = (await pool.query('SELECT * FROM snomed_dictionary_meta')).rows;
     const hv = (await pool.query('SELECT version, updated_at FROM snomed_hier_meta WHERE id = 1')).rows[0];
@@ -574,6 +645,11 @@ function register(app, pool, opts = {}) {
     const sources = (await pool.query('SELECT source, count(*)::int AS links FROM snomed_isa GROUP BY 1 ORDER BY 2 DESC')).rows;
     let batches = [];
     try { batches = (await resolveScope()).suffixes.filter(Boolean); } catch (e) { /* no data yet */ }
+    const hierSys = await hierSystems();
+    const dictionaries = (await pool.query(`SELECT n.sys, n.codes, COALESCE(l.links, 0)::int AS links, n.loaded_at FROM
+        (SELECT sys, count(*)::int AS codes, max(loaded_at) AS loaded_at FROM code_dict GROUP BY sys) n
+        LEFT JOIN (SELECT sys, count(*)::int AS links FROM code_dict_isa GROUP BY sys) l ON l.sys = n.sys ORDER BY n.sys`)).rows
+      .map(x => ({ sys: x.sys, label: SYS_LABEL[x.sys] || x.sys, codes: x.codes, links: x.links, loadedAt: x.loaded_at }));
     const domains = {};
     for (const [k, d] of Object.entries(DOMAINS)) {
       const m = meta.find(x => x.domain === k);
@@ -584,10 +660,10 @@ function register(app, pool, opts = {}) {
                                        OR EXISTS (SELECT 1 FROM snomed_dictionary WHERE domain = $1 AND NOT in_data) AS s`, [k])).rows[0].s;
       }
       const systems = m ? (await pool.query(`SELECT sys, count(*)::int AS concepts, count(*) FILTER (WHERE in_data)::int AS in_data FROM snomed_dictionary WHERE domain = $1 GROUP BY sys ORDER BY (sum(patients) ) DESC, sys`, [k])).rows
-        .map(x => ({ sys: x.sys, label: SYS_LABEL[x.sys] || x.sys, concepts: x.concepts, inData: x.in_data, hierarchy: HIER_SYS.includes(x.sys) })) : [];
+        .map(x => ({ sys: x.sys, label: SYS_LABEL[x.sys] || x.sys, concepts: x.concepts, inData: x.in_data, hierarchy: hierSys.includes(x.sys) })) : [];
       domains[k] = { key: k, label: d.label, built: !!(m && m.concepts > 0), concepts: m ? m.concepts : 0, inData: m ? m.in_data : 0, builtAt: m ? m.built_at : null, scope: m ? m.scope : null, stale, systems };
     }
-    return { systems: SYS_LABEL, hierarchySystems: HIER_SYS, domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
+    return { systems: SYS_LABEL, hierarchySystems: hierSys, dictionaries, dictFormats: DICT_FORMATS, dictDomains: DICT_DOMAINS, domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
   }
 
   // ---- 1. prepare dictionary -------------------------------------------------------------------------------------
@@ -653,10 +729,20 @@ function register(app, pool, opts = {}) {
     // one system or a comma list (the UI's "Other" is cvx + other)
     const sysList = String(q.system || '').split(',').map(x => x.trim()).filter(Boolean);
     if (sysList.some(x => !SYS_LABEL[x])) throw httpError(400, 'Unknown code system.');
-    const r = await pool.query(`SELECT code, sys, display, code_system, patients, patients_rollup, in_data FROM snomed_dictionary
-      WHERE domain = $1 AND ($2 = '' OR display ILIKE $3 OR code ILIKE $4) AND (cardinality($6::text[]) = 0 OR sys = ANY($6::text[]))
-      ORDER BY (lower(code) = lower($2)) DESC, patients_rollup DESC, display NULLS LAST, sys, code LIMIT $5`, [domain, term, `%${esc}%`, `${esc}%`, lim, sysList]);
-    return { domain, system: sysList.join(','), concepts: r.rows.map(x => ({ code: x.code, sys: x.sys, sysLabel: SYS_LABEL[x.sys] || x.sys, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data, hierarchy: HIER_SYS.includes(x.sys) })) };
+    // dict=1: also offer names from the loaded dictionaries (only for the code types they belong to); codes that are in the data come first.
+    const useDict = String(q.dict || '') === '1';
+    const dictSys = (useDict ? sysList.length ? sysList : Object.keys(SYS_LABEL) : []).filter(s => (DICT_DOMAINS[s] || []).includes(domain));
+    const r = await pool.query(`SELECT code, sys, display, code_system, patients, patients_rollup, in_data, from_dict FROM (
+        SELECT d.code, d.sys, COALESCE(d.display, cd.display) AS display, d.code_system, d.patients, d.patients_rollup, d.in_data, FALSE AS from_dict
+          FROM snomed_dictionary d LEFT JOIN code_dict cd ON cd.sys = d.sys AND cd.code = d.code
+         WHERE d.domain = $1 AND ($2 = '' OR COALESCE(d.display, cd.display) ILIKE $3 OR d.code ILIKE $4) AND (cardinality($6::text[]) = 0 OR d.sys = ANY($6::text[]))
+        UNION ALL
+        SELECT c.code, c.sys, c.display, NULL, 0, 0, FALSE, TRUE FROM code_dict c
+         WHERE c.sys = ANY($7::text[]) AND ($2 = '' OR c.display ILIKE $3 OR c.code ILIKE $4)
+           AND NOT EXISTS (SELECT 1 FROM snomed_dictionary d WHERE d.domain = $1 AND d.sys = c.sys AND d.code = c.code)) x
+      ORDER BY (lower(code) = lower($2)) DESC, patients_rollup DESC, display NULLS LAST, sys, code LIMIT $5`, [domain, term, `%${esc}%`, `${esc}%`, lim, sysList, dictSys]);
+    const hs = await hierSystems();
+    return { domain, system: sysList.join(','), dict: dictSys, concepts: r.rows.map(x => ({ code: x.code, sys: x.sys, sysLabel: SYS_LABEL[x.sys] || x.sys, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data, fromDict: x.from_dict, hierarchy: hs.includes(x.sys) })) };
   }
 
   // ---- expansion: selected codes -> codes that exist in the data -------------------------------------------------
@@ -668,19 +754,19 @@ function register(app, pool, opts = {}) {
     const ss = sel.map(x => x.sys), cc = sel.map(x => x.code);
     // exact part: the picked (system, code) pairs as they sit in the data. SNOMED CT picks also walk the is-a links; other systems stay exact.
     const exactJoin = `EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) s(sys, code) WHERE s.code = d.code AND (s.sys = '' OR s.sys = d.sys))`;
+    const hs = await hierSystems();
     const walk = mode === 'descendants'
-      ? 'SELECT e.child_code FROM w JOIN snomed_isa e ON e.parent_code = w.code'
-      : 'SELECT e.parent_code FROM w JOIN snomed_isa e ON e.child_code = w.code';
+      ? 'SELECT e.sys, e.child FROM w JOIN code_edges e ON e.sys = w.sys AND e.parent = w.code'
+      : 'SELECT e.sys, e.parent FROM w JOIN code_edges e ON e.sys = w.sys AND e.child = w.code';
     const sql = mode === 'exact'
       ? `SELECT d.code, d.sys, d.display, d.patients FROM snomed_dictionary d WHERE d.domain = $1 AND d.in_data AND ${exactJoin} ORDER BY d.patients DESC, d.sys, d.code`
-      : `WITH RECURSIVE w(code) AS (SELECT s.code FROM unnest($2::text[], $3::text[]) s(sys, code) WHERE s.sys IN ('snomed', '') UNION ${walk})
+      : `WITH RECURSIVE w(sys, code) AS (SELECT COALESCE(NULLIF(s.sys, ''), 'snomed'), s.code FROM unnest($2::text[], $3::text[]) s(sys, code) WHERE COALESCE(NULLIF(s.sys, ''), 'snomed') = ANY($4::text[]) UNION ${walk})
          SELECT d.code, d.sys, d.display, d.patients FROM snomed_dictionary d
-         WHERE d.domain = $1 AND d.in_data AND ((d.sys = 'snomed' AND d.code IN (SELECT code FROM w)) OR ${exactJoin}) ORDER BY d.patients DESC, d.sys, d.code`;
-    const hits = (await pool.query(sql, [domain, ss, cc])).rows.map(x => ({ ...x, sysLabel: SYS_LABEL[x.sys] || x.sys }));
+         WHERE d.domain = $1 AND d.in_data AND (EXISTS (SELECT 1 FROM w WHERE w.sys = d.sys AND w.code = d.code) OR ${exactJoin}) ORDER BY d.patients DESC, d.sys, d.code`;
+    const hits = (await pool.query(sql, mode === 'exact' ? [domain, ss, cc] : [domain, ss, cc, hs])).rows.map(x => ({ ...x, sysLabel: SYS_LABEL[x.sys] || x.sys }));
     const selRows = (await pool.query(`SELECT d.code, d.sys, d.display, d.in_data FROM snomed_dictionary d WHERE d.domain = $1 AND ${exactJoin}`, [domain, ss, cc])).rows;
     const exactInData = selRows.filter(r => r.in_data).length;
-    const noHierarchy = mode === 'exact' ? [] : [...new Set(sel.filter(x => x.sys && !HIER_SYS.includes(x.sys)).map(x => x.sys))].map(k => ({ sys: k, label: SYS_LABEL[k] }));
-    return { domain, mode, selected: sel.map(x => x.code), codes: hits, total: hits.length, extra: Math.max(0, hits.length - exactInData), selectedNotInData: selRows.filter(r => !r.in_data).map(r => r.code), noHierarchy };
+    return { domain, mode, selected: sel.map(x => x.code), codes: hits, total: hits.length, extra: Math.max(0, hits.length - exactInData), selectedNotInData: sel.filter(x => !selRows.some(r => r.in_data && r.code === x.code && (!x.sys || x.sys === r.sys))).map(x => x.code), noHierarchy: mode === 'exact' ? [] : [...new Set(sel.filter(x => x.sys && !hs.includes(x.sys)).map(x => x.sys))].map(k => ({ sys: k, label: SYS_LABEL[k] })) };
   }
 
   // ---- 3. query generation ---------------------------------------------------------------------------------------
@@ -702,14 +788,14 @@ function register(app, pool, opts = {}) {
       if (!codes.length) throw httpError(400, `Rule ${n}: pick at least one concept.`);
       const status = r.status === 'active' && STATUS[r.domain] ? 'active' : 'any';
       const ex = await expand({ domain: r.domain, codes, mode: r.mode });
-      const picked = pairsOf(codes), nm = (await pool.query(`SELECT code, sys, display FROM snomed_dictionary WHERE domain = $1 AND code = ANY($2::text[])`, [r.domain, picked.map(x => x.code)])).rows;
+      const picked = pairsOf(codes), nm = (await pool.query(`SELECT code, sys, display FROM snomed_dictionary WHERE domain = $1 AND code = ANY($2::text[]) UNION ALL SELECT code, sys, display FROM code_dict WHERE code = ANY($2::text[])`, [r.domain, picked.map(x => x.code)])).rows;
       const sysSet = new Set(nm.filter(x => picked.some(p => p.code === x.code && (!p.sys || p.sys === x.sys))).map(x => x.sys));
       const names = picked.map(p => { const f = nm.find(x => x.code === p.code && (!p.sys || p.sys === x.sys)); const nmx = f && f.display ? f.display : p.code; return picked.some(q => q !== p) && sysSet.size > 1 && (p.sys || (f && f.sys)) ? `${nmx} [${SYS_LABEL[p.sys || f.sys]}]` : nmx; });
       // the generated SQL compares codes only: warn when a picked code text also exists in the data under another system
       const clash = nm.filter(x => picked.some(p => p.code === x.code && p.sys && p.sys !== x.sys));
       if (clash.length) warnings.push(`Rule ${n}: the code ${[...new Set(clash.map(x => x.code))].join(', ')} also appears in your data under another code system, so the query may match records of that system too.`);
       if (r.mode !== 'exact') {
-        const nh = [...new Set(picked.filter(p => p.sys && !HIER_SYS.includes(p.sys)).map(p => SYS_LABEL[p.sys]))];
+        const hsq = await hierSystems(), nh = [...new Set(picked.filter(p => p.sys && !hsq.includes(p.sys)).map(p => SYS_LABEL[p.sys]))];
         if (nh.length) warnings.push(`Rule ${n}: ${nh.join(', ')} has no hierarchy loaded yet, so its codes in this rule are matched exactly (descendants / ancestors apply to SNOMED CT only).`);
       }
       const how = { exact: 'exact', descendants: '+ descendants', ancestors: '+ ancestors' }[r.mode];
@@ -796,6 +882,58 @@ function register(app, pool, opts = {}) {
     return { format, ...counts };
   }
 
+  // ---- code dictionary loading (ICD-10, LOINC, RxNorm, other) ----------------------------------------------------------
+  async function loadCodeDict(body) {
+    const sys = String(body.sys || ''), format = String(body.format || '');
+    if (!SYS_LABEL[sys]) throw httpError(400, 'Unknown code system.');
+    if (!DICT_FORMATS[format] || !DICT_FORMATS[format].systems.includes(sys)) throw httpError(400, `The format "${format}" cannot be loaded for ${SYS_LABEL[sys] || sys}.`);
+    if (!body.text && !body.path) throw httpError(400, 'Provide a file or a server path.');
+    const client = await pool.connect(), counts = { codes: 0, links: 0, skipped: 0 }, ctx = {}, source = format;
+    try {
+      await client.query('BEGIN');
+      if (body.replace) {
+        if (format !== 'rxnorm-rel') await client.query('DELETE FROM code_dict WHERE sys = $1', [sys]);
+        await client.query('DELETE FROM code_dict_isa WHERE sys = $1', [sys]);
+      }
+      let nc = [], nd = [], nr = [], ec = [], ep = [];
+      const flushNames = async () => { if (!nc.length) return;
+        await client.query(`INSERT INTO code_dict (sys, code, display, rank, source) SELECT $4, c, d, r, $5 FROM (SELECT DISTINCT ON (c) c, d, r FROM unnest($1::text[], $2::text[], $3::int[]) t(c, d, r) ORDER BY c, r) u
+          ON CONFLICT (sys, code) DO UPDATE SET display = EXCLUDED.display, rank = EXCLUDED.rank, source = EXCLUDED.source, loaded_at = NOW() WHERE EXCLUDED.rank <= code_dict.rank`, [nc, nd, nr, sys, source]); nc = []; nd = []; nr = []; };
+      const flushEdges = async () => { if (!ec.length) return;
+        await client.query(`INSERT INTO code_dict_isa (sys, child_code, parent_code) SELECT $3, c, p FROM unnest($1::text[], $2::text[]) t(c, p) ON CONFLICT DO NOTHING`, [ec, ep, sys]); ec = []; ep = []; };
+      for await (const line of linesOf(body)) {
+        const x = parseDictRow(format, line, ctx);
+        if (!x) { counts.skipped++; continue; }
+        if (x.child) { ec.push(x.child); ep.push(x.parent); counts.links++; if (ec.length >= 5000) await flushEdges(); continue; }
+        nc.push(x.code); nd.push(x.display); nr.push(x.rank || 0); counts.codes++;
+        if (x.parent) { ec.push(x.code); ep.push(x.parent); counts.links++; }
+        if (nc.length >= 5000) { await flushNames(); await flushEdges(); }
+      }
+      await flushNames(); await flushEdges();
+      // ICD-10 has no link file: parents come from the code shape (E11.65 sits under E11.6 or E11)
+      if (sys === 'icd10' && body.derive !== false && format !== 'rxnorm-rel') {
+        const have = new Set((await client.query(`SELECT code FROM code_dict WHERE sys = 'icd10'`)).rows.map(r => r.code));
+        const kids = [], pars = [];
+        for (const c of have) { const p = icdParent(c, have); if (p) { kids.push(c); pars.push(p); } }
+        for (let i = 0; i < kids.length; i += 5000)
+          await client.query(`INSERT INTO code_dict_isa (sys, child_code, parent_code) SELECT 'icd10', c, p FROM unnest($1::text[], $2::text[]) t(c, p) ON CONFLICT DO NOTHING`, [kids.slice(i, i + 5000), pars.slice(i, i + 5000)]);
+        counts.links += kids.length;
+      }
+      await bumpVersion(client);
+      await client.query('COMMIT');
+    } catch (e) { try { await client.query('ROLLBACK'); } catch (x) { /* ignore */ } throw e; }
+    finally { client.release(); }
+    return { sys, format, ...counts };
+  }
+  async function clearCodeDict(q) {
+    const sys = String(q.sys || ''); if (!SYS_LABEL[sys]) throw httpError(400, 'Unknown code system.');
+    const c = await pool.connect();
+    try { await c.query('BEGIN'); await c.query('DELETE FROM code_dict WHERE sys = $1', [sys]); await c.query('DELETE FROM code_dict_isa WHERE sys = $1', [sys]); await bumpVersion(c); await c.query('COMMIT'); }
+    catch (e) { try { await c.query('ROLLBACK'); } catch (x) { /* ignore */ } throw e; }
+    finally { c.release(); }
+    return { sys };
+  }
+
   async function clearHierarchy() {
     const c = await pool.connect();
     try { await c.query('BEGIN'); await c.query('DELETE FROM snomed_isa'); await c.query('DELETE FROM snomed_concept'); await bumpVersion(c); await c.query('COMMIT'); }
@@ -811,11 +949,13 @@ function register(app, pool, opts = {}) {
   app.post('/api/snomed/query/build', wrap(req => buildQuery(req.body || {})));
   app.post('/api/snomed/hierarchy/load', wrap(req => loadHierarchy(req.body || {})));
   app.delete('/api/snomed/hierarchy', wrap(() => clearHierarchy()));
+  app.post('/api/codedict/load', wrap(req => loadCodeDict(req.body || {})));
+  app.delete('/api/codedict', wrap(req => clearCodeDict(req.query || {})));
 }
 
 module.exports = register;
 module.exports.DOMAINS = DOMAINS;
-module.exports._test = { lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS };
+module.exports._test = { lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS };
 
 // ---------------------------------------------------------------------------------------------------------------------
 module.exports.selftest = () => {
@@ -852,6 +992,23 @@ module.exports.selftest = () => {
   const sq = t.sysCase('dx', 'code', 'code_system');
   assert.ok(sq.includes("'icd10'") && sq.includes("LIKE '%snomed%'") && sq.includes("~ 'icd-?10'") && sq.includes("^[A-Za-z][0-9]{2}"), 'dx maps SNOMED / ICD-10 and falls back on the code shape');
   assert.ok(t.sysCase('rx', 'c', 's').includes("THEN 'rxnorm' WHEN") && t.sysCase('ob', 'c', 's').includes("THEN 'loinc' WHEN"));
+  // loaded dictionaries: real-release line formats and ICD-10 parents by code shape
+  const P = (f, l, c) => t.parseDictRow(f, l, c || {});
+  assert.deepStrictEqual(P('icd10cm-order', '00001 A000    1 Cholera due to Vibrio cholerae 01, biovar cholerae                                        Cholera due to Vibrio cholerae 01, biovar cholerae'), { code: 'A00.0', display: 'Cholera due to Vibrio cholerae 01, biovar cholerae', rank: 0 });
+  const lc = {}; assert.strictEqual(P('loinc-csv', '"LOINC_NUM","COMPONENT","STATUS","LONG_COMMON_NAME"', lc), null);
+  assert.deepStrictEqual(P('loinc-csv', '"2345-7","Glucose","ACTIVE","Glucose [Mass/volume] in Serum or Plasma"', lc), { code: '2345-7', display: 'Glucose [Mass/volume] in Serum or Plasma', rank: 0 });
+  assert.strictEqual(P('loinc-csv', '"1-1","Old","DEPRECATED","Old thing"', lc), null);
+  assert.throws(() => P('loinc-csv', 'a,b,c', {}), /LOINC_NUM/);
+  assert.deepStrictEqual(P('rxnorm-rrf', '161|ENG|P|L1|PF|S1|Y|A1||161||RXNORM|IN|161|Acetaminophen|0|N|256|'), { code: '161', display: 'Acetaminophen', rank: 0 });
+  assert.strictEqual(P('rxnorm-rrf', '161|ENG|P|L1|PF|S1|Y|A1||161||MSH|MH|D000082|Acetaminophen|0|N|256|'), null);
+  assert.deepStrictEqual(P('rxnorm-rel', '161|A1|CUI|RN|198440|A2|CUI|has_ingredient|R1||RXNORM|RXNORM||N|N|'), { child: '198440', parent: '161' });
+  assert.deepStrictEqual(P('rxnorm-rel', '198440|A2|CUI|RB|161|A1|CUI|ingredient_of|R1||RXNORM|RXNORM||N|N|'), { child: '198440', parent: '161' });
+  assert.deepStrictEqual(P('csv', 'E11,Type 2 diabetes mellitus,E08-E13', {}), { code: 'E11', display: 'Type 2 diabetes mellitus', rank: 0, parent: 'E08-E13' });
+  assert.strictEqual(P('csv', 'code,name,parent', {}), null);
+  const have = new Set(['E11', 'E11.6', 'E11.65', 'E11.9']);
+  assert.strictEqual(t.icdParent('E11.65', have), 'E11.6'); assert.strictEqual(t.icdParent('E11.9', have), 'E11'); assert.strictEqual(t.icdParent('E11', have), null);
+  assert.strictEqual(t.icdParent('E11.641', new Set(['E11', 'E11.641'])), 'E11');
+  assert.ok(t.DICT_DOMAINS.rxnorm.includes('rx') && !t.DICT_DOMAINS.icd10.includes('rx'));
   // demo hierarchy: every link endpoint has a name, no self links, no duplicates
   const seen = new Set();
   for (const [c, p] of t.DEMO_EDGES) { assert.ok(t.DEMO_NAMES[c] && t.DEMO_NAMES[p], `unnamed concept in ${c}->${p}`); assert.notStrictEqual(c, p); assert.ok(!seen.has(c + p)); seen.add(c + p); }

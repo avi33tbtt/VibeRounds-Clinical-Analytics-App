@@ -2098,7 +2098,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
 // Import password lock: POSTs that write data to the database need the import password. It is asked once per browser tab
 // (kept in sessionStorage, never in the page or the server logs) and sent in the X-Import-Password header.
 (function () {
-    const GATED = ['/api/import-fhir', '/api/init-schema', '/api/ehr/fetch', '/api/snomed/hierarchy/load'];
+    const GATED = ['/api/import-fhir', '/api/init-schema', '/api/ehr/fetch', '/api/snomed/hierarchy/load', '/api/codedict/load'];
     const KEY = 'vrImportPw', realFetch = window.fetch.bind(window);
     const gated = (url, opts) => { try { return String((opts && opts.method) || 'GET').toUpperCase() === 'POST' && GATED.includes(new URL(typeof url === 'string' ? url : url.url, location.href).pathname); } catch (e) { return false; } };
     const get = () => { try { return sessionStorage.getItem(KEY) || ''; } catch (e) { return ''; } };
@@ -5919,7 +5919,7 @@ document.addEventListener('DOMContentLoaded', function () {
             S.status = await api('/api/snomed/status');
         } catch (e) { msg('Could not reach the server: ' + e.message, 'error'); return; }
         if (!S.ticked.size) { const b = builtKeys(); (b.length ? b : ['dx']).forEach(k => S.ticked.add(k)); }
-        renderScope(); renderDomains(); renderHier(); renderLock(); renderRules();
+        renderScope(); renderDomains(); renderHier(); renderDicts(); renderLock(); renderRules();
     }
 
     function renderScope() {
@@ -6016,6 +6016,57 @@ document.addEventListener('DOMContentLoaded', function () {
         hierAction(() => api('/api/snomed/hierarchy', { method: 'DELETE' }), () => 'Hierarchy removed.');
     });
 
+    // ---------------- real dictionaries (optional) ----------------
+    const DICT_OFF_KEY = 'vr.sq.dictOff';
+    const loadDictOff = () => { try { const v = JSON.parse(localStorage.getItem(DICT_OFF_KEY) || '[]'); return new Set(Array.isArray(v) ? v : []); } catch (e) { return new Set(); } };
+    S.dictOff = loadDictOff();                                           // systems whose loaded dictionary the user switched off for suggestions
+    const dictOf = u => ((S.status && S.status.dictionaries) || []).find(d => uiSys(d.sys) === u || d.sys === u);
+    const useDict = u => { const d = dictOf(u); return !!d && !S.dictOff.has(u); };
+    const DICT_SYS = ['icd10', 'loinc', 'rxnorm'];
+    function renderDicts() {
+        const list = (S.status && S.status.dictionaries) || [], box = $('sqDictList');
+        $('sqDictsSummary').textContent = 'Real code dictionaries: ' + (list.length ? list.map(d => d.label).join(', ') + ' loaded' : 'none loaded (optional)');
+        box.innerHTML = DICT_SYS.map(k => {
+            const d = list.find(x => x.sys === k);
+            return '<div class="sq-row" style="gap:10px; align-items:center;"><b style="min-width:80px;">' + esc(uiLabel(k)) + '</b>' + (d
+                ? '<span>' + plural(d.codes, 'code') + (d.links ? ', ' + plural(d.links, 'link') : ', no hierarchy') + '</span>' +
+                  '<label class="sq-check"><input type="checkbox" data-dict-use="' + k + '"' + (S.dictOff.has(k) ? '' : ' checked') + '> Use for suggestions</label>' +
+                  '<button type="button" class="btn-danger" data-dict-del="' + k + '">Remove</button>'
+                : '<span class="sq-dim">not loaded: suggestions come from the codes in your data</span>') + '</div>';
+        }).join('');
+        const sel = $('sqDictSys'), prev = sel.value;
+        sel.innerHTML = DICT_SYS.map(k => '<option value="' + k + '">' + esc(uiLabel(k)) + '</option>').join('');
+        if (prev) sel.value = prev;
+        fillFormats();
+    }
+    function fillFormats() {
+        const f = (S.status && S.status.dictFormats) || {}, sys = $('sqDictSys').value, fmt = $('sqDictFmt'), prev = fmt.value;
+        fmt.innerHTML = Object.keys(f).filter(k => f[k].systems.includes(sys)).map(k => '<option value="' + k + '">' + esc(f[k].label) + '</option>').join('');
+        if (prev && [...fmt.options].some(o => o.value === prev)) fmt.value = prev;
+    }
+    $('sqDictSys').addEventListener('change', fillFormats);
+    $('sqDictList').addEventListener('change', e => {
+        const k = e.target.dataset.dictUse; if (!k) return;
+        if (e.target.checked) S.dictOff.delete(k); else S.dictOff.add(k);
+        try { localStorage.setItem(DICT_OFF_KEY, JSON.stringify([...S.dictOff])); } catch (x) { /* applies this session */ }
+        S.rules.forEach(r => { r.hits = null; });
+    });
+    $('sqDictList').addEventListener('click', e => {
+        const k = e.target.dataset.dictDel; if (!k) return;
+        if (!confirm('Remove the loaded ' + uiLabel(k) + ' dictionary? Suggestions go back to the codes in your data.')) return;
+        hierAction(() => api('/api/codedict?sys=' + encodeURIComponent(k), { method: 'DELETE' }), () => uiLabel(k) + ' dictionary removed.');
+    });
+    $('sqDictLoad').addEventListener('click', async () => {
+        const file = $('sqDictFile').files[0], path = $('sqDictPath').value.trim();
+        if (!file && !path) { msg('Choose a file or type a path on the server.', 'error'); return; }
+        const body = { sys: $('sqDictSys').value, format: $('sqDictFmt').value, replace: $('sqDictReplace').checked };
+        if (file) {
+            if (file.size > 150 * 1024 * 1024) { msg('That file is too big for the browser. Copy it to the server and use the path box instead.', 'error'); return; }
+            body.text = await file.text();
+        } else body.path = path;
+        hierAction(async () => { const d = await post('/api/codedict/load', body); S.sysOn.add(uiSys(d.sys)); try { localStorage.setItem(SYS_KEY, JSON.stringify([...S.sysOn])); } catch (x) { /* session only */ } renderSystems(); return d; }, d => 'Loaded ' + plural(d.codes, 'code') + (d.links ? ' and ' + plural(d.links, 'link') : '') + ' into ' + uiLabel(d.sys) + '.');
+    });
+
     function renderLock() {
         const on = builtKeys().length > 0;
         ['sqStep2', 'sqStep3'].forEach(id => {
@@ -6041,6 +6092,9 @@ document.addEventListener('DOMContentLoaded', function () {
     function availSys(domain) {
         const m = {};
         domSystems(domain).forEach(x => { const u = uiSys(x.sys); m[u] = (m[u] || 0) + x.inData; });
+        // a loaded dictionary can be searched even when the data has no code of that system yet
+        const dd = (S.status && S.status.dictDomains) || {};
+        DICT_SYS.forEach(u => { if (useDict(u) && (dd[u] || []).includes(domain) && !(u in m)) m[u] = 0; });
         return SYS_UI.filter(u => S.sysOn.has(u[0]) && u[0] in m).map(u => ({ sys: u[0], label: u[1], inData: m[u[0]] }));
     }
     // Keep the rule's system valid. A changed system drops the picked concepts (codes of two systems are never mixed in one rule),
@@ -6122,7 +6176,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const picked = r.concepts.some(x => sameC(x, { code: h.code, sys: h.sys }));
             return '<button type="button" class="sq-res' + (picked ? ' is-picked' : '') + '" data-act="pick" data-code="' + esc(h.code) + '" data-sys="' + esc(h.sys || '') + '" data-display="' + esc(h.display || '') + '">' +
                 '<span class="sq-res-name">' + esc(h.display || '(no name)') + '</span>' +
-                '<span class="sq-res-meta"><code>' + esc(h.code) + '</code> ' + (domSystems(r.domain).length > 1 ? '<span class="sq-dim">' + esc(h.sysLabel || sysLabelOf(h.sys)) + '</span> ' : '') + (h.inData ? plural(h.patients, 'patient') : plural(h.patientsRollup, 'patient') + ' via children') + '</span></button>';
+                '<span class="sq-res-meta"><code>' + esc(h.code) + '</code> ' + (domSystems(r.domain).length > 1 ? '<span class="sq-dim">' + esc(h.sysLabel || sysLabelOf(h.sys)) + '</span> ' : '') + (h.inData ? plural(h.patients, 'patient') : h.fromDict ? 'dictionary only, not in your data' : plural(h.patientsRollup, 'patient') + ' via children') + '</span></button>';
         }).join('') : '<div class="sq-res-empty">Nothing in this dictionary matches. Try another word or a code.</div>';
         box.hidden = false;
     }
@@ -6130,7 +6184,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!r.sys) { r.hits = null; renderHits(r); return; }
         const my = ++r.sseq;
         try {
-            const d = await api('/api/snomed/search?domain=' + r.domain + '&q=' + encodeURIComponent(r.q) + '&limit=40&system=' + encodeURIComponent(sysParam(r.sys)));
+            const d = await api('/api/snomed/search?domain=' + r.domain + '&q=' + encodeURIComponent(r.q) + '&limit=40&system=' + encodeURIComponent(sysParam(r.sys)) + (useDict(r.sys) ? '&dict=1' : ''));
             if (my !== r.sseq) return;
             r.hits = d.concepts; renderHits(r);
         } catch (e) {
@@ -6318,6 +6372,39 @@ document.addEventListener('DOMContentLoaded', function () {
                             <button type="button" id="sqClearHier" class="btn-danger">Remove all links</button>
                         </div>
                         <p class="sq-dim">After changing the hierarchy, prepare the dictionary again so parent concepts get their patient counts.</p>
+                    </div>
+                </details>
+
+                <details id="sqDicts" class="sq-hier">
+                    <summary id="sqDictsSummary">Real code dictionaries (optional)</summary>
+                    <div class="sq-hier-body">
+                        <p>Load an official release of ICD-10, LOINC or RxNorm and the suggestions show its real names, including codes that are not in your data yet (marked "dictionary only"). ICD-10 and RxNorm also get descendants / ancestors. Files are not included with the app: use your own copy from the publisher (SNOMED CT keeps its own loader above).</p>
+                        <div id="sqDictList" class="sq-dim"></div>
+                        <div class="sq-grid2">
+                            <div>
+                                <label for="sqDictSys">Code system</label>
+                                <select id="sqDictSys"></select>
+                            </div>
+                            <div>
+                                <label for="sqDictFmt">File type</label>
+                                <select id="sqDictFmt"></select>
+                            </div>
+                            <div>
+                                <label for="sqDictFile">File from this computer</label>
+                                <input type="file" id="sqDictFile" accept=".txt,.csv,.rrf">
+                            </div>
+                            <div>
+                                <label for="sqDictPath">or a path on the server (for large files)</label>
+                                <input type="text" id="sqDictPath" placeholder="/data/RXNCONSO.RRF" autocomplete="off">
+                            </div>
+                        </div>
+                        <div class="sq-row">
+                            <label class="sq-check"><input type="checkbox" id="sqDictReplace" checked> Replace what is already loaded for this system</label>
+                        </div>
+                        <div class="sq-row">
+                            <button type="button" id="sqDictLoad" class="btn-secondary">Load dictionary</button>
+                            <span class="sq-dim">RxNorm: load RXNCONSO.RRF first, then RXNREL.RRF (untick Replace) for the links.</span>
+                        </div>
                     </div>
                 </details>
             </div>
