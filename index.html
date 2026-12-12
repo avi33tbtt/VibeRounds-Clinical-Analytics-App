@@ -2339,7 +2339,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                     <div id="peDetail" class="pe-card" style="display:none;"></div>
                 </details>
                 <script>
-                const PE = { offset: 0, total: 0, limit: 25, opened: false, tok: 0, rec: null, tab: 'timeline', labsAbnOnly: false, stale: false, rl: 0, lastOk: false, lastCohortId: null };
+                const PE = { offset: 0, total: 0, limit: 25, opened: false, tok: 0, rec: null, tab: 'timeline', view: 'grouped', labsAbnOnly: false, stale: false, rl: 0, lastOk: false, lastCohortId: null };
                 const peEl = id => document.getElementById(id);
                 const peFlagTxt = { high: '▲ high', low: '▼ low', abnormal: '! abnormal' };
                 function peFirstOpen() { if (!PE.opened || PE.stale) { PE.opened = true; PE.stale = false; peReload({ render: false }); } }
@@ -2482,31 +2482,59 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 const peNone = t => `<div style="padding:8px 0; font-size:13px;">No ${t} imported for this patient.</div>`;
                 const peTable = (head, rows) => `<div style="overflow-x:auto;"><table class="data-table" style="font-size:12.5px;"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
                 const peD = d => escapeHtml(d || 'undated');
+                // Active vs not active, from the record's own status text (FHIR clinicalStatus for conditions, status for medications).
+                // Resolved, inactive, remission, completed, stopped and similar count as not active; a missing or unknown status counts as active.
+                const peInactiveSet = new Set(['resolved', 'inactive', 'remission', 'remitted', 'abated', 'completed', 'stopped', 'ended', 'finished', 'discontinued', 'cancelled', 'canceled', 'not-taken', 'entered-in-error', 'refuted']);
+                const peIsActive = st => !peInactiveSet.has(String(st || '').toLowerCase().trim());
+                const peByDate = (a, b) => (a || '9999').localeCompare(b || '9999');
+                // "Active first" (default) or "Time order only" switch shared by the Timeline, Conditions, Medications and All records tabs.
+                function peSetView(v) { PE.view = v; peRenderRecord(); }
+                const peViewBar = () => `<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:0 0 8px; font-size:12.5px;"><span class="pe-note">View:</span>
+                    <button class="pe-tab${PE.view === 'grouped' ? ' on' : ''}" onclick="peSetView('grouped')" title="Active records on top in date order, then resolved / not active records in date order">Active first</button>
+                    <button class="pe-tab${PE.view === 'time' ? ' on' : ''}" onclick="peSetView('time')" title="Everything in one list in date order">Time order only</button></div>`;
+                const peGroupHead = (t, n) => `<div class="pe-year" style="margin-top:16px; color:var(--ink-2, #333);">${escapeHtml(t)} <span class="pe-note">${n}</span></div>`;
                 function peTimeline(r) {
                     const ev = [];
-                    r.conditions.forEach(x => ev.push({ d: x.date, k: 'condition', t: x.display + (x.status && x.status !== 'active' ? ` (${x.status})` : '') }));
-                    r.medications.forEach(x => ev.push({ d: x.date, k: 'medication', t: x.display + (x.dosage ? ' – ' + x.dosage : '') }));
+                    r.conditions.forEach(x => ev.push({ d: x.date, k: 'condition', g: peIsActive(x.status) ? 'a' : 'r', t: x.display + (x.status && x.status !== 'active' ? ` (${x.status})` : '') }));
+                    r.medications.forEach(x => ev.push({ d: x.date, k: 'medication', g: peIsActive(x.status) ? 'a' : 'r', t: x.display + (x.dosage ? ' – ' + x.dosage : '') + (x.status && x.status !== 'active' ? ` (${x.status})` : '') }));
                     r.procedures.forEach(x => ev.push({ d: x.date, k: 'procedure', t: x.display }));
                     r.encounters.forEach(x => ev.push({ d: x.start, k: 'encounter', t: [x.type || x.class, x.reason].filter(Boolean).join(': ') + (x.end && x.end !== x.start ? ` (until ${x.end})` : '') }));
                     r.immunizations.forEach(x => ev.push({ d: x.date, k: 'vaccine', t: x.display || x.code }));
                     r.labs.filter(x => x.flag === 'high' || x.flag === 'low' || x.flag === 'abnormal').forEach(x => ev.push({ d: x.date, k: 'lab', t: `${x.display}: ${x.value === null ? x.textValue : x.value} ${x.unit || ''} ${peFlagTxt[x.flag]}`.trim(), flag: x.flag }));
                     if (!ev.length) return peNone('events');
-                    ev.sort((a, b) => (a.d || '9999').localeCompare(b.d || '9999') || a.k.localeCompare(b.k));
-                    const CAP = 400, shown = ev.slice(0, CAP); let year = null, out = '';
-                    for (const e of shown) {
+                    const cmp = (a, b) => (a.d || '9999').localeCompare(b.d || '9999') || a.k.localeCompare(b.k);
+                    ev.sort(cmp);
+                    const CAP = 400, one = e => `<div class="pe-ev"><span class="d">${peD(e.d)}</span><span class="k ${e.k}">${e.k}</span><span${e.flag ? ` class="pe-flag-${e.flag}"` : ''}>${escapeHtml(e.t)}</span></div>`;
+                    const run = (list, head) => { let year = null, out = ''; for (const e of list.slice(0, CAP)) {
                         const y = e.d ? e.d.slice(0, 4) : 'Undated';
                         if (y !== year) { year = y; out += `<div class="pe-year">${escapeHtml(y)}</div>`; }
-                        out += `<div class="pe-ev"><span class="d">${peD(e.d)}</span><span class="k ${e.k}">${e.k}</span><span${e.flag ? ` class="pe-flag-${e.flag}"` : ''}>${escapeHtml(e.t)}</span></div>`;
+                        out += one(e); }
+                        return (head || '') + out + (list.length > CAP ? `<div class="pe-note" style="margin-top:8px;">Showing the first ${CAP} of ${list.length} events${head ? ' in this group' : ''}.</div>` : ''); };
+                    let body;
+                    if (PE.view === 'time') body = run(ev);
+                    else {
+                        const act = ev.filter(e => e.g === 'a'), res = ev.filter(e => e.g === 'r'), oth = ev.filter(e => !e.g);
+                        body = (act.length ? run(act, peGroupHead('Active conditions and medications', act.length)) : '')
+                            + (res.length ? run(res, peGroupHead('Resolved / not active conditions and medications', res.length)) : '')
+                            + (oth.length ? run(oth, peGroupHead('Other events: procedures, encounters, vaccines, abnormal labs (no active / resolved status)', oth.length)) : '');
                     }
-                    return `<div class="pe-note">Conditions, medications, procedures, encounters, vaccines and abnormal lab results in date order. Normal and unflagged labs are on the Labs tab.</div>${out}${ev.length > CAP ? `<div class="pe-note" style="margin-top:8px;">Showing the first ${CAP} of ${ev.length} events.</div>` : ''}`;
+                    return `${peViewBar()}<div class="pe-note">${PE.view === 'time' ? 'Conditions, medications, procedures, encounters, vaccines and abnormal lab results in date order.' : 'Active conditions and medications first, then resolved / not active ones, then events that have no status; each group in date order.'} Normal and unflagged labs are on the Labs tab.</div>${body}`;
+                }
+                // Rows for a status-bearing list: time order, or active records first and resolved / not active below (each in date order).
+                function peStatusRows(items, nCols, rowFn) {
+                    const sorted = items.slice().sort((x, y) => peByDate(x.date, y.date));
+                    if (PE.view === 'time') return sorted.map(rowFn);
+                    const act = sorted.filter(x => peIsActive(x.status)), res = sorted.filter(x => !peIsActive(x.status));
+                    const hd = (t, n) => `<tr><td colspan="${nCols}" style="background:var(--green-l); font-weight:600; font-size:12px;">${escapeHtml(t)} <span class="pe-note">${n}</span></td></tr>`;
+                    return [].concat(act.length ? [hd('Active', act.length)].concat(act.map(rowFn)) : [], res.length ? [hd('Resolved / not active', res.length)].concat(res.map(rowFn)) : []);
                 }
                 function peConditions(r) {
                     if (!r.conditions.length) return peNone('conditions');
-                    return peTable(['Onset', 'Condition', 'Code', 'Status', 'Narrative'], r.conditions.map(x => `<tr><td>${peD(x.date)}</td><td>${escapeHtml(x.display)}</td><td class="pe-note">${escapeHtml(x.code || '')}</td><td>${escapeHtml(x.status || '–')}</td><td class="pe-note">${escapeHtml(x.note || '')}</td></tr>`));
+                    return peViewBar() + peTable(['Onset', 'Condition', 'Code', 'Status', 'Narrative'], peStatusRows(r.conditions, 5, x => `<tr><td>${peD(x.date)}</td><td>${escapeHtml(x.display)}</td><td class="pe-note">${escapeHtml(x.code || '')}</td><td>${escapeHtml(x.status || '–')}</td><td class="pe-note">${escapeHtml(x.note || '')}</td></tr>`));
                 }
                 function peMeds(r) {
                     if (!r.medications.length) return peNone('medications');
-                    return peTable(['Prescribed', 'Medication', 'Code', 'Status', 'Dosage'], r.medications.map(x => `<tr><td>${peD(x.date)}</td><td>${escapeHtml(x.display)}</td><td class="pe-note">${escapeHtml(x.code || '')}</td><td>${escapeHtml(x.status || '–')}</td><td class="pe-note">${escapeHtml(x.dosage || '')}</td></tr>`));
+                    return peViewBar() + peTable(['Prescribed', 'Medication', 'Code', 'Status', 'Dosage'], peStatusRows(r.medications, 5, x => `<tr><td>${peD(x.date)}</td><td>${escapeHtml(x.display)}</td><td class="pe-note">${escapeHtml(x.code || '')}</td><td>${escapeHtml(x.status || '–')}</td><td class="pe-note">${escapeHtml(x.dosage || '')}</td></tr>`));
                 }
                 function peProcs(r) {
                     if (!r.procedures.length) return peNone('procedures');
@@ -2547,8 +2575,10 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                     const sec = (title, n, unit, body) => `<div class="pa-sec"><h4>${title} <span class="pe-note">${n} ${unit}</span></h4>${body}</div>`;
                     const range = ds => { const d = ds.filter(Boolean).sort(); return d.length ? (d[0] === d[d.length - 1] ? d[0] : d[0] + ' → ' + d[d.length - 1]) : 'undated'; };
 
-                    const dx = sec('Diagnoses', r.conditions.length, r.conditions.length === 1 ? 'record' : 'records',
-                        list(r.conditions, 'condition', x => x.display + (x.code ? ` [${x.code}]` : '') + (x.status && x.status !== 'active' ? ` (${x.status})` : '')));
+                    const dxText = x => x.display + (x.code ? ` [${x.code}]` : '') + (x.status && x.status !== 'active' ? ` (${x.status})` : '');
+                    const dxAct = r.conditions.filter(x => peIsActive(x.status)), dxRes = r.conditions.filter(x => !peIsActive(x.status));
+                    const dx = sec('Diagnoses', r.conditions.length, r.conditions.length === 1 ? 'record' : 'records', PE.view === 'time' ? list(r.conditions, 'condition', dxText)
+                        : (dxAct.length ? peGroupHead('Active', dxAct.length) + list(dxAct, 'condition', dxText) : '') + (dxRes.length ? peGroupHead('Resolved / not active', dxRes.length) + list(dxRes, 'condition', dxText) : '') || list([], 'condition', dxText));
                     const pr = sec('Procedures', r.procedures.length, r.procedures.length === 1 ? 'record' : 'records',
                         list(r.procedures, 'procedure', x => x.display + (x.code ? ` [${x.code}]` : '')));
 
@@ -2566,7 +2596,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                         return `<div class="pa-node lab"><span class="nm">${escapeHtml(l.display)}</span><span class="x">×${l.pts.length}</span> <span class="pe-note">${l.unit ? escapeHtml(l.unit) + ' · ' : ''}${escapeHtml(l.code || '')}</span>${peTrend(l.pts)}<div class="pa-vals">${vals}</div></div>`; }).join('')}</div>` : '<div class="pe-note">None recorded.</div>';
                     const lab = sec('Labs / vitals', labs.length, `distinct tests (${r.labs.length} results)`, labBody);
 
-                    return `<div class="pe-note">Everything recorded for this patient in one place. Diagnoses and procedures are listed record by record; medications and labs appear once each with how often they occur. Labs with two or more numeric values show a trend chart (dots coloured by flag) and the change from first to last. Abnormal values are colour-coded; hover a value for its flag.</div>${dx}${pr}${med}${lab}`;
+                    return `${peViewBar()}<div class="pe-note">Everything recorded for this patient in one place. Diagnoses and procedures are listed record by record; medications and labs appear once each with how often they occur. Labs with two or more numeric values show a trend chart (dots coloured by flag) and the change from first to last. Abnormal values are colour-coded; hover a value for its flag.</div>${dx}${pr}${med}${lab}`;
                 }
                 function peSpark(pts, flag) {
                     const vs = pts.map(x => x.value).filter(v => v !== null);
@@ -2609,7 +2639,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 const pxDay = s => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5 : null);
                 const pxIso = n => new Date(n * 864e5).toISOString().slice(0, 10);
                 function pxState(r) {
-                    if (!PE.ex || PE.ex.pid !== r.patient.id) PE.ex = { pid: r.patient.id, idx: '', pre: 7, post: 14, sel: 'dx', even: false, allLabs: false, zoom: 1, hide: {}, pick: null, jump: null, jumpHead: null };
+                    if (!PE.ex || PE.ex.pid !== r.patient.id) PE.ex = { pid: r.patient.id, idx: '', pre: 7, post: 14, sel: 'dx', even: false, allLabs: false, activeOnly: false, zoom: 1, hide: {}, pick: null, jump: null, jumpHead: null };
                     return PE.ex;
                 }
                 function pxIndexOpts(r) {
@@ -2620,8 +2650,8 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 function pxBuild(r, S) {
                     const opts = pxIndexOpts(r), io = S.idx ? opts.find(o => o.key === S.idx) : null, I = io ? pxDay(io.date) : null, evs = [];
                     const add = o => { o.i = evs.length; o.n = pxDay(o.d); o.m = pxDay(o.end); o.heads = []; evs.push(o); return o; };
-                    r.conditions.forEach(x => { const lane = io && (x.code || x.display) === io.key ? 'dx' : 'comorb'; const e = add({ d: x.date, k: 'condition', lane, t: x.display, code: x.code, status: x.status, note: x.note }); if (io) e.heads.push(lane); });
-                    r.medications.forEach(x => add({ d: x.date, k: 'medication', lane: 'med', t: x.display, code: x.code, status: x.status, dosage: x.dosage, note: x.note }).heads.push('med'));
+                    r.conditions.forEach(x => { const lane = io && (x.code || x.display) === io.key ? 'dx' : 'comorb'; if (S.activeOnly && lane !== 'dx' && !peIsActive(x.status)) return; const e = add({ d: x.date, k: 'condition', lane, t: x.display, code: x.code, status: x.status, note: x.note }); if (io) e.heads.push(lane); });
+                    r.medications.filter(x => !S.activeOnly || peIsActive(x.status)).forEach(x => add({ d: x.date, k: 'medication', lane: 'med', t: x.display, code: x.code, status: x.status, dosage: x.dosage, note: x.note }).heads.push('med'));
                     r.procedures.forEach(x => add({ d: x.date, k: 'procedure', lane: 'proc', t: x.display, code: x.code, note: x.note }).heads.push('proc'));
                     r.encounters.forEach(x => add({ d: x.start, end: x.end, k: 'encounter', lane: 'enc', t: [x.type || x.class, x.reason].filter(Boolean).join(': ') || 'Encounter', status: x.status, cls: x.class }));
                     r.labs.forEach(x => {
@@ -2667,6 +2697,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                     const ctl = `<div class="px-ctl"><label>Index diagnosis<br><select onchange="pxSetIdx(this.value)"><option value="">– choose from this patient's diagnoses –</option>${opts}</select></label>
                         <label>Presentation window<br><input type="number" min="0" max="3650" value="${S.pre}" ${has ? '' : 'disabled'} onchange="pxDays('pre', this.value)" style="width:70px;"> days before index</label>
                         <label>Initial plan window<br><input type="number" min="0" max="3650" value="${S.post}" ${has ? '' : 'disabled'} onchange="pxDays('post', this.value)" style="width:70px;"> days from index</label>
+                        <div>Show<br><span style="display:inline-flex; gap:6px;"><button class="pe-tab${S.activeOnly ? '' : ' on'}" style="margin:0;" onclick="pxSet('activeOnly', false)" title="Every condition and medication, resolved ones included">All</button><button class="pe-tab${S.activeOnly ? ' on' : ''}" style="margin:0;" onclick="pxSet('activeOnly', true)" title="Hides resolved / inactive conditions and medications (the index diagnosis stays); procedures, encounters and labs have no active status and stay">Active only</button></span></div>
                         <label class="px-chk"><input type="checkbox" ${S.even ? 'checked' : ''} onchange="pxSet('even', this.checked)"> even spacing (skip quiet gaps)</label>
                         <label class="px-chk"><input type="checkbox" ${S.allLabs ? 'checked' : ''} onchange="pxSet('allLabs', this.checked)"> include normal / unflagged labs</label></div>`;
                     const note = `<div class="pe-note" style="margin:6px 0;">${has ? 'Every other diagnosis is shown as a comorbidity. The windows are only a way to slice time around the index date; they are not clinical definitions, and nothing here is inferred. A record can sit under more than one heading.' : 'Choose an index diagnosis to split the record into headings. Until then, all conditions are shown under Comorbidities and nothing is grouped by phase.'}</div>`;
