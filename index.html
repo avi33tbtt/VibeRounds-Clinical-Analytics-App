@@ -47,7 +47,6 @@
             color: white;
             text-decoration: none;
             font-size: 13px;
-            transition: background-color 0.3s;
         }
         .branding .site-link:hover {
             background-color: rgba(255, 255, 255, 0.3);
@@ -343,7 +342,6 @@
             cursor: pointer;
             border-radius: 4px;
             font-weight: bold;
-            transition: background-color 0.3s ease;
         }
         .btn-success:hover {
             background-color: #45a049;
@@ -556,7 +554,7 @@
 .db-actions select { padding:9px 10px; border:1px solid var(--line-strong); border-radius:6px; font-size:13px; min-width:260px; }
 .db-progress { margin-top:12px; }
 .db-progress-bar { height:10px; background:#dfe8e3; border-radius:6px; overflow:hidden; }
-.db-progress-bar > div { height:100%; width:0; background:var(--green); transition:width .2s; }
+.db-progress-bar > div { height:100%; width:0; background:var(--green); }
 .db-stale { background:#fff4e5; border:1px solid #ffd59e; color:#7a4a00; border-radius:8px; padding:10px 14px; font-size:13px; margin-bottom:14px; }
 .db-toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 14px; }
 .db-toolbar input[type=search] { padding:8px 10px; border:1px solid var(--line-strong); border-radius:6px; font-size:13px; min-width:200px; }
@@ -654,7 +652,6 @@ details.db-domain[open] > summary .db-domain-head { margin-bottom:12px; }
 }
 
 /* ---------- Base ---------- */
-html { scroll-behavior: smooth; }
 body {
     font-family: var(--font-ui);
     font-size: 15px;
@@ -760,7 +757,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--green); }
     font-weight: 500;
     line-height: 1.2;
     box-shadow: none;
-    transition: background-color 0.15s ease, color 0.15s ease;
 }
 .tab-container .tabs .tab:hover { background: #e7f0eb; color: var(--ink); }
 .tab-container .tabs .tab.active {
@@ -786,11 +782,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--green); }
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
     box-shadow: var(--shadow-1);
-}
-.tab-panel.active { animation: panel-in 0.22s ease-out; }
-@keyframes panel-in {
-    from { opacity: 0; transform: translateY(4px); }
-    to   { opacity: 1; transform: none; }
 }
 
 /* ---------- Typography ---------- */
@@ -848,7 +839,6 @@ button, .btn-primary, .btn-secondary, .btn-success, .btn-warning, .btn-danger,
     border-radius: var(--r-sm);
     cursor: pointer;
     box-shadow: 0 1px 0 rgba(255, 255, 255, 0.16) inset, 0 1px 2px rgba(16, 48, 36, 0.18);
-    transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.05s ease;
 }
 .btn-warning, .btn-danger, .btn-success, .copy-btn { padding: 8px 14px; font-size: 13px; }
 .download-btn { margin-top: 15px; }
@@ -903,7 +893,6 @@ input:not([type]), select, textarea {
     border-radius: var(--r-sm) !important;
     background-color: #fff;
     color: var(--ink);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 input[type="text"], input[type="search"], input[type="number"], input[type="password"],
 input:not([type]), select { font-family: var(--font-ui); font-size: 14px; }
@@ -995,7 +984,6 @@ label { color: var(--ink); }
     font-weight: 600;
     line-height: 24px;
     white-space: nowrap;
-    transition: width 0.35s ease;
 }
 #progressDetails { display: inline; }
 
@@ -1122,7 +1110,6 @@ label { color: var(--ink); }
 .method-option {
     background-color: #fff;
     border-color: var(--line) !important;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
 }
 .method-option:hover {
     border-color: var(--green) !important;
@@ -1159,7 +1146,7 @@ div.modal {
     background-color: #fff;
     box-shadow: 0 30px 70px -20px rgba(8, 30, 22, 0.5);
 }
-.modal .close-button { color: var(--muted); transition: color 0.15s ease; }
+.modal .close-button { color: var(--muted); }
 .modal .close-button:hover, .modal .close-button:focus { color: var(--ink); }
 .builder-section label { font-size: 14px; font-weight: 600; color: var(--ink); }
 .radio-group label { font-weight: 400; color: var(--ink-2); }
@@ -1265,7 +1252,7 @@ div.modal {
 }
 .sub-nav a {
     padding: 7px 14px; border-radius: 8px; font-size: 13.5px; font-weight: 500;
-    color: var(--ink-2); text-decoration: none; transition: background-color .15s, color .15s;
+    color: var(--ink-2); text-decoration: none;
 }
 .sub-nav a:hover { background: var(--green-l); color: var(--green-d); }
 .sub-nav a.is-current { background: var(--green-l); color: var(--green-d); font-weight: 600; }
@@ -1357,7 +1344,7 @@ body{background:var(--canvas);color:var(--ink);font:14px/1.55 "IBM Plex Sans",sy
 .analytics-section h3{color:var(--ink)!important;font-size:16px!important;margin:0 0 10px!important}
 details>summary{cursor:pointer;font-weight:600;color:var(--ink);list-style:none;display:flex;align-items:center;gap:8px}
 details>summary::-webkit-details-marker{display:none}
-details>summary::before{content:"";width:6px;height:6px;border-right:1.6px solid var(--muted);border-bottom:1.6px solid var(--muted);transform:rotate(-45deg);transition:transform .15s}
+details>summary::before{content:"";width:6px;height:6px;border-right:1.6px solid var(--muted);border-bottom:1.6px solid var(--muted);transform:rotate(-45deg)}
 details[open]>summary::before{transform:rotate(45deg)}
 details>summary h3,details>summary h4{display:inline;margin:0!important;font-size:14.5px!important}
 .an-collapse>summary.an-sum:hover h3,.an-collapse>summary.an-sum:hover h4{text-decoration:none;color:var(--accent)}
@@ -1368,7 +1355,7 @@ details>summary h3,details>summary h4{display:inline;margin:0!important;font-siz
 .sub-nav a.is-current{background:var(--surface)!important;color:var(--accent)!important;box-shadow:0 0 0 1px var(--line)}
 #anCohorts,#anGenerator,#anRun,#anKG,#outputSection{scroll-margin-top:120px}
 /* Buttons: one solid primary, everything else outlined */
-button,.btn-secondary,.btn-success,.btn-warning,.btn-danger,.download-btn,.copy-btn{font:500 13.5px "IBM Plex Sans",sans-serif!important;padding:7px 14px!important;margin:0!important;border-radius:var(--r-sm)!important;border:1px solid var(--line-strong)!important;background:var(--surface)!important;color:var(--ink)!important;box-shadow:none!important;cursor:pointer;transition:background-color .12s,border-color .12s}
+button,.btn-secondary,.btn-success,.btn-warning,.btn-danger,.download-btn,.copy-btn{font:500 13.5px "IBM Plex Sans",sans-serif!important;padding:7px 14px!important;margin:0!important;border-radius:var(--r-sm)!important;border:1px solid var(--line-strong)!important;background:var(--surface)!important;color:var(--ink)!important;box-shadow:none!important;cursor:pointer}
 button:hover,.btn-secondary:hover,.btn-success:hover,.btn-warning:hover,.download-btn:hover,.copy-btn:hover{background:var(--tint)!important;border-color:var(--muted)!important}
 button.btn-primary,.preprocess-section button.btn-primary{background:var(--accent)!important;border-color:var(--accent)!important;color:#fff!important}
 button.btn-primary:hover{background:var(--accent-hover)!important;border-color:var(--accent-hover)!important}
@@ -1414,7 +1401,7 @@ label{color:var(--ink-2)}
 .code-block,.architecture-diagram{background:#16212a!important;color:#d9e4ea!important;border-radius:var(--r-md);font:12.5px/1.6 "IBM Plex Mono",monospace!important}
 .app-foot{max-width:1120px;padding:20px 28px 40px;border-top:1px solid var(--line);margin-top:24px}
 @media(max-width:760px){.tab-content{padding:18px 14px}.branding{padding:0 14px!important}.tab-container .tabs{padding:0 8px!important}.analytics-section,.plan-section{padding:16px!important}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
 /* Align app bar, tabs, content and footer on one column */
 .branding,.tab-container .tabs{padding-left:max(28px,calc((100% - 1120px)/2 + 28px))!important;padding-right:max(28px,calc((100% - 1120px)/2 + 28px))!important}
 .branding .conn-pill{margin-left:auto!important}
@@ -9682,7 +9669,7 @@ const KGC = (function () {
         const k = Math.min(CV.w / (b.x1 - b.x0 + 70), CV.h / (b.y1 - b.y0 + 100), 2);
         return { k, tx: CV.w / 2 - k * (b.x0 + b.x1) / 2, ty: CV.h / 2 + 8 - k * (b.y0 + b.y1) / 2 };
     }
-    function fitView(anim) { const t = fitTarget(); CV.fitK = t.k; if (anim && S.cview) animateTo(t); else S.cview = t; }
+    function fitView(anim) { const t = fitTarget(); CV.fitK = t.k; S.cview = t; if (anim) paintNow(); }
     function animateTo(t, ms) {
         cancelAnimationFrame(CV.anim);
         const f = Object.assign({}, S.cview), t0 = performance.now(), dur = ms || 320;
@@ -9872,7 +9859,7 @@ const KGC = (function () {
         if (!n) { CV.search.style.borderColor = '#c62828'; CV.search.title = 'Not in the graph as drawn. It may be hidden by the filters.'; setTimeout(() => { if (CV.search) CV.search.style.borderColor = '#bbb'; }, 1200); return; }
         S.sel = new Set([n.id]); S.selEdge = null; S.selPatient = null; render();
         const p = S.pos[n.id], v = S.cview, k = Math.max(v.k, 1.2);
-        if (p) animateTo({ k, tx: CV.w / 2 - k * p.x, ty: CV.h / 2 - k * p.y });
+        if (p) { S.cview = { k, tx: CV.w / 2 - k * p.x, ty: CV.h / 2 - k * p.y }; paintNow(); }
     }
 
     function buildCanvas(box) {
