@@ -368,6 +368,10 @@ function generateBundle(opts = {}) {
   const iso = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
   const isoDate = ms => new Date(ms).toISOString().slice(0, 10);
   const entries = [];
+  // { condition key: { share, minAge } } from the disease profiles named in the `disease` option (synthetic-disease.js)
+  const boost = {};
+  if (o.disease) for (const b of require('./synthetic-disease').cohortBoosts(o.disease))
+    for (const [key, c] of Object.entries(T.CONDITIONS)) if (b.snomed.includes(String(c.code))) boost[key] = b;
   let seq = 0;
   const nid = t => `${prefix}-${t}-${++seq}`;
   const div = txt => ({ status: 'generated', div: `<div xmlns="http://www.w3.org/1999/xhtml">${esc(txt)}</div>` });
@@ -465,7 +469,8 @@ function generateBundle(opts = {}) {
       const lo = Math.max(start, birth + minAge * YEAR), hi = end - 45 * DAY;
       return lo >= hi ? null : lo + (hi - lo) * Math.pow(rnd(), 1.3);
     };
-    const chance = (key, p, minAge = 18) => { if (rnd() < p) { const at = onsetFor(minAge); if (at) { addCondition(key, at); return at; } } return null; };
+    // a disease asked for by key may raise the chance of its condition (boost); one draw either way, so no option leaves the stream as it was
+    const chance = (key, p, minAge = 18) => { const b = boost[key]; if (b && age >= b.minAge) p = Math.max(p, b.share); if (rnd() < p) { const at = onsetFor(minAge); if (at) { addCondition(key, at); return at; } } return null; };
 
     // ---------- chronic disease model ----------
     if (adult) {

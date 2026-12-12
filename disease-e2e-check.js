@@ -92,14 +92,15 @@ function checkSections(label, sections, problems) {
 
 async function main() {
   const profiles = dm.loadProfiles();
-  const bundle = generateBundle({ count: COUNT, seed: SEED, endDate: END, disease: true }).bundle;
+  const only = process.argv[2] || null;   // for example `ckd`: that disease's generator and analytics only
+  const bundle = generateBundle({ count: COUNT, seed: SEED, endDate: END, disease: only || true }).bundle;
   const resources = bundle.entry.map(e => e.resource);
   const db = new PGlite();
   console.log(`loading ${resources.length} resources...`);
   await load(db, resources);
   const engine = createEngine({ query: (sql, params) => db.query(sql, params) });
   const expected = fromBundle(resources, profiles);
-  const ids = dm.register({ def: () => {}, S: () => ({}) }, profiles);   // ids only; the analytics themselves come from the real catalog
+  const ids = dm.register({ def: () => {}, S: () => ({}) }, profiles).filter(id => !only || id.startsWith(only + '_'));   // ids only; the analytics themselves come from the real catalog
   const problems = [];
   const same = (what, got, want) => { if (Number(got) !== want) problems.push(`${what}: analytic ${got}, bundle ${want}`); };
 

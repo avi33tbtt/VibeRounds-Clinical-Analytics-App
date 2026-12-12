@@ -36,12 +36,22 @@ const RATES = {
 // Usual range of an added result, by lab name (generator tuning, not clinical limits). potassium and uacr have their own shapes below.
 // A lab with no entry is not generated: a made-up scale would put nonsense values in front of the analytics.
 const TYPICAL = { hba1c: [6, 10], egfr: [50, 105], ldl: [60, 170], creatinine: [0.6, 1.4] };
-const rate = (key, kind, name) => ((RATES[key] || {})[kind] || {})[name] ?? DEFAULT_RATE;
+// the profile's own `generator` block wins over the RATES table above
+const rate = (prof, kind, name) => ((prof.generator || {})[kind] || {})[name] ?? ((RATES[prof.key] || {})[kind] || {})[name] ?? DEFAULT_RATE;
 
 function wanted(opt) {   // true / 'on' / 'all' -> null (every profile); 'dm2,htn' -> a Set of keys; anything else -> false
   if (opt === true || /^(1|true|on|yes|all)$/i.test(String(opt))) return null;
   const keys = String(opt || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   return keys.length ? new Set(keys) : false;
+}
+
+// When a disease is asked for BY KEY (not `true`), its profile may ask for more patients with the condition (generator.cohortShare).
+// Returns [{ snomed: [...], share, minAge }] for synthetic.js, which maps the codes to its own conditions.
+function cohortBoosts(opt, profiles = require('./disease-module').loadProfiles()) {
+  const only = wanted(opt);
+  if (!only) return [];
+  return [...profiles.values()].filter(p => only.has(p.key) && p.condition && p.generator && p.generator.cohortShare > 0)
+    .map(p => ({ snomed: p.condition.codes.filter(c => c.system === 'SNOMED').map(c => c.code), share: p.generator.cohortShare, minAge: p.generator.minAge || 18 }));
 }
 
 // ctx = { end, years, stats, only (the `disease` option), profiles (optional, for tests) }
@@ -97,7 +107,7 @@ function addDiseaseData(entries, rng2, ctx) {
         // a class that a combination safety rule pairs with one the patient already has (dual RAAS) is left to the planted cases below
         if (wouldPair(k, p.rx)) continue;
         const { r, between } = rr('rx:' + k.name);
-        if (r() >= rate(prof.key, 'drug', k.name)) continue;
+        if (r() >= rate(prof, 'drug', k.name)) continue;
         let t = onset + between(30, 900) * DAY;
         if (t >= stop) continue;
         const display = k.terms && k.terms[0] ? k.terms[0] : k.name;
@@ -114,7 +124,7 @@ function addDiseaseData(entries, rng2, ctx) {
         if (p.ob.has(lab.loinc) || !(TYPICAL[lab.name] || lab.name === 'potassium' || lab.name === 'uacr')) continue;
         const mon = (prof.monitoring || []).find(m => m.code === lab.loinc);
         const { r, between } = rr('ob:' + lab.name);
-        if (r() >= (mon ? rate(prof.key, 'attend', mon.item) : DEFAULT_RATE)) continue;
+        if (r() >= (mon ? rate(prof, 'attend', mon.item) : DEFAULT_RATE)) continue;
         const onRaas = ['acei', 'arb'].some(n => { const k = (prof.drugClasses || []).find(d => d.name === n); return k && k.rxnorm.some(c => p.rx.has(c)); }) || p.rx.has('314077') || p.rx.has('979492');
         const hyperK = lab.name === 'potassium' && onRaas && r() < 0.08;   // some patients on ACEi/ARB end with a high potassium (feeds the htn safety rule)
         if (hyperK) bump(info, 'hyperkalemia_patients', 1);
@@ -122,7 +132,7 @@ function addDiseaseData(entries, rng2, ctx) {
         while (t < stop) {
           let v;
           if (lab.name === 'potassium') v = hyperK && t + 300 * DAY > stop ? between(5.6, 6.3) : 4.3 + (r() + r() - 1) * 0.5;
-          else if (lab.name === 'uacr') v = Math.exp(Math.log(18) + (r() + r() + r() - 1.5) * 1.6);
+          else if (lab.name === 'uacr') { const u = ((prof.generator || {}).typical || {}).uacr || { median: 18, spread: 1.6 }; v = Math.exp(Math.log(u.median) + (r() + r() + r() - 1.5) * u.spread); }
           else v = between(...TYPICAL[lab.name]);
           v = Math.round(v * 10) / 10;
           push({ resourceType: 'Observation', status: 'final', category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'laboratory' }] }], code: coding(LOINC, lab.loinc, lab.name), subject, effectiveDateTime: iso(t), valueQuantity: { value: v, unit: lab.unit, system: 'http://unitsofmeasure.org', code: lab.unit }, text: div(`${lab.name}: ${v} ${lab.unit}`) });
@@ -136,7 +146,7 @@ function addDiseaseData(entries, rng2, ctx) {
       for (const m of prof.monitoring || []) {
         if (m.kind !== 'procedure' || p.pr.has(m.code)) continue;
         const { r, between } = rr('pr:' + m.item);
-        if (r() >= rate(prof.key, 'attend', m.item)) continue;
+        if (r() >= rate(prof, 'attend', m.item)) continue;
         let t = onset + between(60, 500) * DAY;
         while (t < stop) {
           push({ resourceType: 'Procedure', status: 'completed', code: coding(SNOMED, m.code, m.item), subject, performedDateTime: iso(t), text: div(`${m.item} performed`) });
@@ -151,7 +161,7 @@ function addDiseaseData(entries, rng2, ctx) {
       for (const comp of prof.complications || []) {
         const codes = comp.codes.filter(c => c.system === 'SNOMED').map(c => c.code);
         if (!codes.length || codes.some(c => p.dx.has(c))) continue;
-        const base = rate(prof.key, 'complication', comp.name);
+        const base = rate(prof, 'complication', comp.name);
         if (!(comp.name in ((RATES[prof.key] || {}).complication || {}))) continue;   // only the listed ones; CKD and CVD already come from synthetic.js
         const { r, between } = rr('dx:' + comp.name);
         const yrs = (stop - onset) / YEAR;
@@ -230,7 +240,7 @@ function addDiseaseData(entries, rng2, ctx) {
   return info;
 }
 
-module.exports = { addDiseaseData, RATES, wanted };
+module.exports = { addDiseaseData, cohortBoosts, RATES, wanted };
 
 // ---- self-test: node synthetic-disease.js --selftest (needs synthetic.js and the disease profiles; no database) ----
 if (require.main === module && process.argv.includes('--selftest')) {
@@ -289,5 +299,10 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const only = run({ disease: 'htn' });
   ok(only.summary.disease.profiles.join() === 'htn' && !only.summary.disease.drug_records['dm2:sglt2i'], 'disease: htn leaves dm2 alone');
   ok(d.bundle.entry.every(e => e.resource.id) && new Set(d.bundle.entry.map(e => e.resource.id)).size === d.bundle.entry.length, 'ids are unique');
+  // S13.03: asking for CKD by key makes a CKD cohort; `true` leaves the plain story as it was
+  const ck = run({ disease: 'ckd' }), ck2 = run({ disease: 'ckd' });
+  const ckdN = x => x.bundle.entry.filter(e => e.resource.resourceType === 'Condition' && e.resource.code.coding[0].code === '709044004').length;
+  ok(JSON.stringify(ck.bundle) === JSON.stringify(ck2.bundle), 'CKD cohort: same seed, identical');
+  ok(ckdN(ck) > 3 * ckdN(d) && ckdN(d) === ckdN(a), `CKD by key raises CKD patients (${ckdN(a)} -> ${ckdN(ck)}); true does not`);
   console.log(`synthetic-disease selftest passed (${n} checks)`);
 }

@@ -60,5 +60,12 @@
     "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
     "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
   },
+  "generator": {
+    "cohortShare": 0.35,
+    "minAge": 40,
+    "drug": { "acei": 0.35, "arb": 0.3, "sglt2i": 0.25, "metformin": 0.12 },
+    "attend": { "eGFR": 0.8, "UACR": 0.75, "Potassium": 0.7 },
+    "typical": { "uacr": { "median": 110, "spread": 1.6 } }
+  },
   "analytics": ["overview", "control", "treatment", "monitoring", "safety", "complications", "care_gaps"]
 }

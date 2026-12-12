@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-12: CKD synthetic data (S13.03)
+
+- New checkbox "Disease module: chronic kidney disease" makes a CKD cohort (more CKD patients, UACR, potassium, kidney drugs, safety cases, therapy inertia).
+- `disease-modules/ckd.json` has a `generator` block; a profile with that block tunes its own synthetic data.
+- Check: `node disease-e2e-check.js ckd`. Output without the option is unchanged.
+
 ## 2026-12-12: query builder filters lab / vital results by value and unit
 - Observation rules have a "Test value" filter (>, ≥, <, ≤, =, between). Default is "Any result". A unit is required and is chosen from the units in your data.
 - Matches any result ever. Results in another unit or with no unit are not compared (a warning gives the count); no conversion.
