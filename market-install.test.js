@@ -83,3 +83,42 @@ test('the file: missing is empty, round trip, a stale writer refused, damaged re
   fs.writeFileSync(file, JSON.stringify({ ...s1, items: [{ ...s1.items[0], sliceId: 'x' }] })); assert.throws(() => M.loadInstalled(file), /sliceId/);
   fs.writeFileSync(file, JSON.stringify({ ...s1, items: [{ ...s1.items[0], kind: 'pathway' }] })); assert.throws(() => M.loadInstalled(file), /kind or id/, 'a Case kind is not valid here');
 });
+
+// ---- S13.06b1: the built-in modules become installed items, once each ----
+const BUILTIN = id => ({ id, bytes: Buffer.from(JSON.stringify({ key: id, title: id.toUpperCase(), status: 'demo', version: '0.1.0' }, null, 2)) });
+
+test('seed: each built-in becomes an installed item (on, built-in by the app) with a pinned copy and a seed entry', () => {
+  const copies = fs.mkdtempSync(path.join(os.tmpdir(), 'seed-'));
+  const s = M.seedDefaults(M.emptyInstalled(), [BUILTIN('ckd'), BUILTIN('dm2')], { by: 'built-in', at: '2026-12-12T08:00:00Z' }, { copiesDir: copies });
+  assert.deepStrictEqual(s.items.map(x => `${x.id}:${x.on}:${x.by}:${x.draft}`), ['module:ckd', 'module:dm2'].map(x => x.slice(7)).map(id => `${id}:true:built-in:true`));
+  assert.deepStrictEqual(M.seededIds(s), ['ckd', 'dm2']);
+  assert.strictEqual(M.activeItems(s, copies).items.length, 2);   // the pinned copies are the built-in bytes, so they load
+  assert.ok(M.validateInstalled(s).ok);
+});
+
+test('seed: only once per id; a removed built-in stays removed; a new id is still seeded', () => {
+  const copies = fs.mkdtempSync(path.join(os.tmpdir(), 'seed-')), w = { by: 'built-in', at: '2026-12-12T08:00:00Z' };
+  let s = M.seedDefaults(M.emptyInstalled(), [BUILTIN('ckd')], w, { copiesDir: copies });
+  assert.strictEqual(M.seedDefaults(s, [BUILTIN('ckd')], w, { copiesDir: copies }), s);   // the same state back: nothing written
+  s = M.removeItem(s, MOD('ckd'), who);
+  s = M.seedDefaults(s, [BUILTIN('ckd'), BUILTIN('htn')], w, { copiesDir: copies });
+  assert.deepStrictEqual(s.items.map(x => x.id), ['htn']);
+  assert.deepStrictEqual(M.seededIds(s), ['ckd', 'htn']);
+});
+
+test('seed: an item an admin already installed is kept as it is; only the marker is added', async () => {
+  const dir = make(), copies = path.join(dir, 'copies'), mp = await loadMarketplace(dir);
+  const s0 = M.installItem(M.emptyInstalled(), mp, MOD('htn'), who, { copiesDir: copies });
+  const s = M.seedDefaults(s0, [BUILTIN('htn')], { by: 'built-in', at: '2026-12-12T08:00:00Z' }, { copiesDir: copies });
+  assert.deepStrictEqual(s.items, s0.items); assert.deepStrictEqual(M.seededIds(s), ['htn']);
+});
+
+test('seed: a removed built-in can be installed again from the Marketplace, and an unusable file is refused', async () => {
+  const dir = make(), copies = path.join(dir, 'copies'), mp = await loadMarketplace(dir), w = { by: 'built-in', at: '2026-12-12T08:00:00Z' };
+  let s = M.seedDefaults(M.emptyInstalled(), [BUILTIN('dm2')], w, { copiesDir: copies });
+  s = M.removeItem(s, MOD('dm2'), who);
+  s = M.installItem(s, mp, MOD('dm2'), who, { copiesDir: copies });
+  assert.deepStrictEqual(s.items.map(x => `${x.id}:${x.version}:${x.by}`), ['dm2:0.2.0:Dr A']);
+  assert.deepStrictEqual(M.seededIds(s), ['dm2']);
+  assert.throws(() => M.seedDefaults(M.emptyInstalled(), [{ id: 'Bad Id', bytes: Buffer.from('{}') }], w), /bad id/);
+});
