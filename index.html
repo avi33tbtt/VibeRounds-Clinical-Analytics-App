@@ -5915,28 +5915,54 @@ document.addEventListener('DOMContentLoaded', function () {
     modal.addEventListener('click', e => { if (!e.target.closest('.sq-pick')) modal.querySelectorAll('.sq-results').forEach(b => { b.hidden = true; }); });
 
     // ---------------- step 1: dictionary ----------------
-    async function loadStatus() {
+    async function fetchStatus() {
         try {
             S.status = await api('/api/snomed/status');
-        } catch (e) { msg('Could not reach the server: ' + e.message, 'error'); return; }
+        } catch (e) { msg('Could not reach the server: ' + e.message, 'error'); return false; }
         if (!S.ticked.size) { const b = builtKeys(); (b.length ? b : ['dx']).forEach(k => S.ticked.add(k)); }
         renderScope(); renderDomains(); renderHier(); renderDicts(); renderOnline(); renderLock(); renderRules();
+        return true;
+    }
+    async function loadStatus() { if (await fetchStatus()) await syncDictionary(); }
+
+    // The builder works on ONE population: the one chosen in "Population / Batch" on the page (the same dropdown, kept in step both ways).
+    // A prepared dictionary belongs to the population it was prepared from; when that is not the chosen one it is refreshed for the chosen one.
+    const sanName = x => String(x).replace(/[^a-zA-Z0-9]/g, '_').replace(/^_+|_+$/g, '').toLowerCase();
+    const popValue = () => $('sqScope').value || '';
+    const popKey = () => { const v = popValue(); return !v ? '' : v.indexOf('group:') === 0 ? 'group:' + sanName(v.slice(6)) : 'batch:' + sanName(v.indexOf('batch:') === 0 ? v.slice(6) : v); };
+    const dictKey = k => (S.status && S.status.domains[k] && S.status.domains[k].scopeKey) || '';
+    const dictOutdated = k => !!popKey() && dictKey(k) !== popKey();      // built, but from another (or an unknown) population
+    let syncing = false;
+    async function syncDictionary() {
+        if (syncing || !S.status || !popKey()) return;
+        const old = builtKeys().filter(dictOutdated);
+        if (!old.length) return;
+        syncing = true; let failed = false;
+        msg('Refreshing the dictionary for the selected population...');
+        try {
+            const d = await post('/api/snomed/dictionary/build', Object.assign({ domains: old }, scopeParams()));
+            await fetchStatus();
+            msg('Dictionary refreshed for the selected population (' + d.scope + ').', 'ok');
+        } catch (e) { failed = true; msg(e.message, 'error'); }
+        syncing = false;
+        if (failed) return;
+        if (builtKeys().some(dictOutdated)) return syncDictionary();   // the population changed while this ran
+        S.rules.forEach(r => { r.hits = null; if (r.concepts.length) refreshExp(r); });
     }
 
     function renderScope() {
-        const sel = $('sqScope'), prev = sel.value;
-        const page = (typeof cohortState !== 'undefined' && cohortState && cohortState.selectedBatchId) || '';
-        const opts = [];
-        if (page) opts.push([page.indexOf('group:') === 0 ? page : 'batch:' + page, 'Population selected on the page: ' + page.replace(/^group:/, 'group ')]);
-        const n = S.status.batches.length;
-        opts.push(['', 'All batches' + (n ? ' (' + n + ')' : '')]);
-        S.status.batches.forEach(b => opts.push(['batch:' + b, 'Batch ' + b]));
-        sel.innerHTML = opts.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
-        sel.value = opts.some(o => o[0] === prev) ? prev : opts[0][0];
+        const sel = $('sqScope'), main = $('cohortBatchSelector');
+        const want = (main && main.value) || sel.value || '';
+        const opts = [['', '-- Select a population --']];
+        if (main) [...main.options].filter(o => o.value).forEach(o => opts.push([o.value, (o.value.indexOf('group:') === 0 ? '' : 'Batch ') + o.textContent.replace(/^[\s\u2514\u2500]+/, '').trim()]));
+        sel.innerHTML = opts.map(o => '<option value=\"' + esc(o[0]) + '\">' + esc(o[1]) + '</option>').join('');
+        sel.value = opts.some(o => o[0] === want) ? want : '';
+        sel.disabled = opts.length < 2;
     }
+    // the population as the server wants it: one batch or one group, never "everything"
     const scopeParams = () => {
-        const v = $('sqScope').value;
-        return v.indexOf('group:') === 0 ? { batchGroup: v.slice(6) } : v.indexOf('batch:') === 0 ? { batchId: v.slice(6) } : {};
+        const v = popValue();
+        return v.indexOf('group:') === 0 ? { batchGroup: v.slice(6) } : v.indexOf('batch:') === 0 ? { batchId: v.slice(6) } : v ? { batchId: v } : {};
     };
 
     function renderDomains() {
@@ -5954,7 +5980,7 @@ document.addEventListener('DOMContentLoaded', function () {
         $('sqPrepNote').textContent = built.length ? 'Last prepared from: ' + built[0].scope + ' on ' + new Date(built[0].builtAt).toLocaleString() : '';
     }
     function syncPrepare() {
-        const any = S.ticked.size > 0, again = [...S.ticked].some(k => S.status.domains[k].built);
+        const any = S.ticked.size > 0 && !!popKey(), again = [...S.ticked].some(k => S.status.domains[k].built);
         const b = $('sqPrepare');
         b.disabled = !any;
         b.textContent = again ? 'Refresh dictionary' : 'Prepare dictionary';
@@ -5978,10 +6004,11 @@ document.addEventListener('DOMContentLoaded', function () {
 
     $('sqPrepare').addEventListener('click', async () => {
         const btn = $('sqPrepare'), domains = [...S.ticked];
+        if (!popKey()) { msg('Choose the population first.', 'error'); return; }
         btn.disabled = true; btn.textContent = 'Preparing...'; msg('Reading codes from the imported data...');
         try {
             const d = await post('/api/snomed/dictionary/build', Object.assign({ domains: domains }, scopeParams()));
-            await loadStatus();
+            await fetchStatus();
             msg('Dictionary ready (' + d.scope + '): ' + d.built.map(b => b.label + ' ' + plural(b.inData, 'code') + (b.fromHierarchy ? ' + ' + b.fromHierarchy + ' parents' : '')).join('; ') + '.', 'ok');
         } catch (e) { msg(e.message, 'error'); syncPrepare(); }
     });
@@ -6067,7 +6094,14 @@ document.addEventListener('DOMContentLoaded', function () {
         if (prev && [...fmt.options].some(o => o.value === prev)) fmt.value = prev;
     }
     $('sqDictSys').addEventListener('change', fillFormats);
-    $('sqScope').addEventListener('change', () => S.rules.forEach(r => { if (r.domain === 'ob' && r.concepts.length) refreshExp(r); }));
+    $('sqScope').addEventListener('change', () => {
+        const main = $('cohortBatchSelector'), v = popValue();
+        // one source of truth: the page's population dropdown (a cohort made from this SQL is bound to it)
+        if (main && main.value !== v && (!v || [...main.options].some(o => o.value === v))) { main.value = v; main.dispatchEvent(new Event('change', { bubbles: true })); }
+        S.out = null; $('sqOut').hidden = true;   // the SQL and count belonged to the previous population
+        if (S.status) { renderDomains(); renderRules(); }
+        syncDictionary();
+    });
     $('sqDictList').addEventListener('change', e => {
         const k = e.target.dataset.dictUse; if (!k) return;
         if (e.target.checked) S.dictOff.delete(k); else S.dictOff.add(k);
@@ -6260,6 +6294,8 @@ document.addEventListener('DOMContentLoaded', function () {
         r.et = setTimeout(async () => {
             if (!cardOf(r)) return;
             if (!r.concepts.length) { r.exp = null; renderExp(r); renderUnits(r); return; }
+            if (!popKey()) { r.exp = null; r.expError = 'Choose the population first.'; renderExp(r); renderUnits(r); return; }
+            if (dictOutdated(r.domain)) { r.exp = null; r.expError = null; renderExp(r); renderUnits(r); return; }   // shown as "Checking..."; refreshed once the dictionary is
             const my = ++r.eseq;
             try {
                 const d = await post('/api/snomed/expand', { domain: r.domain, codes: r.concepts.map(x => ({ code: x.code, system: x.sys || '' })), mode: r.mode, units: r.domain === 'ob', ...scopeParams() });
@@ -6340,6 +6376,8 @@ document.addEventListener('DOMContentLoaded', function () {
     // ---------------- step 3: SQL ----------------
     $('sqGenerate').addEventListener('click', async () => {
         if (!S.rules.length) { msg('Add at least one rule.', 'error'); return; }
+        if (!popKey()) { msg('Choose the population first.', 'error'); return; }
+        if (S.rules.some(r => S.status.domains[r.domain] && S.status.domains[r.domain].built && dictOutdated(r.domain))) { msg('The dictionary is being refreshed for the selected population. Try again in a moment.', 'error'); syncDictionary(); return; }
         const bad = S.rules.findIndex(r => !r.concepts.length);
         if (bad >= 0) { msg('Rule ' + (bad + 1) + ' has no concepts yet.', 'error'); const c = cardOf(S.rules[bad]); if (c) c.querySelector('[data-f="q"]').focus(); return; }
         const badV = S.rules.findIndex(r => r.domain === 'ob' && r.value.op && (r.value.v === '' || (r.value.op === 'between' && r.value.v2 === '') || !r.value.unit));
@@ -6391,6 +6429,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 <div class="sq-row">
                     <label for="sqScope">Population</label>
                     <select id="sqScope"></select>
+                    <span class="sq-dim">Same as "Population / Batch" on the page. The query is built and counted for this one population only.</span>
                 </div>
                 <fieldset class="sq-domains">
                     <legend>Code types to include (tick only what you need)</legend>

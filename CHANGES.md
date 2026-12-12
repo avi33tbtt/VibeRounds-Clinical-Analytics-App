@@ -6,6 +6,14 @@
 - `POST /api/synthetic/generate` refuses a disease key that is not offered (400, says to install it first). `true` and `false` work as before.
 - Test: `node synthetic-disease.js --selftest` (a made-up disease: offered when installed, not offered without a generator block, gone when off or removed). The checkbox list was not seen in a browser.
 
+## 2026-12-12: code query builder uses one population only
+- The builder no longer prepares or counts over all batches. It works on the population chosen in "Population / Batch" on the page (read live, no need to click "View Population Details"). The builder's own Population list now has every group and batch, and no "All batches".
+- Choosing a population in the builder also selects it on the page (and the other way round), so a cohort made from the generated SQL is bound to the same population.
+- A prepared dictionary remembers the population it came from (`snomed_dictionary_meta.scope_key`). If it came from another population (or an older build with none), it is refreshed automatically for the chosen one, and the server refuses to expand or generate SQL from a dictionary of another population (HTTP 409).
+- `/api/snomed/dictionary/build`, `/expand` and `/query/build` now require `batchId` or `batchGroup` (HTTP 400 otherwise).
+- A group such as `a` now covers only `a` and `a_<number>`, not `ab_1` (same rule as `population.js`).
+- New `snomed-scope.test.js` (fake database), part of `npm test`.
+
 ## 2026-12-12: CKD synthetic data (S13.03)
 
 - New checkbox "Disease module: chronic kidney disease" makes a CKD cohort (more CKD patients, UACR, potassium, kidney drugs, safety cases, therapy inertia).

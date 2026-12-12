@@ -374,6 +374,7 @@ const module = { exports: {} };
 
 const fs = require('fs');
 const readline = require('readline');
+const POPK = require('./population');
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Domains: which table, which column holds the code, and where the display text sits in the stored FHIR JSON.
@@ -674,6 +675,8 @@ function register(app, pool, opts = {}) {
     CREATE INDEX IF NOT EXISTS idx_snomed_isa_parent ON snomed_isa(parent_code);
     CREATE TABLE IF NOT EXISTS snomed_concept (code TEXT PRIMARY KEY, display TEXT, source TEXT);
     CREATE TABLE IF NOT EXISTS snomed_dictionary_meta (domain TEXT PRIMARY KEY, scope TEXT, concepts INT, in_data INT, built_at TIMESTAMPTZ DEFAULT NOW(), hier_version BIGINT);
+    -- the population (batch:<suffix> / group:<base>) a dictionary was prepared from; an older dictionary has none and counts as "unknown population"
+    ALTER TABLE snomed_dictionary_meta ADD COLUMN IF NOT EXISTS scope_key TEXT;
     -- the dictionary is derived data: an older one without the system key is dropped and has to be prepared again
     DO $$ BEGIN
       IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'snomed_dictionary')
@@ -709,12 +712,25 @@ function register(app, pool, opts = {}) {
     const r = await pool.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name LIKE 'fhir\\_%'`);
     const names = new Set(r.rows.map(x => x.table_name));
     const all = [...names].filter(n => n.startsWith('fhir_patient_')).map(n => n.slice('fhir_patient_'.length)).sort();
-    let suffixes, label;
-    if (batchId) { const s = sanitize(String(batchId)).toLowerCase(); suffixes = all.filter(x => x === s); label = `batch ${s}`; }
-    else if (batchGroup) { const g = sanitize(String(batchGroup)).toLowerCase(); suffixes = all.filter(x => x.startsWith(g)); label = `batch group ${g}`; }
-    else { suffixes = all.length ? all : (names.has('fhir_patient') ? [''] : []); label = 'all batches'; }
+    let suffixes, label, key;
+    // One batch, or one group (same rule as population.js: the base name or base_<number>; "a" does not cover "ab_1")
+    if (batchId) { key = POPK.toKey('batch:' + String(batchId)); suffixes = POPK.suffixes(key, all); label = `batch ${POPK.parse(key).name}`; }
+    else if (batchGroup) { key = POPK.toKey('group:' + String(batchGroup)); suffixes = POPK.suffixes(key, all); label = `batch group ${POPK.parse(key).name}`; }
+    else { suffixes = all.length ? all : (names.has('fhir_patient') ? [''] : []); label = 'all batches'; key = 'all'; }
     if (!suffixes.length) throw httpError(400, 'No imported data found for this population. Import or generate data first.');
-    return { suffixes, names, label: `${label} (${suffixes.map(s => s || 'legacy tables').join(', ')})` };
+    return { suffixes, names, key, label: `${label} (${suffixes.map(s => s || 'legacy tables').join(', ')})` };
+  }
+  // The builder only ever works on ONE population. A request without one is refused (instead of silently using every batch),
+  // except on an install that has no batch tables at all (the single legacy table set).
+  async function requireScope(body = {}) {
+    const sc = await resolveScope(body);
+    if (!body.batchId && !body.batchGroup && sc.suffixes.some(Boolean)) throw httpError(400, 'Choose the population first. The code query builder works on one population (a batch or a group of batches), never on all of them at once.');
+    return sc;
+  }
+  // The dictionary (code list and patient counts) is built from one population. Using it for another would show codes and counts of the wrong patients.
+  async function assertDictScope(domain, sc) {
+    const m = (await pool.query('SELECT scope, scope_key FROM snomed_dictionary_meta WHERE domain = $1', [domain])).rows[0];
+    if (m && m.scope_key !== sc.key) throw httpError(409, `The ${DOMAINS[domain].label} dictionary was prepared from ${m.scope || 'another population'}, not from the selected population. Refresh the dictionary first.`);
   }
   const tbl = (type, s) => (s ? `fhir_${type}_${s}` : `fhir_${type}`);
 
@@ -748,7 +764,7 @@ function register(app, pool, opts = {}) {
       }
       const systems = m ? (await pool.query(`SELECT sys, count(*)::int AS concepts, count(*) FILTER (WHERE in_data)::int AS in_data FROM snomed_dictionary WHERE domain = $1 GROUP BY sys ORDER BY (sum(patients) ) DESC, sys`, [k])).rows
         .map(x => ({ sys: x.sys, label: SYS_LABEL[x.sys] || x.sys, concepts: x.concepts, inData: x.in_data, hierarchy: hierSys.includes(x.sys) })) : [];
-      domains[k] = { key: k, label: d.label, built: !!(m && m.concepts > 0), concepts: m ? m.concepts : 0, inData: m ? m.in_data : 0, builtAt: m ? m.built_at : null, scope: m ? m.scope : null, stale, systems };
+      domains[k] = { key: k, label: d.label, built: !!(m && m.concepts > 0), concepts: m ? m.concepts : 0, inData: m ? m.in_data : 0, builtAt: m ? m.built_at : null, scope: m ? m.scope : null, scopeKey: m ? m.scope_key || null : null, stale, systems };
     }
     return { systems: SYS_LABEL, hierarchySystems: hierSys, dictionaries, dictFormats: DICT_FORMATS, dictDomains: DICT_DOMAINS, online: Object.entries(ONLINE).map(([sys, o]) => ({ sys, label: o.label, url: o.url('x').split('?')[0] })), domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
   }
@@ -758,7 +774,7 @@ function register(app, pool, opts = {}) {
     const keys = [...new Set(Array.isArray(body.domains) ? body.domains : [])];
     if (!keys.length) throw httpError(400, 'Tick at least one domain to prepare.');
     for (const k of keys) if (!DOMAINS[k]) throw httpError(400, `Unknown domain: ${k}`);
-    const sc = await resolveScope(body);
+    const sc = await requireScope(body);
     const client = await pool.connect();
     const out = [];
     try {
@@ -796,9 +812,9 @@ function register(app, pool, opts = {}) {
             WHERE NOT EXISTS (SELECT 1 FROM _sq_codes c WHERE c.sys = 'snomed' AND c.code = r.code)`, [k]);
         }
         const cnt = (await client.query(`SELECT count(*)::int AS concepts, count(*) FILTER (WHERE in_data)::int AS in_data FROM snomed_dictionary WHERE domain = $1`, [k])).rows[0];
-        await client.query(`INSERT INTO snomed_dictionary_meta (domain, scope, concepts, in_data, built_at, hier_version) VALUES ($1, $2, $3, $4, NOW(), $5)
-          ON CONFLICT (domain) DO UPDATE SET scope = EXCLUDED.scope, concepts = EXCLUDED.concepts, in_data = EXCLUDED.in_data, built_at = NOW(), hier_version = EXCLUDED.hier_version`,
-          [k, sc.label, cnt.concepts, cnt.in_data, ver]);
+        await client.query(`INSERT INTO snomed_dictionary_meta (domain, scope, scope_key, concepts, in_data, built_at, hier_version) VALUES ($1, $2, $6, $3, $4, NOW(), $5)
+          ON CONFLICT (domain) DO UPDATE SET scope = EXCLUDED.scope, scope_key = EXCLUDED.scope_key, concepts = EXCLUDED.concepts, in_data = EXCLUDED.in_data, built_at = NOW(), hier_version = EXCLUDED.hier_version`,
+          [k, sc.label, cnt.concepts, cnt.in_data, ver, sc.key]);
         out.push({ domain: k, label: d.label, concepts: cnt.concepts, inData: cnt.in_data, fromHierarchy: cnt.concepts - cnt.in_data });
       }
       await client.query('DROP TABLE IF EXISTS _sq_src, _sq_codes, _sq_cp, _sq_cl, _sq_roll');
@@ -849,6 +865,8 @@ function register(app, pool, opts = {}) {
   async function expand({ domain, codes, mode, units, batchId, batchGroup }) {
     if (!DOMAINS[domain]) throw httpError(400, 'Unknown domain.');
     if (!MODES.includes(mode)) throw httpError(400, 'Unknown match type.');
+    const scopeNow = await requireScope({ batchId, batchGroup });
+    await assertDictScope(domain, scopeNow);
     const sel = pairsOf(codes);
     if (!sel.length) return { domain, mode, selected: [], codes: [], total: 0, extra: 0, selectedNotInData: [], noHierarchy: [] };
     const ss = sel.map(x => x.sys), cc = sel.map(x => x.code);
@@ -885,6 +903,7 @@ function register(app, pool, opts = {}) {
     const rules = Array.isArray(body.rules) ? body.rules : [];
     if (!rules.length) throw httpError(400, 'Add at least one rule.');
     if (rules.length > 30) throw httpError(400, 'At most 30 rules.');
+    await requireScope(body);   // the population the SQL and the count are for
     const built = (await pool.query('SELECT domain FROM snomed_dictionary_meta WHERE concepts > 0')).rows.map(r => r.domain);
     const items = [], summary = [], perRule = [], warnings = [];
     for (let i = 0; i < rules.length; i++) {
@@ -898,7 +917,7 @@ function register(app, pool, opts = {}) {
       const codes = Array.isArray(r.codes) ? r.codes : [];
       if (!codes.length) throw httpError(400, `Rule ${n}: pick at least one concept.`);
       const status = r.status === 'active' && STATUS[r.domain] ? 'active' : 'any';
-      const ex = await expand({ domain: r.domain, codes, mode: r.mode });
+      const ex = await expand({ domain: r.domain, codes, mode: r.mode, batchId: body.batchId, batchGroup: body.batchGroup });
       let vf = null;
       if (r.domain === 'ob') { try { vf = parseValueFilter(r.value); } catch (e) { throw httpError(400, `Rule ${n}: ${e.message}`); } }
       if (vf && ex.total) {
