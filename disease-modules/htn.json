@@ -71,5 +71,6 @@
     "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
     "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
   },
+  "generator": {"drug": {"thiazide": 0.25, "betablocker": 0.15, "mra": 0.06}, "attend": {"Potassium": 0.7, "Creatinine": 0.65, "eGFR": 0.65}},
   "analytics": ["overview", "control", "treatment", "monitoring", "safety", "followup", "care_gaps"]
 }
