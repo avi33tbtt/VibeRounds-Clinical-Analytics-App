@@ -11,7 +11,7 @@
   "derivedFrom": [
     {
       "path": "fhir/cohort/modules/dm2.json",
-      "sha256": "871b01c3dae57795f0927d7e21612ccc7121419d8fb011e903ae76e9a271a0f8"
+      "sha256": "46cce33df581c02fd6003e303e1447fff8c56159e97d0a13ef04158ebb1d136b"
     },
     {
       "path": "fhir/cohort/modules/htn.json",

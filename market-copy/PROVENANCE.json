@@ -2,7 +2,7 @@
   "format": "market-copy-provenance/1",
   "note": "Byte-identical copies, never edited here. A change is made in the Marketplace and copied again (node market-copy-sync.js <clone>). Draft and synthetic content; codes are demo codes, not checked against a release (S0.10).",
   "source": "https://github.com/avi33tbtt/Vibe-Rounds---Marketplace",
-  "commit": "7155285",
+  "commit": "39c4fe3",
   "files": [
     {
       "upstream": "scripts/analytics-spec-reader.js",
@@ -182,7 +182,7 @@
     {
       "upstream": "shared/dm2-htn.rules.json",
       "local": "market-copy/shared/dm2-htn.rules.json",
-      "sha256": "097cf0c54c508058b3eec0248b995bed624eb194599e7830a1db0194b8c8f48e"
+      "sha256": "73ef1c1fb70521fea34e0d69dc2cbbd8e1ab426ccce13cbcbf32f2f5dfb5637a"
     }
   ]
 }
