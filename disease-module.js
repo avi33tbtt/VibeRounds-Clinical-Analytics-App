@@ -118,7 +118,7 @@ function validateProfile(p) {
     const c = p.control;
     if (!isObj(c)) errors.push('control: must be an object');
     else {
-      unknownKeys(c, ['lab', 'goal', 'goalThreshold', 'lab2', 'goalThreshold2', 'bands', 'bandThresholds'], 'control', errors);
+      unknownKeys(c, ['lab', 'goal', 'goalThreshold', 'lab2', 'goalThreshold2', 'bands', 'bandThresholds', 'inclusiveEdges', 'bandThresholds2', 'individualGoal', 'altGoal', 'goalInclusive'], 'control', errors);
       if ((c.lab2 === undefined) !== (c.goalThreshold2 === undefined)) errors.push('control.lab2 and control.goalThreshold2 go together (at goal = both labs at goal)');
       else if (c.lab2 !== undefined) {
         if (!labNames.has(c.lab2) || c.lab2 === c.lab) errors.push('control.lab2 must name a different lab in labs');
@@ -129,6 +129,37 @@ function validateProfile(p) {
       if (!thName(c.goalThreshold)) errors.push('control.goalThreshold must name an entry in thresholds');
       if (!Array.isArray(c.bands) || !c.bands.length || c.bands.some(b => !nonEmpty(b))) errors.push('control.bands must be a non-empty array of band names');
       else if (c.bandThresholds !== undefined && (!Array.isArray(c.bandThresholds) || c.bandThresholds.length !== c.bands.length - 1 || c.bandThresholds.some(n => !thName(n)))) errors.push('control.bandThresholds must list one threshold name fewer than control.bands, each an entry in thresholds (ascending edges between bands)');
+      if (c.goalInclusive !== undefined && (typeof c.goalInclusive !== 'boolean' || c.goal !== 'below')) errors.push('control.goalInclusive must be true or false, and only goes with goal "below" (at goal = at or below the goal value)');
+      if (c.inclusiveEdges !== undefined && (!Array.isArray(c.inclusiveEdges) || c.inclusiveEdges.some(n => !(c.bandThresholds || []).includes(n)))) errors.push('control.inclusiveEdges must list names that are in control.bandThresholds (a value equal to such an edge stays in the lower band)');
+      if (c.bandThresholds2 !== undefined) {
+        if (c.lab2 === undefined) errors.push('control.bandThresholds2 needs control.lab2');
+        else if (!Array.isArray(c.bandThresholds2) || c.bandThresholds2.length !== (c.bandThresholds || []).length || c.bandThresholds2.some(n => n !== null && !thName(n))) errors.push('control.bandThresholds2 must have one entry per control.bandThresholds, each null (that band is not reached by the second lab) or an entry in thresholds');
+      }
+      if (c.individualGoal !== undefined) {
+        const g = c.individualGoal;
+        if (!isObj(g)) errors.push('control.individualGoal: must be an object');
+        else {
+          unknownKeys(g, ['relaxedGoalThreshold', 'ageThreshold', 'egfrLab', 'egfrThreshold', 'advancedCkdCodes'], 'control.individualGoal', errors);
+          if (c.lab2 !== undefined) errors.push('control.individualGoal is for a single-lab control');
+          if (!thName(g.relaxedGoalThreshold)) errors.push('control.individualGoal.relaxedGoalThreshold must name an entry in thresholds');
+          if (g.ageThreshold !== undefined && !thName(g.ageThreshold)) errors.push('control.individualGoal.ageThreshold must name an entry in thresholds');
+          if (g.egfrLab !== undefined && (!labNames.has(g.egfrLab) || g.egfrLab === c.lab)) errors.push('control.individualGoal.egfrLab must name a lab in labs other than control.lab');
+          if ((g.egfrLab === undefined) !== (g.egfrThreshold === undefined)) errors.push('control.individualGoal.egfrLab and egfrThreshold go together');
+          else if (g.egfrThreshold !== undefined && !thName(g.egfrThreshold)) errors.push('control.individualGoal.egfrThreshold must name an entry in thresholds');
+          if (g.advancedCkdCodes !== undefined) checkCodes(g.advancedCkdCodes, 'control.individualGoal.advancedCkdCodes', errors, true);
+          if (g.ageThreshold === undefined && g.egfrLab === undefined && g.advancedCkdCodes === undefined) errors.push('control.individualGoal needs at least one of ageThreshold, egfrLab or advancedCkdCodes');
+        }
+      }
+      if (c.altGoal !== undefined) {
+        const g = c.altGoal;
+        if (!isObj(g)) errors.push('control.altGoal: must be an object');
+        else {
+          unknownKeys(g, ['label', 'goalThreshold', 'goalThreshold2'], 'control.altGoal', errors);
+          if (!nonEmpty(g.label)) errors.push('control.altGoal.label is missing');
+          if (!thName(g.goalThreshold)) errors.push('control.altGoal.goalThreshold must name an entry in thresholds');
+          if ((c.lab2 === undefined) !== (g.goalThreshold2 === undefined) || (g.goalThreshold2 !== undefined && !thName(g.goalThreshold2))) errors.push('control.altGoal.goalThreshold2 is needed exactly when control.lab2 is set, and must name an entry in thresholds');
+        }
+      }
     }
   }
   checkArr(p, 'monitoring', errors, (m, w) => {
@@ -348,7 +379,35 @@ function controlSpec(p) {
   if (names.length !== c.bands.length - 1) throw new Error(`disease-modules/${p.key}.json: control has ${c.bands.length} bands, so control.bandThresholds must name ${c.bands.length - 1} thresholds`);
   const edges = names.map(n => p.thresholds[n].value);
   if (edges.some((e, i) => i && e <= edges[i - 1])) throw new Error(`disease-modules/${p.key}.json: control.bandThresholds must be in ascending order of value`);
-  return { c, edges, goal1: p.thresholds[c.goalThreshold].value, goal2: c.lab2 ? p.thresholds[c.goalThreshold2].value : null, op: c.goal === 'below' ? '<' : '>=' };
+  const th = n => p.thresholds[n].value;
+  const inc = names.map(n => (c.inclusiveEdges || []).includes(n));   // inclusive edge: a value equal to the edge stays in the lower band (HbA1c 9.0 is still "8.0 to 9.0", as in the case app)
+  const edges2 = c.bandThresholds2 ? c.bandThresholds2.map(n => (n === null ? null : th(n))) : null;   // second lab (blood pressure): the band is the higher of the two readings' bands, as in the case app
+  const alt = c.altGoal ? { label: c.altGoal.label, goal1: th(c.altGoal.goalThreshold), goal2: c.lab2 ? th(c.altGoal.goalThreshold2) : null } : null;
+  const ind = c.individualGoal ? { relaxed: th(c.individualGoal.relaxedGoalThreshold), age: c.individualGoal.ageThreshold ? th(c.individualGoal.ageThreshold) : null, egfrLab: c.individualGoal.egfrLab || null, egfr: c.individualGoal.egfrThreshold ? th(c.individualGoal.egfrThreshold) : null, codes: c.individualGoal.advancedCkdCodes || null } : null;
+  return { c, edges, inc, edges2, alt, ind, goal1: th(c.goalThreshold), goal2: c.lab2 ? th(c.goalThreshold2) : null, op: c.goal === 'below' ? (c.goalInclusive ? '<=' : '<') : '>=' };
+}
+// Goal rules shared by control and care_gaps (R6: every number comes from the profile).
+//  - Per-patient target (control.individualGoal, single-lab control, V2 to V5): the relaxed goal for a patient who is old enough at the as-of date,
+//    has a latest eGFR below the line or a coded advanced CKD; the normal goal otherwise (age or eGFR unknown = normal goal). Same rule as the case app.
+//  - Alternative goal (control.altGoal, param bpGoal): the profile's other goal pair, for example 140/90 instead of 130/80.
+function goalTools(p, sp) {
+  const c = sp.c, l2 = c.lab2;
+  const useInd = mode => !!sp.ind && mode !== 'v1';
+  const goal = (q, v1, v2, a, mode) => {
+    const alt = sp.alt && a && a.bpGoal === sp.alt.label ? sp.alt : null, g1 = alt ? alt.goal1 : sp.goal1, g2 = alt ? alt.goal2 : sp.goal2;
+    const t1 = mode && useInd(mode) ? `(CASE WHEN ${v1.replace(/\.v$/, '.patient_id')} IN (SELECT patient_id FROM relaxed_pt) THEN ${q.add(sp.ind.relaxed, 'float8')} ELSE ${q.add(g1, 'float8')} END)` : q.add(g1, 'float8');
+    return `(${v1} ${sp.op} ${t1}${l2 ? ` AND ${v2} IS NOT NULL AND ${v2} ${sp.op} ${q.add(g2, 'float8')}` : ''})`;
+  };
+  const indList = (mode, q) => {
+    if (!useInd(mode)) return [];
+    const g = sp.ind, parts = [];
+    if (g.age !== null) parts.push(`extract(year FROM age((SELECT d FROM ref), pp.birth_date)) >= ${q.add(g.age, 'int')}`);
+    if (g.egfrLab) parts.push(`c.patient_id IN (SELECT patient_id FROM lab_${ident(g.egfrLab)} WHERE v < ${q.add(g.egfr, 'float8')})`);
+    if (g.codes) parts.push(`c.patient_id IN (SELECT patient_id FROM dx WHERE ${codeMatch(g.codes, q)}${dated(mode) ? ` AND ${cutDate('onset_date')}` : ''})`);
+    return [...(g.egfrLab ? [latestLab(p, g.egfrLab, mode, q)] : []), `relaxed_pt AS (SELECT c.patient_id FROM dcohort c LEFT JOIN p pp ON pp.patient_id = c.patient_id WHERE ${parts.join(' OR ')})`];
+  };
+  const altParams = sp.alt ? [{ name: 'bpGoal', label: 'Blood pressure goal', type: 'select', default: '', options: [{ value: '', label: `${sp.goal1}/${sp.goal2} (profile goal)` }, { value: sp.alt.label, label: sp.alt.label }] }] : [];
+  return { goal, indList, altParams };
 }
 const DRILL_CAP = 500;   // same cap as DD_CAP in analytics.js (ids listed per count)
 const CONTROL_MONTHS = 12;   // "recent result" window for V4 (a display choice of the analytic, not a clinical threshold)
@@ -408,24 +467,28 @@ const BUILDERS = {
     const sp = controlSpec(p);
     if (!sp) return null;
     const c = sp.c, l1 = c.lab, l2 = c.lab2, A = `lab_${ident(l1)}`, B = l2 ? `lab_${ident(l2)}` : null;
-    const goal = (q, v1, v2) => `(${v1} ${sp.op} ${q.add(sp.goal1, 'float8')}${l2 ? ` AND ${v2} IS NOT NULL AND ${v2} ${sp.op} ${q.add(sp.goal2, 'float8')}` : ''})`;
+    const { goal, indList, altParams } = goalTools(p, sp);
+    const indCtes = (mode, q) => indList(mode, q).map(x => `,\n    ${x}`).join('');
     const pct = (n, d) => `round(100.0 * ${n} / NULLIF(${d}, 0), 1)::float8`;
-    const head = (mode, q, c0) => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${latestLab(p, l1, mode, q)}${l2 ? `,\n    ${latestLab(p, l2, mode, q)}` : ''}`;
+    const head = (mode, q, c0) => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${latestLab(p, l1, mode, q)}${l2 ? `,\n    ${latestLab(p, l2, mode, q)}` : ''}${indCtes(mode, q)}`;
     const join = extra => `${A} a${l2 ? ` LEFT JOIN ${B} b ON b.patient_id = a.patient_id${extra ? extra() : ''}` : ''}`;   // extra is a function so its parameter is only added when it is used
     const sec = mode => (a, c0) => {
       const d = dated(mode);
       const out = [
         S('bands', `Patients by ${l1} band (${mode === 'v1' ? 'mean of all results, found in text' : `latest result${d ? ' up to the as-of date' : ''}`})`, q => {
-          const cases = sp.edges.map((e, i) => `WHEN v < ${q.add(e, 'float8')} THEN ${i}`).join(' ');
-          return `${head(mode, q, c0)}\n    SELECT band, patients FROM (\n      SELECT band_no AS ord, (ARRAY[${c.bands.map(b => q.add(b, 'text')).join(', ')}]::text[])[band_no + 1] AS band, count(*)::int AS patients FROM (SELECT CASE ${cases} ELSE ${sp.edges.length} END AS band_no FROM ${A}) x GROUP BY band_no\n      UNION ALL SELECT 999, 'no result', count(*)::int FROM dcohort WHERE patient_id NOT IN (SELECT patient_id FROM ${A})) t WHERE patients > 0 ORDER BY ord`;
+          const cases = sp.edges.map((e, i) => `WHEN a.v ${sp.inc[i] ? '<=' : '<'} ${q.add(e, 'float8')} THEN ${i}`).join(' ');
+          // second lab (blood pressure): band by the higher of the two readings; a missing second reading counts as band 0
+          const cases2 = sp.edges2 ? sp.edges2.map((e, i) => [e, i]).filter(([e]) => e !== null).reverse().map(([e, i]) => `WHEN b.v >= ${q.add(e, 'float8')} THEN ${i + 1}`).join(' ') : '';
+          const bandNo = sp.edges2 ? `GREATEST(CASE ${cases} ELSE ${sp.edges.length} END, CASE ${cases2} ELSE 0 END)` : `CASE ${cases} ELSE ${sp.edges.length} END`;
+          return `${head(mode, q, c0)}\n    SELECT band, patients FROM (\n      SELECT band_no AS ord, (ARRAY[${c.bands.map(b => q.add(b, 'text')).join(', ')}]::text[])[band_no + 1] AS band, count(*)::int AS patients FROM (SELECT ${bandNo} AS band_no FROM ${join()}) x GROUP BY band_no\n      UNION ALL SELECT 999, 'no result', count(*)::int FROM dcohort WHERE patient_id NOT IN (SELECT patient_id FROM ${A})) t WHERE patients > 0 ORDER BY ord`;
         }),
-        S('at_goal', `Patients at goal${l2 ? ' (both readings)' : ''} (${mode === 'v1' ? 'mean of all results, found in text' : `latest result${d ? ' up to the as-of date' : ''}`})`, q => `${head(mode, q, c0)}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, count(*)::int AS with_result, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})`, 'count(*)')} AS pct_at_goal FROM ${join()}`)
+        S('at_goal', `Patients at goal${l2 ? ' (both readings)' : ''} (${mode === 'v1' ? 'mean of all results, found in text' : `latest result${d ? ' up to the as-of date' : ''}`})`, q => `${head(mode, q, c0)}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, count(*)::int AS with_result, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v', a, mode)})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v', a, mode)})`, 'count(*)')} AS pct_at_goal FROM ${join()}`)
       ];
       if (d) {
         const win = q => `(SELECT d FROM ref) - (${q.add(CONTROL_MONTHS, 'int')} * INTERVAL '1 month')`;
         out.push(
-          S('recent', `Patients with a ${l1} result in the last ${CONTROL_MONTHS} months before the as-of date`, q => `${head(mode, q, c0)}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, count(*)::int AS with_recent_result, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})`, 'count(*)')} AS pct_at_goal, ((SELECT count(*) FROM dcohort) - count(*))::int AS without_recent_result FROM ${join(() => ` AND b.d > ${win(q)}`)} WHERE a.d > ${win(q)}`),
-          S('control_by_year', `Control rate by year (last ${l1} result of each patient in that year)`, q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${allResults(p, l1, q)}${l2 ? `,\n    ${allResults(p, l2, q)}` : ''},\n    y1 AS (SELECT DISTINCT ON (patient_id, extract(year FROM d)) patient_id, extract(year FROM d)::int AS yr, v FROM res_${ident(l1)} ORDER BY patient_id, extract(year FROM d), d DESC)${l2 ? `,\n    y2 AS (SELECT DISTINCT ON (patient_id, extract(year FROM d)) patient_id, extract(year FROM d)::int AS yr, v FROM res_${ident(l2)} ORDER BY patient_id, extract(year FROM d), d DESC)` : ''}\n    SELECT a.yr AS year, count(*)::int AS patients_tested, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v')})`, 'count(*)')} AS pct_at_goal FROM y1 a${l2 ? ' LEFT JOIN y2 b ON b.patient_id = a.patient_id AND b.yr = a.yr' : ''} GROUP BY a.yr ORDER BY a.yr`),
+          S('recent', `Patients with a ${l1} result in the last ${CONTROL_MONTHS} months before the as-of date`, q => `${head(mode, q, c0)}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, count(*)::int AS with_recent_result, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v', a, mode)})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v', a, mode)})`, 'count(*)')} AS pct_at_goal, ((SELECT count(*) FROM dcohort) - count(*))::int AS without_recent_result FROM ${join(() => ` AND b.d > ${win(q)}`)} WHERE a.d > ${win(q)}`),
+          S('control_by_year', `Control rate by year (last ${l1} result of each patient in that year)`, q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${allResults(p, l1, q)}${l2 ? `,\n    ${allResults(p, l2, q)}` : ''}${indCtes(mode, q)},\n    y1 AS (SELECT DISTINCT ON (patient_id, extract(year FROM d)) patient_id, extract(year FROM d)::int AS yr, v FROM res_${ident(l1)} ORDER BY patient_id, extract(year FROM d), d DESC)${l2 ? `,\n    y2 AS (SELECT DISTINCT ON (patient_id, extract(year FROM d)) patient_id, extract(year FROM d)::int AS yr, v FROM res_${ident(l2)} ORDER BY patient_id, extract(year FROM d), d DESC)` : ''}\n    SELECT a.yr AS year, count(*)::int AS patients_tested, count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v', a, mode)})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${goal(q, 'a.v', 'b.v', a, mode)})`, 'count(*)')} AS pct_at_goal FROM y1 a${l2 ? ' LEFT JOIN y2 b ON b.patient_id = a.patient_id AND b.yr = a.yr' : ''} GROUP BY a.yr ORDER BY a.yr`),
           S('days_between_tests', `Days between ${l1} tests`, q => `${c0.with}, ${cohortCte(p, mode, q)},\n    ${allResults(p, l1, q)},\n    g AS (SELECT patient_id, d - lag(d) OVER (PARTITION BY patient_id ORDER BY d) AS gap FROM (SELECT DISTINCT patient_id, d FROM res_${ident(l1)}) r)\n    SELECT count(DISTINCT patient_id) FILTER (WHERE gap IS NOT NULL)::int AS patients_with_2_or_more_tests, count(gap)::int AS intervals, round(avg(gap)::numeric, 1)::float8 AS mean_days, (percentile_cont(0.5) WITHIN GROUP (ORDER BY gap::float8))::float8 AS median_days FROM g`)
         );
       }
@@ -434,6 +497,7 @@ const BUILDERS = {
     };
     return {
       title: `${p.title}: control`,
+      params: altParams,
       description: `How well ${p.title} is controlled, from the latest ${l1}${l2 ? ` and ${l2}` : ''} result of each patient: bands (by ${l1}), the share at goal${l2 ? ' (both readings must be at goal; a missing second reading counts as not at goal)' : ''}, and patients with no result. V2 uses the latest dated result with no date cut. V4 cuts at the as-of date and adds results in the last ${CONTROL_MONTHS} months, control rate by year and days between tests. Goals and band edges come from the profile (demo, clinician review needed).`,
       v1: text && hasTerms(p, [], [c.lab, c.lab2].filter(Boolean)) ? sec('v1') : undefined,
       v3: sec('v2'), v4: sec('v4')
@@ -556,7 +620,7 @@ const BUILDERS = {
     const c = sp.c, l1 = c.lab, l2 = c.lab2, A = `lab_${ident(l1)}`, B = l2 ? `lab_${ident(l2)}` : null;
     const classes = p.drugClasses || [];
     const minDays = p.thresholds.inertiaMinDays ? p.thresholds.inertiaMinDays.value : 0;   // time to act after the second above-goal result (profile threshold; none = 0)
-    const goal = (q, v1, v2) => `(${v1} ${sp.op} ${q.add(sp.goal1, 'float8')}${l2 ? ` AND ${v2} IS NOT NULL AND ${v2} ${sp.op} ${q.add(sp.goal2, 'float8')}` : ''})`;
+    const { goal, indList, altParams } = goalTools(p, sp);
     const win = q => `(SELECT d FROM ref) - (${q.add(CONTROL_MONTHS, 'int')} * INTERVAL '1 month')`;
     // Gaps (ord, label, SQL of the patients in the gap as columns patient_id, ord). "Above goal" uses the control rule of the profile on the
     // latest result (blood pressure: both readings). V2 has no dates, so it only knows above goal and never tested.
@@ -569,13 +633,13 @@ const BUILDERS = {
       if (classes.length) out.push({ label: `Above goal on 2 or more dates and no new drug class since the second one (second result at least ${minDays} days before the as-of date, latest result still above goal)`, sql: (q, i) => `SELECT l.patient_id, ${i} AS ord FROM lat l JOIN second s ON s.patient_id = l.patient_id WHERE l.above AND s.d2 <= (SELECT d FROM ref)::date - ${q.add(minDays, 'int')} AND NOT EXISTS (SELECT 1 FROM started t WHERE t.patient_id = l.patient_id AND t.first_date >= s.d2)` });
       return out;
     };
-    const base = (mode, q, c0) => {
+    const base = (mode, q, c0, a) => {
       const d = dated(mode), g = gaps(mode);
-      const ctes = [cohortCte(p, mode, q), latestLab(p, l1, mode, q), ...(l2 ? [latestLab(p, l2, mode, q)] : []),
-        `lat AS (SELECT a.patient_id, a.d AS last_d, NOT ${goal(q, 'a.v', 'b.v')} AS above FROM ${A} a${l2 ? ` LEFT JOIN ${B} b ON b.patient_id = a.patient_id` : ''})`];
+      const ctes = [cohortCte(p, mode, q), latestLab(p, l1, mode, q), ...(l2 ? [latestLab(p, l2, mode, q)] : []), ...indList(mode, q),
+        `lat AS (SELECT a.patient_id, a.d AS last_d, NOT ${goal(q, 'a.v', 'b.v', a, mode)} AS above FROM ${A} a${l2 ? ` LEFT JOIN ${B} b ON b.patient_id = a.patient_id` : ''})`];
       if (d) {
         ctes.push(allResults(p, l1, q), ...(l2 ? [allResults(p, l2, q)] : []), ...classes.map(k => drugUse(p, k.name, mode, q)),
-          `ag AS (SELECT a.patient_id, a.d FROM res_${ident(l1)} a${l2 ? ` LEFT JOIN res_${ident(l2)} b ON b.patient_id = a.patient_id AND b.d = a.d` : ''} WHERE NOT ${goal(q, 'a.v', 'b.v')} GROUP BY a.patient_id, a.d)`,
+          `ag AS (SELECT a.patient_id, a.d FROM res_${ident(l1)} a${l2 ? ` LEFT JOIN res_${ident(l2)} b ON b.patient_id = a.patient_id AND b.d = a.d` : ''} WHERE NOT ${goal(q, 'a.v', 'b.v', a, mode)} GROUP BY a.patient_id, a.d)`,
           `second AS (SELECT patient_id, d AS d2 FROM (SELECT patient_id, d, row_number() OVER (PARTITION BY patient_id ORDER BY d) AS rn FROM ag) x WHERE rn = 2)`,
           `started AS (${classes.length ? classes.map(k => `SELECT patient_id, first_date FROM rx_${ident(k.name)}`).join(' UNION ALL ') : 'SELECT NULL::text AS patient_id, NULL::date AS first_date WHERE FALSE'})`);
       }
@@ -585,10 +649,10 @@ const BUILDERS = {
     };
     const sec = mode => (a, c0) => {
       const pc = n => `round(100.0 * ${n} / NULLIF((SELECT count(*) FROM dcohort), 0), 1)::float8`;
-      const one = (q, drill) => { const b = base(mode, q, c0); return { b, tail: drill
+      const one = (q, drill) => { const b = base(mode, q, c0, a); return { b, tail: drill
         ? `SELECT v.gap, (array_agg(g.patient_id::text ORDER BY g.patient_id) FILTER (WHERE g.patient_id IS NOT NULL))[1:${DRILL_CAP}] AS __dd_ids, count(g.patient_id)::int AS __dd_n FROM ${b.names()} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord ORDER BY v.ord`
         : `SELECT v.gap, count(g.patient_id)::int AS patients, ${pc('count(g.patient_id)')} AS pct_of_cohort FROM ${b.names()} LEFT JOIN g ON g.ord = v.ord GROUP BY v.gap, v.ord ORDER BY v.ord` }; };
-      const any = (q, drill) => { const b = base(mode, q, c0); return `${b.head}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, ${drill ? `(array_agg(DISTINCT patient_id::text))[1:${DRILL_CAP}] AS __dd_ids, count(DISTINCT patient_id)::int AS __dd_n` : `count(DISTINCT patient_id)::int AS patients_with_a_gap, ${pc('count(DISTINCT patient_id)')} AS pct_of_cohort`} FROM g`; };
+      const any = (q, drill) => { const b = base(mode, q, c0, a); return `${b.head}\n    SELECT (SELECT count(*) FROM dcohort)::int AS cohort, ${drill ? `(array_agg(DISTINCT patient_id::text))[1:${DRILL_CAP}] AS __dd_ids, count(DISTINCT patient_id)::int AS __dd_n` : `count(DISTINCT patient_id)::int AS patients_with_a_gap, ${pc('count(DISTINCT patient_id)')} AS pct_of_cohort`} FROM g`; };
       return [
         S('gaps', `Patients in each care gap${dated(mode) ? ' at the as-of date' : ''} (a patient can be in several; the drill-down lists the patient ids)`, q => { const o = one(q, false); return `${o.b.head}\n    ${o.tail}`; },
           { keys: ['gap'], sql: q => { const o = one(q, true); return `${o.b.head}\n    ${o.tail}`; } }),
@@ -598,6 +662,7 @@ const BUILDERS = {
     };
     return {
       title: `${p.title}: care gaps`,
+      params: altParams,
       description: `Patients with a care gap in ${p.title}, with their patient ids in the drill-down. A patient is above goal when the latest ${l1}${l2 ? ` or ${l2}` : ''} result misses the profile goal (same rule as the control analytic). V2 (no dates) shows above goal and patients with no ${l1} result. V4 cuts at the as-of date and adds no result in the last ${CONTROL_MONTHS} months, above goal and not tested in that window, and therapy inertia: above goal on 2 or more dates, the latest still above goal, the second above-goal result at least the profile's inertiaMinDays before the as-of date, and no drug class of the profile first recorded on or after that second result. Demo thresholds, clinician review needed.`,
       v3: sec('v2'), v4: sec('v4')
     };
@@ -856,15 +921,33 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const c2d = run(byId.dm2_control, 'v3'), c4d = run(byId.dm2_control, 'v4'), c4h = run(byId.htn_control, 'v4');
   ok(c2d.secs.map(x => x.name).join() === 'bands,at_goal,thresholds', 'control V2 sections: ' + c2d.secs.map(x => x.name));
   ok(c4d.secs.map(x => x.name).join() === 'bands,at_goal,recent,control_by_year,days_between_tests,thresholds', 'control V4 sections: ' + c4d.secs.map(x => x.name));
-  ok(c2d.q.params.includes(7) && c2d.q.params.includes(8) && c2d.q.params.includes(9) && c2d.q.params.includes('9.0 or more'), 'control V2 uses the profile goal, band edges and band names');
+  ok(c2d.q.params.includes(7) && c2d.q.params.includes(8) && c2d.q.params.includes(9) && c2d.q.params.includes('>9.0'), 'control V2 uses the profile goal, band edges and band names');
   ok(!c2d.sqls.slice(0, 2).join().includes('effective_date::date <= (SELECT d FROM ref)'), 'control V2 does not cut by date');
   ok(c4d.sqls[1].includes('effective_date::date <= (SELECT d FROM ref)') && c4d.sqls[2].includes("INTERVAL '1 month'") && c4d.q.params.includes(12), 'control V4 cuts at the as-of date and has the 12-month window');
   ok(c4h.sqls[1].includes('LEFT JOIN lab_dbp b ON') && c4h.sqls[1].includes('b.v IS NOT NULL') && c4h.q.params.includes(130) && c4h.q.params.includes(80) && c4h.q.params.includes(120) && c4h.q.params.includes(140), 'htn control: both readings, systolic bands from sbpElevated/Stage1/Stage2');
-  ok(!c4d.sqls[1].includes('lab_dbp') && c4d.sqls[1].includes('a.v < $'), 'dm2 control: one lab, goal is below');
+  ok(!c4d.sqls[1].includes('lab_dbp') && c4d.sqls[1].includes('a.v <= (CASE WHEN'), 'dm2 control: one lab, goal is at or below (per-patient goal)');
+  // Parity with the case app (docs/CASE_COHORT_PARITY.md, sections 4.1 to 4.3)
+  ok(c2d.sqls[0].includes('a.v <= $') && c2d.sqls[0].includes('a.v < $'), 'control bands: the 9.0 edge is inclusive (<=), the 7.0 and 8.0 edges are not');
+  ok(c4d.sqls[1].includes('relaxed_pt') && c4d.sqls[1].includes('CASE WHEN a.patient_id IN (SELECT patient_id FROM relaxed_pt)') && c4d.sqls[1].includes('lab_egfr') && c4d.sqls[1].includes('LIKE $') && c4d.q.params.includes(8) && c4d.q.params.includes('N18.4%'), 'dm2 control V4: per-patient goal (relaxed by age, eGFR or coded advanced CKD)');
+  ok(c2d.sqls[1].includes('relaxed_pt') && c4d.sqls.some(x => x.includes('y1 a') && x.includes('relaxed_pt')), 'per-patient goal also in V2 and in control by year');
+  const gd2 = run(byId.dm2_care_gaps, 'v4');
+  ok(gd2.sqls[0].includes('relaxed_pt') && gd2.sqls[0].includes('CASE WHEN a.patient_id IN'), 'dm2 care gaps use the same per-patient goal');
+  ok(!c4h.sqls[0].includes('relaxed_pt') && !c4h.sqls[1].includes('relaxed_pt'), 'htn has no per-patient goal');
+  ok(c4h.sqls[0].includes('GREATEST(') && c4h.sqls[0].includes('b.v >= $') && c4h.q.params.includes(90) && c4h.q.params.includes(80), 'htn control bands: the higher of the systolic and diastolic band (either reading)');
+  const hAlt = byId.htn_control.v4({ bpGoal: '140/90' }, fakeCtx), qAlt = new FakeQ(), hAltSql = hAlt.map(x => x.sql(qAlt));
+  ok(qAlt.params.includes(140) && qAlt.params.includes(90) && hAltSql[1].includes('b.v < $'), 'htn control: param bpGoal 140/90 uses the relaxed goal pair');
+  ok(byId.htn_control.params.length === 1 && byId.htn_control.params[0].name === 'bpGoal' && byId.htn_care_gaps.params.some(x => x.name === 'bpGoal') && !byId.dm2_control.params.length, 'bpGoal param only on htn control and care gaps');
   const badCtl = (mut, frag) => { const m = new Map([['x', (() => { const z = JSON.parse(JSON.stringify(real.get('dm2'))); z.key = 'x'; mut(z); return z; })()]]); let msg = ''; try { register({ def: () => {}, S: FS }, m); } catch (e) { msg = e.message; } ok(msg.includes(frag), `control: expected \"${frag}\", got \"${msg}\"`); };
   badCtl(z => { delete z.control.bandThresholds; }, 'must name 3 thresholds');
   badCtl(z => { z.control.bandThresholds = ['hba1cBand2', 'hba1cBand1', 'hba1cBand3']; }, 'ascending');
   const vbad = (mut, frag) => { const z = JSON.parse(JSON.stringify(real.get('dm2'))); delete z.resolved; mut(z); const r = validateProfile(z); ok(!r.ok && r.errors.some(e => e.includes(frag)), `validate: expected \"${frag}\", got ${JSON.stringify(r.errors)}`); };
+  vbad(z => { z.control.inclusiveEdges = ['nope']; }, 'inclusiveEdges');
+  vbad(z => { z.control.goalInclusive = 'yes'; }, 'goalInclusive');
+  vbad(z => { z.control.bandThresholds2 = [null, 'hba1cBand1', 'hba1cBand2']; }, 'needs control.lab2');
+  vbad(z => { z.control.individualGoal.egfrLab = 'hba1c'; }, 'egfrLab must name a lab');
+  vbad(z => { z.control.individualGoal = { }; }, 'needs at least one of');
+  vbad(z => { z.control.individualGoal.relaxedGoalThreshold = 'nope'; }, 'relaxedGoalThreshold');
+  vbad(z => { z.control.altGoal = { label: '140/90', goalThreshold: 'hba1cGoal', goalThreshold2: 'hba1cGoal' }; }, 'goalThreshold2');
   vbad(z => { z.control.bandThresholds = ['hba1cBand1']; }, 'one threshold name fewer');
   vbad(z => { z.control.bandThresholds = ['hba1cBand1', 'hba1cBand2', 'nope']; }, 'one threshold name fewer');
   // C3: treatment analytic

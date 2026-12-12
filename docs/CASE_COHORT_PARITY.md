@@ -5,6 +5,22 @@
 
 **Sources compared.** Case app: `case-dm-htn.js` and `terminology.js` in `VibeRounds-Case-Based-Clinical-Analytics-App`. Cohort app: `disease-modules/dm2.json`, `htn.json`, `dm2-htn.json` and `disease-module.js` in this repo. Codes and drug classes were compared by script; thresholds and rules were read from the two sources. Every number in both apps is a **demo value, clinician review needed**.
 
+## 0. Resolved on 2026-12-12 (cohort app now follows the case app)
+
+> The numbers below in sections 1 to 5 describe the state **before** this change and are kept as the record. Decision: where the two apps differed, the cohort app was changed to the case app's rule, because the case app's rule is the one a clinician can check patient by patient. Every number is still a **demo value, clinician review needed**.
+
+| Item | Decision (both apps now) | Where |
+|---|---|---|
+| 4.1 HbA1c band edge | `<7.0`, `7.0 to <8.0`, `8.0 to 9.0` (9.0 included), `>9.0` | `dm2.json` `control.inclusiveEdges`, `control.bands` |
+| 4.2 HbA1c target | Per patient: 7.0, or 8.0 from age 75 (at the as-of date), with a latest eGFR below 30 or a coded N18.4 to N18.6. Age or eGFR unknown = 7.0. At goal = **at or below** the target | `dm2.json` `control.individualGoal`, `control.goalInclusive` |
+| 4.3 Blood pressure | Stage = the higher of the systolic and diastolic stage (stage 2 from 140 or 90, stage 1 from 130 or 80, elevated from systolic 120). Goal 130/80, or 140/90 with the `bpGoal` parameter. At goal = both **below** the goal | `htn.json` `control.bandThresholds2`, `control.altGoal` |
+| New finding: at the goal value | HbA1c at exactly 7.0 was "not at goal" in the cohort app and "on target" in the case app. Now "at goal" in both. Blood pressure is unchanged (strictly below in both) | `control.goalInclusive` |
+| Still different on purpose | "severe" blood pressure (above 180/120) is a case-only label; the cohort keeps stage 2. In V1 (text) the per-patient target is not used. Sections 4.4 to 4.7 are unchanged | |
+
+The thresholds `hba1cGoalRelaxed`, `relaxedAge`, `advancedCkdEgfr`, `sbpGoalRelaxed`, `dbpGoalRelaxed`, `dbpStage1` and `dbpStage2` are now read (section 5 lists the ones still unread). `care_gaps` uses the same goal rules as `control`.
+
+**How it is checked:** `npm run check:disease:parity` (needs `npm install --no-save @electric-sql/pglite`; set `CASE_APP_DIR` to a clone of the case app). It plants one patient at a time in an in-memory Postgres (656 runs: HbA1c x age x eGFR x CKD code, and systolic x diastolic x both goals) and compares the cohort answer with the case app's own functions. The Marketplace holds the shared rule pack these decisions are written into (`fhir/shared/dm2-htn.rules.json`).
+
 ## 1. Short answer
 
 - **Same codes, same core thresholds.** Diagnosis codes, lab LOINC codes, all drug-class RxNorm codes and the safety and goal numbers match.

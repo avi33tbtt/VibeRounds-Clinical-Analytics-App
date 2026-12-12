@@ -182,13 +182,13 @@ async function main() {
   // ---- C2: control (bands, at goal, V4 recent window, control rate by year, days between tests) ----
   const named = (rows, k, v) => Object.fromEntries(rows.map((x) => [x[k], x[v]]));
   r = await runAnalytic('dm2_control', 'v2');
-  assert.deepStrictEqual(named(r.bands, 'band', 'patients'), { '<7.0': 2, '9.0 or more': 1, 'no result': 3 });
+  assert.deepStrictEqual(named(r.bands, 'band', 'patients'), { '<7.0': 2, '>9.0': 1, 'no result': 3 });
   ok('dm2_control V2 bands: d1 and d5 under 7, d2 latest result 9.1 (2025, no date cut), 3 with no result');
-  assert.deepStrictEqual(r.bands.map((x) => x.band), ['<7.0', '9.0 or more', 'no result']); ok('dm2_control V2 bands come in band order, "no result" last');
+  assert.deepStrictEqual(r.bands.map((x) => x.band), ['<7.0', '>9.0', 'no result']); ok('dm2_control V2 bands come in band order, "no result" last');
   assert.deepStrictEqual([r.at_goal[0].cohort, r.at_goal[0].with_result, r.at_goal[0].at_goal, r.at_goal[0].pct_at_goal], [6, 3, 2, 66.7]);
   ok('dm2_control V2 at goal: 2 of 3 with a result (66.7%), cohort 6');
   r = await runAnalytic('dm2_control', 'v4');
-  assert.deepStrictEqual(named(r.bands, 'band', 'patients'), { '<7.0': 2, '8.0 to <9.0': 1, 'no result': 1 });
+  assert.deepStrictEqual(named(r.bands, 'band', 'patients'), { '<7.0': 2, '8.0 to 9.0': 1, 'no result': 1 });
   ok('dm2_control V4 bands: the 2025 result is cut (d2 is 8.2), d6 has no result');
   assert.deepStrictEqual([r.at_goal[0].cohort, r.at_goal[0].with_result, r.at_goal[0].at_goal, r.at_goal[0].pct_at_goal], [4, 3, 2, 66.7]);
   ok('dm2_control V4 at goal: 2 of 3 (66.7%), cohort 4');

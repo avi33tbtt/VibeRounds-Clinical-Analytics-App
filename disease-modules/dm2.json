@@ -31,8 +31,17 @@
     "lab": "hba1c",
     "goal": "below",
     "goalThreshold": "hba1cGoal",
+    "goalInclusive": true,
     "bandThresholds": ["hba1cBand1", "hba1cBand2", "hba1cBand3"],
-    "bands": ["<7.0", "7.0 to <8.0", "8.0 to <9.0", "9.0 or more"]
+    "inclusiveEdges": ["hba1cBand3"],
+    "bands": ["<7.0", "7.0 to <8.0", "8.0 to 9.0", ">9.0"],
+    "individualGoal": {
+      "relaxedGoalThreshold": "hba1cGoalRelaxed",
+      "ageThreshold": "relaxedAge",
+      "egfrLab": "egfr",
+      "egfrThreshold": "advancedCkdEgfr",
+      "advancedCkdCodes": [{ "system": "ICD10", "code": "N18.4" }, { "system": "ICD10", "code": "N18.5" }, { "system": "ICD10", "code": "N18.6" }]
+    }
   },
   "monitoring": [
     { "item": "UACR", "kind": "lab", "code": "9318-7", "windowDays": 365 },

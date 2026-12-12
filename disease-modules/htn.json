@@ -36,7 +36,9 @@
     "lab2": "dbp",
     "goalThreshold2": "dbpGoal",
     "bandThresholds": ["sbpElevated", "sbpStage1", "sbpStage2"],
-    "bands": ["normal", "elevated", "stage 1", "stage 2"]
+    "bandThresholds2": [null, "dbpStage1", "dbpStage2"],
+    "bands": ["normal", "elevated", "stage 1", "stage 2"],
+    "altGoal": { "label": "140/90", "goalThreshold": "sbpGoalRelaxed", "goalThreshold2": "dbpGoalRelaxed" }
   },
   "monitoring": [
     { "item": "Blood pressure", "kind": "lab", "code": "8480-6", "windowDays": 365 },

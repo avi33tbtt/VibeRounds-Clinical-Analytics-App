@@ -1,4 +1,14 @@
-# Changes: Chunk 1 (remove disease module)
+# Changes
+
+## 2026-12-12: cohort analytics follow the case app (parity)
+- `disease-module.js`: control options `inclusiveEdges`, `goalInclusive`, `individualGoal`, `bandThresholds2`, `altGoal` (parameter `bpGoal` on control and care gaps). Shared by control and care gaps (`goalTools`).
+- `dm2.json`: HbA1c bands `8.0 to 9.0` and `>9.0` (9.0 included in the lower band); per-patient target (relaxed by age, eGFR or coded advanced CKD); at goal = at or below. **This changes counts** compared with earlier versions.
+- `htn.json`: stage by the higher of the two readings; goal 140/90 as a parameter.
+- New `disease-parity-check.js` (`npm run check:disease:parity`). `docs/CASE_COHORT_PARITY.md` section 0 records the decisions.
+- Still demo thresholds. No clinician has reviewed them.
+
+
+# Earlier: Chunk 1 (remove disease module)
 
 Deleted:
 - diseases.js (disease profile validator and its /api/diseases routes; it was not loaded by server.js)
