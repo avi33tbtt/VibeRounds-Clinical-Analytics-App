@@ -1,0 +1,33 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "ckd.egfr",
+  "version": "0.1.0",
+  "name": "Estimated glomerular filtration rate",
+  "definition": "An estimated glomerular filtration rate reported by the laboratory, in mL/min/1.73 m2. It is a reported value, not computed here. A missing result is never zero. Synthetic, not reviewed.",
+  "kind": "observation",
+  "status": "draft",
+  "value": {
+    "valueType": "quantity",
+    "unit": "mL/min/{1.73_m2}",
+    "plausibleRange": {
+      "low": 0,
+      "high": 200
+    }
+  },
+  "anchor": {
+    "fhirResource": "Observation",
+    "fhirPath": "Observation.valueQuantity",
+    "codes": [
+      {
+        "system": "http://loinc.org",
+        "code": "62238-1",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S7.10a2 (encyclopedia 8.1), synthetic, not reviewed. Code written from general knowledge and not checked against a LOINC release (S0.10). Named by relation set core.slice-relations (S7.10a5).",
+    "license": "Code reference only; no terminology content copied."
+  }
+}

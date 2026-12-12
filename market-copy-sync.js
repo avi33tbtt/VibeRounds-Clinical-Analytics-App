@@ -15,7 +15,7 @@ const FORMAT = 'market-copy-provenance/1';
 const SOURCE = 'https://github.com/avi33tbtt/Vibe-Rounds---Marketplace';
 const OUT = path.join(__dirname, 'market-copy');
 const SCRIPTS = ['analytics-spec-reader.js', 'analytics-spec-schema.js', 'resolve-inbound.js', 'graph-queries.js'].map(f => `scripts/${f}`);
-const TREES = ['encyclopedia/encyclopedia-element', 'encyclopedia/analytics-spec'];
+const TREES = ['encyclopedia/encyclopedia-element', 'encyclopedia/analytics-spec', 'shared'];
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const walk = (dir, rel) => fs.existsSync(path.join(dir, rel)) ? fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))
   .flatMap(e => e.isDirectory() ? walk(dir, `${rel}/${e.name}`) : e.name.endsWith('.json') ? [`${rel}/${e.name}`] : []) : [];

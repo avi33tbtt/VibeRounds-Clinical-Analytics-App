@@ -2,7 +2,7 @@
   "format": "market-copy-provenance/1",
   "note": "Byte-identical copies, never edited here. A change is made in the Marketplace and copied again (node market-copy-sync.js <clone>). Draft and synthetic content; codes are demo codes, not checked against a release (S0.10).",
   "source": "https://github.com/avi33tbtt/Vibe-Rounds---Marketplace",
-  "commit": "5f77446",
+  "commit": "7155285",
   "files": [
     {
       "upstream": "scripts/analytics-spec-reader.js",
@@ -30,9 +30,24 @@
       "sha256": "b85a8fc2e51be1eee7d5a7d3cc826f13c8b75ad20d676a31b5357b311fecb23b"
     },
     {
+      "upstream": "encyclopedia/encyclopedia-element/ckd.creatinine/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/ckd.creatinine/0.1.0.json",
+      "sha256": "41bc218eb9ae8fdef8f92b20ecd206621b6f932203df4d0a38d5cc043c0e7f62"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/ckd.egfr/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/ckd.egfr/0.1.0.json",
+      "sha256": "3475ca8f273eb5ca2e072898415554c18fec659f053b1f71b10b63bd568d10c5"
+    },
+    {
       "upstream": "encyclopedia/encyclopedia-element/ckd.kidney-function/0.1.0.json",
       "local": "market-copy/encyclopedia/encyclopedia-element/ckd.kidney-function/0.1.0.json",
       "sha256": "082e960f59ae03cd978d2081b7335e82b0840da291b8be8eda0041e2b04adbda"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/ckd.urine-albumin-creatinine-ratio/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/ckd.urine-albumin-creatinine-ratio/0.1.0.json",
+      "sha256": "453c03eb07717cea0264315d4f52712c686c961b42ad0d6271ab548b6840c3ad"
     },
     {
       "upstream": "encyclopedia/encyclopedia-element/core.assessment-plan/0.1.0.json",
@@ -45,6 +60,11 @@
       "sha256": "47dce0eac3b066093b65dd29482c7d496aef591fbdf7a3e8dcd3ab5a9a65cdb3"
     },
     {
+      "upstream": "encyclopedia/encyclopedia-element/core.body-height/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.body-height/0.1.0.json",
+      "sha256": "83d13e28bd3f73283060e8f34fff020331ebeb7d59fe36df8c0348ff5c9d2b46"
+    },
+    {
       "upstream": "encyclopedia/encyclopedia-element/core.body-mass-index/0.1.0.json",
       "local": "market-copy/encyclopedia/encyclopedia-element/core.body-mass-index/0.1.0.json",
       "sha256": "27c3bb0d4e7efabbe0c7644e3faedf5906751f86606528cbc14f7337b8fbbea9"
@@ -53,6 +73,11 @@
       "upstream": "encyclopedia/encyclopedia-element/core.body-temperature/0.1.0.json",
       "local": "market-copy/encyclopedia/encyclopedia-element/core.body-temperature/0.1.0.json",
       "sha256": "6c2a36c32a4a47ad775c2f738a2342e725e783a80fe601e28ac5a8141582b07d"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/core.body-weight/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/core.body-weight/0.1.0.json",
+      "sha256": "ff2f96548406f5227d2180de87711bfbd2d771e26a5f37977ff22cf0bb8771bb"
     },
     {
       "upstream": "encyclopedia/encyclopedia-element/core.event-times/0.1.0.json",
@@ -90,6 +115,11 @@
       "sha256": "e612983e7dc0febe226db6aed23c29ed5ae5300a5b4568fd391f63a87a148e49"
     },
     {
+      "upstream": "encyclopedia/encyclopedia-element/dm.fasting-glucose/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/dm.fasting-glucose/0.1.0.json",
+      "sha256": "87774c37e16bc51815225e98625ad85466007863dcec73acd60c1c6d18283b39"
+    },
+    {
       "upstream": "encyclopedia/encyclopedia-element/dm.glycaemic-monitoring/0.1.0.json",
       "local": "market-copy/encyclopedia/encyclopedia-element/dm.glycaemic-monitoring/0.1.0.json",
       "sha256": "88e5e6d0566c5baeff8817bc8da105cbf9b7bd5e1903b29495a72d8e09fc6706"
@@ -100,9 +130,34 @@
       "sha256": "92deadd6e548a1f823f4c52b7401659e74545b85b8d295f75026112d095e810d"
     },
     {
+      "upstream": "encyclopedia/encyclopedia-element/dm.ldl-cholesterol/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/dm.ldl-cholesterol/0.1.0.json",
+      "sha256": "5a1b49e5372ff968dd924974ece16343faa0468f49da19af69183698bcfca50b"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/dm.metformin/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/dm.metformin/0.1.0.json",
+      "sha256": "1cf2f5f181fb98ae0fcd753a396430612401f5ed06f7eb1b768965908e17c5ce"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/dm.plasma-glucose/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/dm.plasma-glucose/0.1.0.json",
+      "sha256": "06f90f4a701d8b1a27ffca57649321f6756e6ae76e03dc24b0fb348d1d7a1c6a"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/dm.total-cholesterol/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/dm.total-cholesterol/0.1.0.json",
+      "sha256": "355377d0a468bd4523cb4882594876a4384f97b36045cd3f1dd46fe562d11cfd"
+    },
+    {
       "upstream": "encyclopedia/encyclopedia-element/dm.type-2-diabetes/0.1.0.json",
       "local": "market-copy/encyclopedia/encyclopedia-element/dm.type-2-diabetes/0.1.0.json",
       "sha256": "0b6034c2d5b0daa2597fb9daf40458c9f5f7c6014fc8bbd2b0dba4bd896ee108"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/htn.amlodipine/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/htn.amlodipine/0.1.0.json",
+      "sha256": "7998585d5b0efd390ad16f82233c406e25e656d0492ad364132d326dd3df6fc9"
     },
     {
       "upstream": "encyclopedia/encyclopedia-element/htn.core/0.1.0.json",
@@ -115,9 +170,19 @@
       "sha256": "85fe073995ac33d154744c9fa9f935f69841e9445f1f828ba9a19e9db7b3aee6"
     },
     {
+      "upstream": "encyclopedia/encyclopedia-element/htn.lisinopril/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/htn.lisinopril/0.1.0.json",
+      "sha256": "dfda2415434bbb738615cc4f97e4142d16caca15d88f5a96f56999bc37fadfec"
+    },
+    {
       "upstream": "encyclopedia/analytics-spec/dm.hba1c-recency/0.1.0.json",
       "local": "market-copy/encyclopedia/analytics-spec/dm.hba1c-recency/0.1.0.json",
       "sha256": "858676f49e9dee7cfa908218a3775cebf6bafdc2796d66825e9fa34b1ab5e21b"
+    },
+    {
+      "upstream": "shared/dm2-htn.rules.json",
+      "local": "market-copy/shared/dm2-htn.rules.json",
+      "sha256": "097cf0c54c508058b3eec0248b995bed624eb194599e7830a1db0194b8c8f48e"
     }
   ]
 }

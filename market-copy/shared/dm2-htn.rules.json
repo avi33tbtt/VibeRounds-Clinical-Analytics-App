@@ -1,0 +1,734 @@
+{
+  "format": "vibe-rules-pack/1",
+  "id": "dm2-htn",
+  "version": "0.2.0",
+  "status": "demo",
+  "review": {
+    "reviewer": null,
+    "reviewedOn": null,
+    "note": "No clinician has reviewed any value in this pack. Every threshold is a demo value. Do not remove \"demo\" from a threshold until reviewer and reviewedOn are filled in by a named clinician."
+  },
+  "derivedFrom": [
+    {
+      "path": "fhir/cohort/modules/dm2.json",
+      "sha256": "871b01c3dae57795f0927d7e21612ccc7121419d8fb011e903ae76e9a271a0f8"
+    },
+    {
+      "path": "fhir/cohort/modules/htn.json",
+      "sha256": "7d1c8c549990f6a965620b60893bb13db24ecf819c5c1d7ffc0c5752dcda9ff6"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "topic": "HbA1c band edge",
+      "rule": "Bands are <7.0, 7.0 to <8.0, 8.0 to 9.0 (9.0 included) and >9.0."
+    },
+    {
+      "id": "D2",
+      "topic": "HbA1c target",
+      "rule": "Per patient: the normal goal, or the relaxed goal from the relaxed age (at the as-of date), with a latest eGFR below the advanced CKD line or with a coded advanced CKD (ICD-10 N18.4 to N18.6). Age or eGFR unknown: the normal goal."
+    },
+    {
+      "id": "D3",
+      "topic": "HbA1c at goal",
+      "rule": "At goal = at or below the target (7.0 is at goal)."
+    },
+    {
+      "id": "D4",
+      "topic": "Blood pressure stage",
+      "rule": "Stage = the higher of the systolic stage and the diastolic stage: stage 2 from 140 or 90, stage 1 from 130 or 80, elevated from systolic 120, otherwise normal. Above 180/120 is a case-app-only label \"severe\"."
+    },
+    {
+      "id": "D5",
+      "topic": "Blood pressure goal",
+      "rule": "Goal 130/80 or, as a setting, 140/90. At goal = systolic and diastolic both strictly below the goal."
+    }
+  ],
+  "diseases": {
+    "dm2": {
+      "key": "dm2",
+      "conditionCodes": [
+        {
+          "system": "SNOMED",
+          "code": "44054006"
+        },
+        {
+          "system": "ICD10",
+          "code": "E11"
+        }
+      ],
+      "labs": [
+        {
+          "name": "hba1c",
+          "loinc": "4548-4"
+        },
+        {
+          "name": "egfr",
+          "loinc": "33914-3"
+        },
+        {
+          "name": "uacr",
+          "loinc": "9318-7"
+        },
+        {
+          "name": "ldl",
+          "loinc": "18262-6"
+        }
+      ],
+      "drugClasses": [
+        {
+          "name": "metformin",
+          "rxnorm": [
+            "861007",
+            "6809"
+          ]
+        },
+        {
+          "name": "sulfonylurea",
+          "rxnorm": [
+            "310488",
+            "4821"
+          ]
+        },
+        {
+          "name": "dpp4",
+          "rxnorm": [
+            "665033",
+            "593411"
+          ]
+        },
+        {
+          "name": "sglt2i",
+          "rxnorm": [
+            "1545653"
+          ]
+        },
+        {
+          "name": "glp1ra",
+          "rxnorm": [
+            "1551291"
+          ]
+        },
+        {
+          "name": "insulin",
+          "rxnorm": [
+            "311041",
+            "274783"
+          ]
+        },
+        {
+          "name": "statin",
+          "rxnorm": [
+            "617310",
+            "83367"
+          ]
+        },
+        {
+          "name": "acei",
+          "rxnorm": [
+            "314077",
+            "29046"
+          ]
+        },
+        {
+          "name": "arb",
+          "rxnorm": [
+            "979492",
+            "52175"
+          ]
+        }
+      ],
+      "control": {
+        "lab": "hba1c",
+        "goal": "below",
+        "goalThreshold": "hba1cGoal",
+        "goalInclusive": true,
+        "bandThresholds": [
+          "hba1cBand1",
+          "hba1cBand2",
+          "hba1cBand3"
+        ],
+        "inclusiveEdges": [
+          "hba1cBand3"
+        ],
+        "bands": [
+          "<7.0",
+          "7.0 to <8.0",
+          "8.0 to 9.0",
+          ">9.0"
+        ],
+        "individualGoal": {
+          "relaxedGoalThreshold": "hba1cGoalRelaxed",
+          "ageThreshold": "relaxedAge",
+          "egfrLab": "egfr",
+          "egfrThreshold": "advancedCkdEgfr",
+          "advancedCkdCodes": [
+            {
+              "system": "ICD10",
+              "code": "N18.4"
+            },
+            {
+              "system": "ICD10",
+              "code": "N18.5"
+            },
+            {
+              "system": "ICD10",
+              "code": "N18.6"
+            }
+          ]
+        }
+      },
+      "monitoring": [
+        {
+          "item": "UACR",
+          "kind": "lab",
+          "code": "9318-7",
+          "windowDays": 365
+        },
+        {
+          "item": "eGFR",
+          "kind": "lab",
+          "code": "33914-3",
+          "windowDays": 365
+        },
+        {
+          "item": "Lipid panel (LDL)",
+          "kind": "lab",
+          "code": "18262-6",
+          "windowDays": 365
+        },
+        {
+          "item": "Retinal exam",
+          "kind": "procedure",
+          "code": "274795007",
+          "windowDays": 365
+        },
+        {
+          "item": "Foot exam",
+          "kind": "procedure",
+          "code": "401191002",
+          "windowDays": 365
+        }
+      ],
+      "safety": [
+        {
+          "drugClass": "metformin",
+          "lab": "egfr",
+          "comparator": "<",
+          "threshold": "metforminStopEgfr"
+        },
+        {
+          "drugClass": "metformin",
+          "lab": "egfr",
+          "comparator": "<",
+          "threshold": "metforminReviewEgfr"
+        },
+        {
+          "drugClass": "insulin",
+          "lab": "hba1c",
+          "comparator": "<",
+          "threshold": "hypoHba1c",
+          "riskGroup": {
+            "ageThreshold": "hypoAge",
+            "egfrThreshold": "ckdEgfr"
+          }
+        },
+        {
+          "drugClass": "sulfonylurea",
+          "lab": "hba1c",
+          "comparator": "<",
+          "threshold": "hypoHba1c",
+          "riskGroup": {
+            "ageThreshold": "hypoAge",
+            "egfrThreshold": "ckdEgfr"
+          }
+        }
+      ],
+      "complications": [
+        {
+          "name": "CKD",
+          "codes": [
+            {
+              "system": "SNOMED",
+              "code": "709044004"
+            },
+            {
+              "system": "ICD10",
+              "code": "N18"
+            }
+          ]
+        },
+        {
+          "name": "Retinopathy",
+          "codes": [
+            {
+              "system": "SNOMED",
+              "code": "4855003"
+            },
+            {
+              "system": "ICD10",
+              "code": "E11.3"
+            }
+          ]
+        },
+        {
+          "name": "Neuropathy",
+          "codes": [
+            {
+              "system": "SNOMED",
+              "code": "230572002"
+            },
+            {
+              "system": "ICD10",
+              "code": "E11.4"
+            }
+          ]
+        },
+        {
+          "name": "Cardiovascular disease",
+          "codes": [
+            {
+              "system": "SNOMED",
+              "code": "53741008"
+            },
+            {
+              "system": "SNOMED",
+              "code": "230690007"
+            },
+            {
+              "system": "SNOMED",
+              "code": "84114007"
+            },
+            {
+              "system": "ICD10",
+              "code": "I20"
+            },
+            {
+              "system": "ICD10",
+              "code": "I21"
+            },
+            {
+              "system": "ICD10",
+              "code": "I22"
+            },
+            {
+              "system": "ICD10",
+              "code": "I23"
+            },
+            {
+              "system": "ICD10",
+              "code": "I24"
+            },
+            {
+              "system": "ICD10",
+              "code": "I25"
+            },
+            {
+              "system": "ICD10",
+              "code": "I50"
+            },
+            {
+              "system": "ICD10",
+              "code": "I63"
+            }
+          ]
+        }
+      ],
+      "thresholds": {
+        "hba1cGoal": {
+          "value": 7,
+          "unit": "%",
+          "loinc": "4548-4",
+          "demo": true
+        },
+        "hba1cGoalRelaxed": {
+          "value": 8,
+          "unit": "%",
+          "loinc": "4548-4",
+          "demo": true
+        },
+        "hba1cBand1": {
+          "value": 7,
+          "unit": "%",
+          "loinc": "4548-4",
+          "demo": true
+        },
+        "hba1cBand2": {
+          "value": 8,
+          "unit": "%",
+          "loinc": "4548-4",
+          "demo": true
+        },
+        "hba1cBand3": {
+          "value": 9,
+          "unit": "%",
+          "loinc": "4548-4",
+          "demo": true
+        },
+        "relaxedAge": {
+          "value": 75,
+          "unit": "years",
+          "demo": true
+        },
+        "advancedCkdEgfr": {
+          "value": 30,
+          "unit": "mL/min/{1.73_m2}",
+          "loinc": "33914-3",
+          "demo": true
+        },
+        "ckdEgfr": {
+          "value": 60,
+          "unit": "mL/min/{1.73_m2}",
+          "loinc": "33914-3",
+          "demo": true
+        },
+        "metforminStopEgfr": {
+          "value": 30,
+          "unit": "mL/min/{1.73_m2}",
+          "loinc": "33914-3",
+          "demo": true
+        },
+        "metforminReviewEgfr": {
+          "value": 45,
+          "unit": "mL/min/{1.73_m2}",
+          "loinc": "33914-3",
+          "demo": true
+        },
+        "hypoHba1c": {
+          "value": 6.5,
+          "unit": "%",
+          "loinc": "4548-4",
+          "demo": true
+        },
+        "hypoAge": {
+          "value": 75,
+          "unit": "years",
+          "demo": true
+        },
+        "ldlGoal": {
+          "value": 100,
+          "unit": "mg/dL",
+          "loinc": "18262-6",
+          "demo": true
+        },
+        "ldlGoalAscvd": {
+          "value": 70,
+          "unit": "mg/dL",
+          "loinc": "18262-6",
+          "demo": true
+        },
+        "albuminuriaA2": {
+          "value": 30,
+          "unit": "mg/g",
+          "loinc": "9318-7",
+          "demo": true
+        },
+        "albuminuriaA3": {
+          "value": 300,
+          "unit": "mg/g",
+          "loinc": "9318-7",
+          "demo": true
+        },
+        "statinAgeMin": {
+          "value": 40,
+          "unit": "years",
+          "demo": true
+        },
+        "statinAgeMax": {
+          "value": 75,
+          "unit": "years",
+          "demo": true
+        },
+        "inertiaMinDays": {
+          "value": 90,
+          "unit": "days",
+          "demo": true
+        },
+        "inertiaMaxDays": {
+          "value": 180,
+          "unit": "days",
+          "demo": true
+        }
+      }
+    },
+    "htn": {
+      "key": "htn",
+      "conditionCodes": [
+        {
+          "system": "SNOMED",
+          "code": "38341003"
+        },
+        {
+          "system": "ICD10",
+          "code": "I10"
+        },
+        {
+          "system": "ICD10",
+          "code": "I11"
+        },
+        {
+          "system": "ICD10",
+          "code": "I12"
+        },
+        {
+          "system": "ICD10",
+          "code": "I13"
+        },
+        {
+          "system": "ICD10",
+          "code": "I15"
+        },
+        {
+          "system": "ICD10",
+          "code": "I16"
+        }
+      ],
+      "labs": [
+        {
+          "name": "sbp",
+          "loinc": "8480-6"
+        },
+        {
+          "name": "dbp",
+          "loinc": "8462-4"
+        },
+        {
+          "name": "potassium",
+          "loinc": "2823-3"
+        },
+        {
+          "name": "creatinine",
+          "loinc": "38483-4"
+        },
+        {
+          "name": "egfr",
+          "loinc": "33914-3"
+        }
+      ],
+      "drugClasses": [
+        {
+          "name": "acei",
+          "rxnorm": [
+            "314077",
+            "29046"
+          ]
+        },
+        {
+          "name": "arb",
+          "rxnorm": [
+            "979492",
+            "52175"
+          ]
+        },
+        {
+          "name": "ccb",
+          "rxnorm": [
+            "197361",
+            "17767"
+          ]
+        },
+        {
+          "name": "thiazide",
+          "rxnorm": [
+            "310798",
+            "5487"
+          ]
+        },
+        {
+          "name": "betablocker",
+          "rxnorm": [
+            "866427",
+            "6918"
+          ]
+        },
+        {
+          "name": "mra",
+          "rxnorm": [
+            "313096",
+            "9997",
+            "298869"
+          ]
+        }
+      ],
+      "control": {
+        "lab": "sbp",
+        "goal": "below",
+        "goalThreshold": "sbpGoal",
+        "lab2": "dbp",
+        "goalThreshold2": "dbpGoal",
+        "bandThresholds": [
+          "sbpElevated",
+          "sbpStage1",
+          "sbpStage2"
+        ],
+        "bandThresholds2": [
+          null,
+          "dbpStage1",
+          "dbpStage2"
+        ],
+        "bands": [
+          "normal",
+          "elevated",
+          "stage 1",
+          "stage 2"
+        ],
+        "altGoal": {
+          "label": "140/90",
+          "goalThreshold": "sbpGoalRelaxed",
+          "goalThreshold2": "dbpGoalRelaxed"
+        }
+      },
+      "monitoring": [
+        {
+          "item": "Blood pressure",
+          "kind": "lab",
+          "code": "8480-6",
+          "windowDays": 365
+        },
+        {
+          "item": "Potassium",
+          "kind": "lab",
+          "code": "2823-3",
+          "windowDays": 365
+        },
+        {
+          "item": "Creatinine",
+          "kind": "lab",
+          "code": "38483-4",
+          "windowDays": 365
+        },
+        {
+          "item": "eGFR",
+          "kind": "lab",
+          "code": "33914-3",
+          "windowDays": 365
+        }
+      ],
+      "safety": [
+        {
+          "drugClass": "acei",
+          "lab": "potassium",
+          "comparator": ">",
+          "threshold": "hyperK"
+        },
+        {
+          "drugClass": "arb",
+          "lab": "potassium",
+          "comparator": ">",
+          "threshold": "hyperK"
+        },
+        {
+          "drugClass": "acei",
+          "lab": "egfr",
+          "comparator": "<",
+          "threshold": "raasLowEgfr"
+        },
+        {
+          "drugClass": "arb",
+          "lab": "egfr",
+          "comparator": "<",
+          "threshold": "raasLowEgfr"
+        },
+        {
+          "drugClass": "acei",
+          "withDrugClass": "arb"
+        }
+      ],
+      "complications": [],
+      "thresholds": {
+        "sbpGoal": {
+          "value": 130,
+          "unit": "mmHg",
+          "loinc": "8480-6",
+          "demo": true
+        },
+        "dbpGoal": {
+          "value": 80,
+          "unit": "mmHg",
+          "loinc": "8462-4",
+          "demo": true
+        },
+        "sbpGoalRelaxed": {
+          "value": 140,
+          "unit": "mmHg",
+          "loinc": "8480-6",
+          "demo": true
+        },
+        "dbpGoalRelaxed": {
+          "value": 90,
+          "unit": "mmHg",
+          "loinc": "8462-4",
+          "demo": true
+        },
+        "sbpElevated": {
+          "value": 120,
+          "unit": "mmHg",
+          "loinc": "8480-6",
+          "demo": true
+        },
+        "sbpStage1": {
+          "value": 130,
+          "unit": "mmHg",
+          "loinc": "8480-6",
+          "demo": true
+        },
+        "sbpStage2": {
+          "value": 140,
+          "unit": "mmHg",
+          "loinc": "8480-6",
+          "demo": true
+        },
+        "dbpStage1": {
+          "value": 80,
+          "unit": "mmHg",
+          "loinc": "8462-4",
+          "demo": true
+        },
+        "dbpStage2": {
+          "value": 90,
+          "unit": "mmHg",
+          "loinc": "8462-4",
+          "demo": true
+        },
+        "hyperK": {
+          "value": 5.5,
+          "unit": "mmol/L",
+          "loinc": "2823-3",
+          "demo": true
+        },
+        "raasLowEgfr": {
+          "value": 30,
+          "unit": "mL/min/{1.73_m2}",
+          "loinc": "33914-3",
+          "demo": true
+        },
+        "raasMonitorMinDays": {
+          "value": 14,
+          "unit": "days",
+          "demo": true
+        },
+        "raasMonitorMaxDays": {
+          "value": 90,
+          "unit": "days",
+          "demo": true
+        },
+        "resistantClasses": {
+          "value": 3,
+          "unit": "classes",
+          "demo": true
+        },
+        "inertiaMinDays": {
+          "value": 90,
+          "unit": "days",
+          "demo": true
+        },
+        "inertiaMaxDays": {
+          "value": 180,
+          "unit": "days",
+          "demo": true
+        }
+      }
+    }
+  }
+}

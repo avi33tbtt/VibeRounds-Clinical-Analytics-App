@@ -1,0 +1,33 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "ckd.urine-albumin-creatinine-ratio",
+  "version": "0.1.0",
+  "name": "Urine albumin to creatinine ratio",
+  "definition": "The ratio of albumin to creatinine in a urine sample. A missing result is never zero. Synthetic, not reviewed.",
+  "kind": "observation",
+  "status": "draft",
+  "value": {
+    "valueType": "quantity",
+    "unit": "mg/g",
+    "plausibleRange": {
+      "low": 0,
+      "high": 10000
+    }
+  },
+  "anchor": {
+    "fhirResource": "Observation",
+    "fhirPath": "Observation.valueQuantity",
+    "codes": [
+      {
+        "system": "http://loinc.org",
+        "code": "9318-7",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S7.10a2 (encyclopedia 8.1), synthetic, not reviewed. Code written from general knowledge and not checked against a LOINC release (S0.10). Named by relation set core.slice-relations (S7.10a5).",
+    "license": "Code reference only; no terminology content copied."
+  }
+}

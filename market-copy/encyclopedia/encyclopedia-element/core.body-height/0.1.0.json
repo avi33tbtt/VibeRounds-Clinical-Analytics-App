@@ -1,0 +1,33 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "core.body-height",
+  "version": "0.1.0",
+  "name": "Body height",
+  "definition": "A measured body height or length of a person. A missing result is never zero. Synthetic, not reviewed.",
+  "kind": "observation",
+  "status": "draft",
+  "value": {
+    "valueType": "quantity",
+    "unit": "cm",
+    "plausibleRange": {
+      "low": 20,
+      "high": 260
+    }
+  },
+  "anchor": {
+    "fhirResource": "Observation",
+    "fhirPath": "Observation.valueQuantity",
+    "codes": [
+      {
+        "system": "http://loinc.org",
+        "code": "8302-2",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S7.10a3 (encyclopedia 8.1), synthetic, not reviewed. Code written from general knowledge and not checked against a LOINC release (S0.10). Named by relation set core.slice-relations (S7.10a5).",
+    "license": "Code reference only; no terminology content copied."
+  }
+}

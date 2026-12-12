@@ -1,0 +1,25 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "htn.lisinopril",
+  "version": "0.1.0",
+  "name": "Lisinopril",
+  "definition": "A medicine whose active ingredient is lisinopril, recorded as an RxNorm ingredient. Not a dose, brand or product. Synthetic, not reviewed.",
+  "kind": "medication",
+  "status": "draft",
+  "anchor": {
+    "fhirResource": "MedicationRequest",
+    "fhirPath": "MedicationRequest.medicationCodeableConcept",
+    "codes": [
+      {
+        "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+        "code": "29046",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S7.10a4 (encyclopedia 8.1), synthetic, not reviewed. Code written from general knowledge and not checked against an RxNorm release (S0.10). Not named by any relation set (S7.10a5): a signal to a medicine would read as a prescribing prompt.",
+    "license": "Code reference only; no terminology content copied."
+  }
+}
