@@ -27,7 +27,12 @@ const LOINC_RANGE = {
   // S13.07a, for heart failure (demo codes, to be verified against a LOINC release)
   '33762-6': [5, 70000, 'pg/mL'], // NT-proBNP
   '10230-1': [5, 90, '%'], // left ventricular ejection fraction
-  '2951-2': [100, 180, 'mmol/L'] // sodium
+  '2951-2': [100, 180, 'mmol/L'], // sodium
+  // S13.09a, for COPD (demo codes written from memory, to be verified against a LOINC release)
+  '19926-5': [10, 100, '%'], // FEV1/FVC ratio
+  '20150-9': [5, 150, '%'], // FEV1, percent of predicted
+  '59408-5': [50, 100, '%'], // oxygen saturation by pulse oximetry
+  '26449-9': [0, 5, '10*3/uL'] // blood eosinophils
 };
 // Settings for the synthetic data generator of this disease (synthetic-disease.js, synthetic.js). All demo values, all optional.
 //   cohortShare  share of adults (minAge and over) given the condition when this disease is asked for by key
@@ -803,6 +808,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   bad(p => { p.thresholds.goal.value = '7'; }, 'value must be a number');
   bad(p => { p.thresholds.goal.loinc = '0000-0'; }, 'no plausible range');
   bad(p => { p.labs[0].loinc = '0000-0'; }, 'no plausible range');
+  for (const c of ['19926-5', '20150-9', '59408-5', '26449-9']) { const p = base(); p.labs[0].loinc = c; ok(!validateProfile(p).errors.some(e => /no plausible range known for LOINC/.test(e) && e.includes(c)), 'COPD lab code has a range: ' + c); }   // S13.09a
   bad(p => { p.drugClasses[0].rxnorm = []; }, 'at least one RxNorm');
   bad(p => { p.control.lab = 'nope'; }, 'control.lab');
   bad(p => { p.control.goalThreshold = 'nope'; }, 'control.goalThreshold');
