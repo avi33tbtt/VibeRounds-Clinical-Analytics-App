@@ -471,6 +471,48 @@ function icdParent(code, have) {
   while (c.length > 3) { c = c.slice(0, -1); const d = icdDot(c); if (have.has(d)) return d; }
   return null;
 }
+// ---- online test servers (optional): public terminology services used only to SUGGEST codes -------------------------------------
+// Only the typed search text leaves the app (never patient data), and only when the user switches "online suggestions" on. The servers are public
+// test / free services (no key), fine for trying the builder; for production point them at your own licensed server with the env variables below.
+const NLM_CT = process.env.VR_NLM_CLINICAL_TABLES_URL || 'https://clinicaltables.nlm.nih.gov/api';
+const RXNAV = process.env.VR_RXNAV_URL || 'https://rxnav.nlm.nih.gov/REST';
+const TX_SERVER = process.env.VR_FHIR_TX_URL || 'https://tx.fhir.org/r4';
+const q1 = encodeURIComponent;
+// NLM Clinical Tables answers with a positional array: [total, [codes], extraFields|null, [[display fields] ...]]
+function parseClinicalTables(j) {
+  const rows = Array.isArray(j) && Array.isArray(j[3]) ? j[3] : [];
+  return rows.map(r => ({ code: String(r[0] || '').trim(), display: String(r[1] || '').trim() })).filter(x => x.code);
+}
+// RxNav drugs.json: { drugGroup: { conceptGroup: [ { tty, conceptProperties: [ { rxcui, name } ] } ] } }
+function parseRxNav(j) {
+  const groups = j && j.drugGroup && Array.isArray(j.drugGroup.conceptGroup) ? j.drugGroup.conceptGroup : [];
+  const out = [], seen = new Set();
+  for (const g of groups) for (const p of (g.conceptProperties || [])) { if (p.rxcui && !seen.has(p.rxcui)) { seen.add(p.rxcui); out.push({ code: String(p.rxcui), display: String(p.name || '') }); } }
+  return out;
+}
+// FHIR ValueSet/$expand: { expansion: { contains: [ { system, code, display } ] } }
+function parseFhirExpand(j) {
+  const c = j && j.expansion && Array.isArray(j.expansion.contains) ? j.expansion.contains : [];
+  return c.map(x => ({ code: String(x.code || '').trim(), display: String(x.display || '').trim() })).filter(x => x.code);
+}
+const ONLINE = {
+  snomed: { label: 'HL7 terminology server (tx.fhir.org)', url: t => `${TX_SERVER}/ValueSet/$expand?url=${q1('http://snomed.info/sct?fhir_vs')}&filter=${q1(t)}&count=40`, parse: parseFhirExpand },
+  icd10:  { label: 'NLM Clinical Tables (ICD-10-CM)',      url: t => `${NLM_CT}/icd10cm/v3/search?sf=code,name&df=code,name&maxList=40&terms=${q1(t)}`, parse: parseClinicalTables },
+  loinc:  { label: 'NLM Clinical Tables (LOINC)',          url: t => `${NLM_CT}/loinc_items/v3/search?df=LOINC_NUM,LONG_COMMON_NAME&maxList=40&terms=${q1(t)}`, parse: parseClinicalTables },
+  rxnorm: { label: 'NLM RxNav (RxNorm)',                   url: t => `${RXNAV}/drugs.json?name=${q1(t)}`, parse: parseRxNav }
+};
+const onlineCache = new Map();   // sys|term -> { at, rows }: 10 minutes, 300 entries, so typing does not hammer the public servers
+async function fetchOnline(sys, term, fetchImpl) {
+  const src = ONLINE[sys]; if (!src) return [];
+  const key = sys + '|' + term.toLowerCase(), hit = onlineCache.get(key);
+  if (hit && Date.now() - hit.at < 600000) return hit.rows;
+  const res = await (fetchImpl || fetch)(src.url(term), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(4000) });
+  if (!res.ok) throw new Error(`${src.label} answered ${res.status}`);
+  const rows = src.parse(await res.json()).slice(0, 40);
+  if (onlineCache.size >= 300) onlineCache.delete(onlineCache.keys().next().value);
+  onlineCache.set(key, { at: Date.now(), rows });
+  return rows;
+}
 // Record status (optional per rule): "any" = every record, "active" = only records that are currently active.
 // Conditions and allergies keep it in FHIR clinicalStatus (active / recurrence / relapse count as active; inactive, remission, resolved do not);
 // medications keep it in status (active). A record with no status at all is kept (it is not known to be inactive).
@@ -663,7 +705,7 @@ function register(app, pool, opts = {}) {
         .map(x => ({ sys: x.sys, label: SYS_LABEL[x.sys] || x.sys, concepts: x.concepts, inData: x.in_data, hierarchy: hierSys.includes(x.sys) })) : [];
       domains[k] = { key: k, label: d.label, built: !!(m && m.concepts > 0), concepts: m ? m.concepts : 0, inData: m ? m.in_data : 0, builtAt: m ? m.built_at : null, scope: m ? m.scope : null, stale, systems };
     }
-    return { systems: SYS_LABEL, hierarchySystems: hierSys, dictionaries, dictFormats: DICT_FORMATS, dictDomains: DICT_DOMAINS, domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
+    return { systems: SYS_LABEL, hierarchySystems: hierSys, dictionaries, dictFormats: DICT_FORMATS, dictDomains: DICT_DOMAINS, online: Object.entries(ONLINE).map(([sys, o]) => ({ sys, label: o.label, url: o.url('x').split('?')[0] })), domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
   }
 
   // ---- 1. prepare dictionary -------------------------------------------------------------------------------------
@@ -742,7 +784,20 @@ function register(app, pool, opts = {}) {
            AND NOT EXISTS (SELECT 1 FROM snomed_dictionary d WHERE d.domain = $1 AND d.sys = c.sys AND d.code = c.code)) x
       ORDER BY (lower(code) = lower($2)) DESC, patients_rollup DESC, display NULLS LAST, sys, code LIMIT $5`, [domain, term, `%${esc}%`, `${esc}%`, lim, sysList, dictSys]);
     const hs = await hierSystems();
-    return { domain, system: sysList.join(','), dict: dictSys, concepts: r.rows.map(x => ({ code: x.code, sys: x.sys, sysLabel: SYS_LABEL[x.sys] || x.sys, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data, fromDict: x.from_dict, hierarchy: hs.includes(x.sys) })) };
+    const concepts = r.rows.map(x => ({ code: x.code, sys: x.sys, sysLabel: SYS_LABEL[x.sys] || x.sys, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data, fromDict: x.from_dict, hierarchy: hs.includes(x.sys) }));
+    // online=1: add suggestions from the public test servers, after everything local, only for systems that fit this code type
+    let onlineError = null;
+    if (String(q.online || '') === '1' && term.length >= 2) {
+      const want = sysList.filter(s => ONLINE[s] && (s === 'snomed' || (DICT_DOMAINS[s] || []).includes(domain)));
+      const got = await Promise.allSettled(want.map(s => fetchOnline(s, term, opts.fetch)));
+      const have = new Set(concepts.map(c => c.sys + '|' + c.code));
+      got.forEach((g, i) => {
+        if (g.status === 'rejected') { onlineError = `${ONLINE[want[i]].label}: ${g.reason && g.reason.name === 'TimeoutError' ? 'no answer in 4 seconds' : g.reason && g.reason.message}`; return; }
+        for (const x of g.value) { if (concepts.length >= lim) break; if (have.has(want[i] + '|' + x.code)) continue; have.add(want[i] + '|' + x.code);
+          concepts.push({ code: x.code, sys: want[i], sysLabel: SYS_LABEL[want[i]], display: x.display, system: null, patients: 0, patientsRollup: 0, inData: false, fromDict: false, fromOnline: true, hierarchy: hs.includes(want[i]) }); }
+      });
+    }
+    return { domain, system: sysList.join(','), dict: dictSys, onlineError, concepts };
   }
 
   // ---- expansion: selected codes -> codes that exist in the data -------------------------------------------------
@@ -955,10 +1010,10 @@ function register(app, pool, opts = {}) {
 
 module.exports = register;
 module.exports.DOMAINS = DOMAINS;
-module.exports._test = { lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS };
+module.exports._test = { lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS, parseClinicalTables, parseRxNav, parseFhirExpand, ONLINE, fetchOnline };
 
 // ---------------------------------------------------------------------------------------------------------------------
-module.exports.selftest = () => {
+module.exports.selftest = async () => {
   const assert = require('assert');
   const t = module.exports._test;
   assert.strictEqual(t.lit("O'Neil"), "'O''Neil'");
@@ -1009,6 +1064,18 @@ module.exports.selftest = () => {
   assert.strictEqual(t.icdParent('E11.65', have), 'E11.6'); assert.strictEqual(t.icdParent('E11.9', have), 'E11'); assert.strictEqual(t.icdParent('E11', have), null);
   assert.strictEqual(t.icdParent('E11.641', new Set(['E11', 'E11.641'])), 'E11');
   assert.ok(t.DICT_DOMAINS.rxnorm.includes('rx') && !t.DICT_DOMAINS.icd10.includes('rx'));
+  // online test servers: response shapes, URL building, errors, cache
+  assert.deepStrictEqual(t.parseClinicalTables([2, ['E11', 'E11.9'], null, [['E11', 'Type 2 diabetes'], ['E11.9', 'Type 2 diabetes without complications']]]), [{ code: 'E11', display: 'Type 2 diabetes' }, { code: 'E11.9', display: 'Type 2 diabetes without complications' }]);
+  assert.deepStrictEqual(t.parseClinicalTables(null), []);
+  assert.deepStrictEqual(t.parseRxNav({ drugGroup: { conceptGroup: [{ tty: 'IN', conceptProperties: [{ rxcui: '161', name: 'Acetaminophen' }] }, { tty: 'SCD', conceptProperties: [{ rxcui: '1', name: 'A' }, { rxcui: '161', name: 'dup' }] }, { tty: 'BN' }] } }).map(x => x.code), ['161', '1']);
+  assert.deepStrictEqual(t.parseFhirExpand({ expansion: { contains: [{ system: 'http://snomed.info/sct', code: '44054006', display: 'Diabetes mellitus type 2 (disorder)' }] } }), [{ code: '44054006', display: 'Diabetes mellitus type 2 (disorder)' }]);
+  assert.ok(t.ONLINE.snomed.url('type 2').includes('filter=type%202') && t.ONLINE.snomed.url('a').includes('snomed.info%2Fsct%3Ffhir_vs'));
+  assert.ok(t.ONLINE.icd10.url('x&y').includes('terms=x%26y'), 'search text is encoded, never concatenated raw');
+  let calls = 0; const fx = body => async () => { calls++; return { ok: true, status: 200, json: async () => body }; };
+  assert.strictEqual((await t.fetchOnline('rxnorm', 'zzcachetest', fx({ drugGroup: { conceptGroup: [{ conceptProperties: [{ rxcui: '9', name: 'N' }] }] } }))).length, 1);
+  await t.fetchOnline('rxnorm', 'ZZCACHETEST', fx({})); assert.strictEqual(calls, 1, 'second identical search is served from the cache');
+  await assert.rejects(() => t.fetchOnline('icd10', 'zzfail', async () => ({ ok: false, status: 503 })), /503/);
+  assert.deepStrictEqual(await t.fetchOnline('other', 'x', fx({})), []);
   // demo hierarchy: every link endpoint has a name, no self links, no duplicates
   const seen = new Set();
   for (const [c, p] of t.DEMO_EDGES) { assert.ok(t.DEMO_NAMES[c] && t.DEMO_NAMES[p], `unnamed concept in ${c}->${p}`); assert.notStrictEqual(c, p); assert.ok(!seen.has(c + p)); seen.add(c + p); }

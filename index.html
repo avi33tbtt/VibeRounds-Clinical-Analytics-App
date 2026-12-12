@@ -5919,7 +5919,7 @@ document.addEventListener('DOMContentLoaded', function () {
             S.status = await api('/api/snomed/status');
         } catch (e) { msg('Could not reach the server: ' + e.message, 'error'); return; }
         if (!S.ticked.size) { const b = builtKeys(); (b.length ? b : ['dx']).forEach(k => S.ticked.add(k)); }
-        renderScope(); renderDomains(); renderHier(); renderDicts(); renderLock(); renderRules();
+        renderScope(); renderDomains(); renderHier(); renderDicts(); renderOnline(); renderLock(); renderRules();
     }
 
     function renderScope() {
@@ -6016,6 +6016,20 @@ document.addEventListener('DOMContentLoaded', function () {
         hierAction(() => api('/api/snomed/hierarchy', { method: 'DELETE' }), () => 'Hierarchy removed.');
     });
 
+    // ---------------- online test servers (optional, off by default) ----------------
+    const ONLINE_KEY = 'vr.sq.online';
+    S.online = (() => { try { return localStorage.getItem(ONLINE_KEY) === '1'; } catch (e) { return false; } })();
+    const onlineSys = () => ((S.status && S.status.online) || []).map(o => o.sys);
+    function renderOnline() {
+        $('sqOnlineOn').checked = S.online;
+        $('sqOnlineSummary').textContent = 'Online test servers (optional, ' + (S.online ? 'on' : 'off') + ')';
+        $('sqOnlineList').innerHTML = ((S.status && S.status.online) || []).map(o => '<div>' + esc(uiLabel(o.sys)) + ': ' + esc(o.label) + ' <span class="sq-dim">(' + esc(o.url) + ')</span></div>').join('');
+    }
+    $('sqOnlineOn').addEventListener('change', e => {
+        S.online = e.target.checked;
+        try { localStorage.setItem(ONLINE_KEY, S.online ? '1' : '0'); } catch (x) { /* applies this session */ }
+        renderOnline(); renderRules();
+    });
     // ---------------- real dictionaries (optional) ----------------
     const DICT_OFF_KEY = 'vr.sq.dictOff';
     const loadDictOff = () => { try { const v = JSON.parse(localStorage.getItem(DICT_OFF_KEY) || '[]'); return new Set(Array.isArray(v) ? v : []); } catch (e) { return new Set(); } };
@@ -6095,6 +6109,8 @@ document.addEventListener('DOMContentLoaded', function () {
         // a loaded dictionary can be searched even when the data has no code of that system yet
         const dd = (S.status && S.status.dictDomains) || {};
         DICT_SYS.forEach(u => { if (useDict(u) && (dd[u] || []).includes(domain) && !(u in m)) m[u] = 0; });
+        // with online servers on, a system they cover can be searched for the code types it fits (SNOMED CT fits every type)
+        if (S.online) onlineSys().forEach(u => { if (!(u in m) && (u === 'snomed' || (dd[u] || []).includes(domain))) m[u] = 0; });
         return SYS_UI.filter(u => S.sysOn.has(u[0]) && u[0] in m).map(u => ({ sys: u[0], label: u[1], inData: m[u[0]] }));
     }
     // Keep the rule's system valid. A changed system drops the picked concepts (codes of two systems are never mixed in one rule),
@@ -6184,7 +6200,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const picked = r.concepts.some(x => sameC(x, { code: h.code, sys: h.sys }));
             return '<button type="button" class="sq-res' + (picked ? ' is-picked' : '') + '" data-act="pick" data-code="' + esc(h.code) + '" data-sys="' + esc(h.sys || '') + '" data-display="' + esc(h.display || '') + '">' +
                 '<span class="sq-res-name">' + esc(h.display || '(no name)') + '</span>' +
-                '<span class="sq-res-meta"><code>' + esc(h.code) + '</code> ' + (domSystems(r.domain).length > 1 ? '<span class="sq-dim">' + esc(h.sysLabel || sysLabelOf(h.sys)) + '</span> ' : '') + (h.inData ? plural(h.patients, 'patient') : h.fromDict ? 'dictionary only, not in your data' : plural(h.patientsRollup, 'patient') + ' via children') + '</span></button>';
+                '<span class="sq-res-meta"><code>' + esc(h.code) + '</code> ' + (domSystems(r.domain).length > 1 ? '<span class="sq-dim">' + esc(h.sysLabel || sysLabelOf(h.sys)) + '</span> ' : '') + (h.inData ? plural(h.patients, 'patient') : h.fromOnline ? 'online server, not in your data' : h.fromDict ? 'dictionary only, not in your data' : plural(h.patientsRollup, 'patient') + ' via children') + '</span></button>';
         }).join('') : '<div class="sq-res-empty">Nothing in this dictionary matches. Try another word or a code.</div>';
         box.hidden = false;
     }
@@ -6192,9 +6208,10 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!r.sys) { r.hits = null; renderHits(r); return; }
         const my = ++r.sseq;
         try {
-            const d = await api('/api/snomed/search?domain=' + r.domain + '&q=' + encodeURIComponent(r.q) + '&limit=40&system=' + encodeURIComponent(sysParam(r.sys)) + (useDict(r.sys) ? '&dict=1' : ''));
+            const d = await api('/api/snomed/search?domain=' + r.domain + '&q=' + encodeURIComponent(r.q) + '&limit=40&system=' + encodeURIComponent(sysParam(r.sys)) + (useDict(r.sys) ? '&dict=1' : '') + (S.online ? '&online=1' : ''));
             if (my !== r.sseq) return;
             r.hits = d.concepts; renderHits(r);
+            if (d.onlineError) msg('Online suggestions: ' + d.onlineError + '. Local suggestions are still shown.', 'error'); else if (/^Online suggestions/.test($('sqMsg').textContent)) msg('');
         } catch (e) {
             const c = cardOf(r); if (!c) return;
             const box = c.querySelector('.sq-results'); box.innerHTML = '<div class="sq-res-empty sq-bad">' + esc(e.message) + '</div>'; box.hidden = false;
@@ -6384,6 +6401,15 @@ document.addEventListener('DOMContentLoaded', function () {
                             <button type="button" id="sqClearHier" class="btn-danger">Remove all links</button>
                         </div>
                         <p class="sq-dim">After changing the hierarchy, prepare the dictionary again so parent concepts get their patient counts.</p>
+                    </div>
+                </details>
+
+                <details id="sqOnline" class="sq-hier">
+                    <summary id="sqOnlineSummary">Online test servers (optional, off)</summary>
+                    <div class="sq-hier-body">
+                        <p>Add live suggestions for SNOMED CT, ICD-10, LOINC and RxNorm from public servers, with nothing to download. Only the text you type in the search box is sent, never patient data. These are free public / test services, fine for trying the builder; for real use load your own dictionaries below or point the server settings at your licensed server. If a server is slow or down, your local suggestions still show.</p>
+                        <label class="sq-check"><input type="checkbox" id="sqOnlineOn"> Use online servers for suggestions</label>
+                        <div id="sqOnlineList" class="sq-dim"></div>
                     </div>
                 </details>
 
