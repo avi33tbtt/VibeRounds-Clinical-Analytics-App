@@ -88,5 +88,9 @@
     "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
     "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
   },
+  "generator": {
+    "drug": { "sulfonylurea": 0.18, "dpp4": 0.15, "sglt2i": 0.2, "glp1ra": 0.1 },
+    "attend": { "Retinal exam": 0.55, "Foot exam": 0.6, "UACR": 0.65, "eGFR": 0.75, "Lipid panel (LDL)": 0.7 }
+  },
   "analytics": ["overview", "control", "treatment", "monitoring", "safety", "complications", "care_gaps"]
 }
