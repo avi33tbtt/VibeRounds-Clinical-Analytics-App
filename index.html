@@ -6104,10 +6104,18 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!av.some(x => x.sys === r.sys)) { if (r.sys && r.concepts.length) { r.concepts = []; r.exp = null; } r.sys = av.length ? av[0].sys : ''; r.hits = null; r.q = ''; }
         if (r.mode !== 'exact' && !hierOK(r.sys)) { r.mode = 'exact'; r.exp = null; }
     }
+    // built code types that can search system u (so choosing LOINC from a Conditions rule can move the rule to Observations)
+    const sysDomains = u => builtKeys().filter(k => availSys(k).some(x => x.sys === u));
     function sysSelect(r) {
         const av = availSys(r.domain);
-        if (!av.length) return '<span class="sq-bad" style="align-self:center;">No ticked code system has ' + esc(labelOf(r.domain).toLowerCase()) + ' codes. Tick one in step 1.</span>';
-        return '<select data-f="sys" aria-label="Code system">' + av.map(x => '<option value="' + x.sys + '"' + (x.sys === r.sys ? ' selected' : '') + '>' + esc(x.label) + ' (' + x.inData + ')</option>').join('') + '</select>';
+        if (!S.sysOn.size) return '<span class="sq-bad" style="align-self:center;">No code system is ticked. Tick one in step 1.</span>';
+        return '<select data-f="sys" aria-label="Code system">' + (r.sys ? '' : '<option value="" selected disabled>Choose code system</option>') + SYS_UI.filter(u => S.sysOn.has(u[0])).map(u => {
+            const x = av.find(a => a.sys === u[0]);
+            if (x) return '<option value="' + u[0] + '"' + (u[0] === r.sys ? ' selected' : '') + '>' + esc(u[1]) + ' (' + x.inData + ')</option>';
+            const ds = sysDomains(u[0]);
+            return ds.length ? '<option value="' + u[0] + '">' + esc(u[1]) + ' (in ' + esc(labelOf(ds[0])) + ')</option>'
+                             : '<option value="' + u[0] + '" disabled>' + esc(u[1]) + ' (not prepared yet)</option>';
+        }).join('') + '</select>';
     }
     const sameC = (a, b) => a.code === b.code && (a.sys || '') === (b.sys || '');
     function ruleHtml(r, i) {
@@ -6250,7 +6258,11 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     rulesEl.addEventListener('change', e => {
         const r = ruleOf(e.target); if (!r) return;
-        if (e.target.dataset.f === 'sys') { r.sys = e.target.value; r.concepts = []; r.hits = null; r.exp = null; r.q = ''; ensureSys(r); replaceCard(r); }
+        if (e.target.dataset.f === 'sys') {
+            const u = e.target.value;
+            if (!availSys(r.domain).some(x => x.sys === u)) { const ds = sysDomains(u); if (ds.length) { r.domain = ds[0]; if (!STATUS_OPTS[r.domain]) r.status = 'any'; } }
+            r.sys = u; r.concepts = []; r.hits = null; r.exp = null; r.q = ''; ensureSys(r); replaceCard(r);
+        }
         else if (e.target.dataset.f === 'domain') { r.domain = e.target.value; r.sys = ''; if (!STATUS_OPTS[r.domain]) r.status = 'any'; r.concepts = []; r.hits = null; r.exp = null; r.q = ''; ensureSys(r); replaceCard(r); }
         else if (e.target.dataset.f === 'status') { r.status = e.target.value === 'active' ? 'active' : 'any'; logicPreview(); }
         else if (e.target.dataset.f === 'mode') { r.mode = e.target.value; r.exp = null; renderExp(r); refreshExp(r); }
