@@ -2244,7 +2244,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                             <textarea id="cohortCriteria" placeholder="SQL WHERE clause for cohort criteria (e.g., gender = 'female' AND birth_date > '1980-01-01' AND patient_id IN (SELECT patient_id FROM fhir_diagnosis WHERE code = '73211009'))" style="width: 100%; min-height: 80px; font-family: monospace; font-size: 13px;"></textarea>
                         </div>
                         <div class="form-row" style="gap:8px;">
-                            <button id="buildQueryBtn" class="btn-secondary" style="flex: 1; ">Build SNOMED CT Query</button>
+                            <button id="buildQueryBtn" class="btn-secondary" style="flex: 1; " title="Build a cohort query from SNOMED CT, ICD-10, LOINC and RxNorm codes found in your data">Build Code Query</button>
                         </div>
                         <div class="button-group">
                             <button id="createCohortBtn" class="btn-primary">Create Custom Cohort</button>
@@ -5844,7 +5844,7 @@ function demoMode() {
     const r = document.querySelector('input[name="analyticsMode"]:checked');
     return r ? r.value : 'v1';
 }
-// SNOMED CT Query Builder (modal): prepare dictionary -> include/exclude rules -> generated SQL.
+// Code Query Builder (modal; SNOMED CT, ICD-10, LOINC, RxNorm, CVX): prepare dictionary -> include/exclude rules -> generated SQL.
 // Backend: snomed-query.js (/api/snomed/*).
 document.addEventListener('DOMContentLoaded', function () {
     const $ = id => document.getElementById(id);
@@ -5852,7 +5852,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!modal || !openBtn) return;
 
     const ORDER = ['dx', 'pr', 'rx', 'al', 'ob', 'im'];
-    const HINT = { dx: 'Diagnoses (SNOMED CT)', pr: 'Procedures (SNOMED CT)', rx: 'Drugs (RxNorm)', al: 'Allergy substances (SNOMED CT)', ob: 'Labs and vitals (LOINC)', im: 'Vaccines (CVX)' };
+    const HINT = { dx: 'Diagnoses (SNOMED CT, ICD-10)', pr: 'Procedures (SNOMED CT)', rx: 'Drugs (RxNorm)', al: 'Allergy substances (SNOMED CT)', ob: 'Labs and vitals (LOINC)', im: 'Vaccines (CVX)' };
     const MODES = [
         ['exact', 'Exact match', 'Only the concepts you pick'],
         ['descendants', 'Include descendants', 'Picked concepts and everything more specific'],
@@ -5930,7 +5930,8 @@ document.addEventListener('DOMContentLoaded', function () {
     function renderDomains() {
         $('sqDomains').innerHTML = ORDER.map(k => {
             const d = S.status.domains[k];
-            const state = d.built ? plural(d.inData, 'code') + ' in data' + (d.concepts > d.inData ? ' + ' + plural(d.concepts - d.inData, 'parent concept') : '') : 'Not prepared';
+            const sysTxt = (d.systems || []).filter(x => x.inData).map(x => x.inData + ' ' + x.label).join(', ');
+            const state = d.built ? plural(d.inData, 'code') + ' in data' + (sysTxt && d.systems.length > 1 ? ' (' + sysTxt + ')' : sysTxt ? ' (' + sysTxt + ')' : '') + (d.concepts > d.inData ? ' + ' + plural(d.concepts - d.inData, 'parent concept') : '') : 'Not prepared';
             return '<label class="sq-dom' + (d.built ? ' is-built' : '') + '"><input type="checkbox" value="' + k + '"' + (S.ticked.has(k) ? ' checked' : '') + '>' +
                 '<span class="sq-dom-name">' + esc(d.label) + '</span><span class="sq-dom-hint">' + esc(HINT[k]) + '</span>' +
                 '<span class="sq-dom-state">' + esc(state) + '</span>' +
@@ -6007,11 +6008,19 @@ document.addEventListener('DOMContentLoaded', function () {
     const rulesEl = $('sqRules');
     const ruleOf = el => { const c = el && el.closest('.sq-rule'); return c ? S.rules.find(r => String(r.id) === c.dataset.id) : null; };
     const cardOf = r => rulesEl.querySelector('[data-id="' + r.id + '"]');
-    const newRule = prev => ({ id: S.seq++, op: 'include', conn: 'AND', domain: prev ? prev.domain : builtKeys()[0], mode: 'exact', status: 'any', concepts: [], q: '', hits: null, exp: null, showCodes: false, sseq: 0, eseq: 0, open: 0, close: 0, gnot: false });
+    const newRule = prev => ({ id: S.seq++, op: 'include', conn: 'AND', domain: prev ? prev.domain : builtKeys()[0], sys: '', mode: 'exact', status: 'any', concepts: [], q: '', hits: null, exp: null, showCodes: false, sseq: 0, eseq: 0, open: 0, close: 0, gnot: false });
 
     const seg = (k, opts, cur, label) => '<span class="sq-seg" role="group" aria-label="' + label + '">' + opts.map(o =>
         '<button type="button" data-act="seg" data-k="' + k + '" data-v="' + o[0] + '" aria-pressed="' + (o[0] === cur) + '" class="sq-' + o[0].toLowerCase() + (o[0] === cur ? ' is-on' : '') + '">' + o[1] + '</button>').join('') + '</span>';
 
+    const sysLabelOf = k => (S.status && S.status.systems && S.status.systems[k]) || k;
+    const domSystems = k => (S.status && S.status.domains[k] && S.status.domains[k].systems) || [];
+    function sysSelect(r) {
+        const ss = domSystems(r.domain);
+        if (ss.length < 2) return ss.length ? '<span class="sq-dim" style="align-self:center;">' + esc(ss[0].label) + '</span>' : '';
+        return '<select data-f="sys" aria-label="Search in code system"><option value="">All code systems</option>' + ss.map(x => '<option value="' + x.sys + '"' + (x.sys === r.sys ? ' selected' : '') + '>' + esc(x.label) + ' (' + x.inData + ')</option>').join('') + '</select>';
+    }
+    const sameC = (a, b) => a.code === b.code && (a.sys || '') === (b.sys || '');
     function ruleHtml(r, i) {
         const dom = builtKeys();
         return '<div class="sq-rule is-' + r.op + '" data-id="' + r.id + '">' +
@@ -6024,7 +6033,7 @@ document.addEventListener('DOMContentLoaded', function () {
             (r.open ? '<button type="button" data-act="gnot" class="' + (r.gnot ? 'is-on' : '') + '" aria-pressed="' + !!r.gnot + '" title="Apply NOT to the whole group that starts here">NOT group</button>' : '') +
             '<button type="button" data-act="grp" data-k="close" class="' + (r.close ? 'is-on' : '') + '" title="End a group after this rule">' + (r.close ? ')'.repeat(r.close) : ') ') + '</button></span>' +
             '<button type="button" class="sq-x" data-act="remove" aria-label="Remove rule ' + (i + 1) + '">&times;</button></div>' +
-            '<div class="sq-pick"><input type="search" data-f="q" autocomplete="off" aria-label="Search concepts" placeholder="Search ' + esc(labelOf(r.domain).toLowerCase()) + ' by name or code" value="' + esc(r.q) + '"><div class="sq-results" hidden></div></div>' +
+            '<div class="sq-pick" style="display:flex; gap:6px; flex-wrap:wrap;">' + sysSelect(r) + '<input type="search" data-f="q" style="flex:1; min-width:180px;" autocomplete="off" aria-label="Search concepts" placeholder="Search ' + esc(labelOf(r.domain).toLowerCase()) + ' by name or code" value="' + esc(r.q) + '"><div class="sq-results" hidden></div></div>' +
             '<div class="sq-chips"></div>' +
             '<div class="sq-mode" role="radiogroup" aria-label="Match type">' + MODES.map(m =>
                 '<label class="sq-mode-opt"><input type="radio" name="sqmode' + r.id + '" data-f="mode" value="' + m[0] + '"' + (r.mode === m[0] ? ' checked' : '') + '><span>' + m[1] + '<small>' + m[2] + '</small></span></label>').join('') + '</div>' +
@@ -6053,7 +6062,7 @@ document.addEventListener('DOMContentLoaded', function () {
     function renderRules() {
         if (!builtKeys().length) { rulesEl.innerHTML = ''; return; }
         if (!S.rules.length) S.rules.push(newRule());
-        S.rules.forEach(r => { r.hits = null; if (!builtKeys().includes(r.domain)) { r.domain = builtKeys()[0]; r.concepts = []; r.exp = null; } });
+        S.rules.forEach(r => { r.hits = null; if (!builtKeys().includes(r.domain)) { r.domain = builtKeys()[0]; r.concepts = []; r.exp = null; r.sys = ''; } else if (r.sys && !domSystems(r.domain).some(x => x.sys === r.sys)) r.sys = ''; });
         rulesEl.innerHTML = S.rules.map(ruleHtml).join('');
         S.rules.forEach(r => { paintCard(r); if (r.concepts.length) refreshExp(r); });
     }
@@ -6066,24 +6075,24 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     function renderChips(r) {
         const c = cardOf(r); if (!c) return;
-        c.querySelector('.sq-chips').innerHTML = r.concepts.map(x => '<span class="sq-chip">' + esc(x.display || x.code) + ' <code>' + esc(x.code) + '</code><button type="button" data-act="unpick" data-code="' + esc(x.code) + '" aria-label="Remove ' + esc(x.display || x.code) + '">&times;</button></span>').join('');
+        c.querySelector('.sq-chips').innerHTML = r.concepts.map(x => '<span class="sq-chip">' + esc(x.display || x.code) + ' <code>' + esc(x.code) + '</code>' + (x.sys && domSystems(r.domain).length > 1 ? ' <span class="sq-dim">' + esc(sysLabelOf(x.sys)) + '</span>' : '') + '<button type="button" data-act="unpick" data-code="' + esc(x.code) + '" data-sys="' + esc(x.sys || '') + '" aria-label="Remove ' + esc(x.display || x.code) + '">&times;</button></span>').join('');
     }
     function renderHits(r) {
         const c = cardOf(r); if (!c) return;
         const box = c.querySelector('.sq-results');
         if (!r.hits) { box.hidden = true; return; }
         box.innerHTML = r.hits.length ? r.hits.map(h => {
-            const picked = r.concepts.some(x => x.code === h.code);
-            return '<button type="button" class="sq-res' + (picked ? ' is-picked' : '') + '" data-act="pick" data-code="' + esc(h.code) + '" data-display="' + esc(h.display || '') + '">' +
+            const picked = r.concepts.some(x => sameC(x, { code: h.code, sys: h.sys }));
+            return '<button type="button" class="sq-res' + (picked ? ' is-picked' : '') + '" data-act="pick" data-code="' + esc(h.code) + '" data-sys="' + esc(h.sys || '') + '" data-display="' + esc(h.display || '') + '">' +
                 '<span class="sq-res-name">' + esc(h.display || '(no name)') + '</span>' +
-                '<span class="sq-res-meta"><code>' + esc(h.code) + '</code> ' + (h.inData ? plural(h.patients, 'patient') : plural(h.patientsRollup, 'patient') + ' via children') + '</span></button>';
+                '<span class="sq-res-meta"><code>' + esc(h.code) + '</code> ' + (domSystems(r.domain).length > 1 ? '<span class="sq-dim">' + esc(h.sysLabel || sysLabelOf(h.sys)) + '</span> ' : '') + (h.inData ? plural(h.patients, 'patient') : plural(h.patientsRollup, 'patient') + ' via children') + '</span></button>';
         }).join('') : '<div class="sq-res-empty">Nothing in this dictionary matches. Try another word or a code.</div>';
         box.hidden = false;
     }
     async function runSearch(r) {
         const my = ++r.sseq;
         try {
-            const d = await api('/api/snomed/search?domain=' + r.domain + '&q=' + encodeURIComponent(r.q) + '&limit=40');
+            const d = await api('/api/snomed/search?domain=' + r.domain + '&q=' + encodeURIComponent(r.q) + '&limit=40' + (r.sys ? '&system=' + encodeURIComponent(r.sys) : ''));
             if (my !== r.sseq) return;
             r.hits = d.concepts; renderHits(r);
         } catch (e) {
@@ -6091,8 +6100,8 @@ document.addEventListener('DOMContentLoaded', function () {
             const box = c.querySelector('.sq-results'); box.innerHTML = '<div class="sq-res-empty sq-bad">' + esc(e.message) + '</div>'; box.hidden = false;
         }
     }
-    function addConcept(r, code, display) {
-        if (!r.concepts.some(x => x.code === code)) r.concepts.push({ code: code, display: display });
+    function addConcept(r, code, display, sys) {
+        if (!r.concepts.some(x => sameC(x, { code: code, sys: sys }))) r.concepts.push({ code: code, display: display, sys: sys || '' });
         renderChips(r); renderHits(r); refreshExp(r);
     }
     function refreshExp(r) {
@@ -6102,7 +6111,7 @@ document.addEventListener('DOMContentLoaded', function () {
             if (!r.concepts.length) { r.exp = null; renderExp(r); return; }
             const my = ++r.eseq;
             try {
-                const d = await post('/api/snomed/expand', { domain: r.domain, codes: r.concepts.map(x => x.code), mode: r.mode });
+                const d = await post('/api/snomed/expand', { domain: r.domain, codes: r.concepts.map(x => ({ code: x.code, system: x.sys || '' })), mode: r.mode });
                 if (my !== r.eseq) return;
                 r.exp = d; r.expError = null;
             } catch (e) { r.exp = null; r.expError = e.message; }
@@ -6126,6 +6135,7 @@ document.addEventListener('DOMContentLoaded', function () {
         let h = 'Matches <b>' + d.total + '</b> ' + (d.total === 1 ? 'code' : 'codes') + ' in your data' + (d.extra > 0 ? ' (' + d.extra + ' beyond what you picked)' : '') + '. ' +
             '<button type="button" class="sq-link" data-act="toggle-exp" aria-expanded="' + r.showCodes + '">' + (r.showCodes ? 'Hide codes' : 'Show codes') + '</button>';
         if (r.mode !== 'exact' && !links) h += '<br><span class="sq-dim">No hierarchy is loaded, so this is the same as an exact match.</span>';
+        if (d.noHierarchy && d.noHierarchy.length) h += '<br><span class="sq-dim">' + esc(d.noHierarchy.map(x => x.label).join(', ')) + ' has no hierarchy yet, so its codes here are matched exactly (descendants / ancestors apply to SNOMED CT only).</span>';
         if (r.showCodes) {
             h += '<ul class="sq-codes">' + d.codes.slice(0, 60).map(x => '<li>' + esc(x.display || '(no name)') + ' <code>' + esc(x.code) + '</code> <span class="sq-dim">' + plural(x.patients, 'patient') + '</span></li>').join('') +
                 (d.total > 60 ? '<li class="sq-dim">and ' + (d.total - 60) + ' more</li>' : '') + '</ul>';
@@ -6141,14 +6151,15 @@ document.addEventListener('DOMContentLoaded', function () {
             case 'grp': r[t.dataset.k] = ((r[t.dataset.k] || 0) + 1) % 4; if (!r.open) r.gnot = false; replaceCard(r); break;
             case 'gnot': r.gnot = !r.gnot; replaceCard(r); break;
             case 'remove': S.rules = S.rules.filter(x => x !== r); renderRules(); break;
-            case 'pick': addConcept(r, t.dataset.code, t.dataset.display); break;
-            case 'unpick': r.concepts = r.concepts.filter(x => x.code !== t.dataset.code); renderChips(r); renderHits(r); refreshExp(r); break;
+            case 'pick': addConcept(r, t.dataset.code, t.dataset.display, t.dataset.sys); break;
+            case 'unpick': r.concepts = r.concepts.filter(x => !sameC(x, { code: t.dataset.code, sys: t.dataset.sys })); renderChips(r); renderHits(r); refreshExp(r); break;
             case 'toggle-exp': r.showCodes = !r.showCodes; renderExp(r); break;
         }
     });
     rulesEl.addEventListener('change', e => {
         const r = ruleOf(e.target); if (!r) return;
-        if (e.target.dataset.f === 'domain') { r.domain = e.target.value; if (!STATUS_OPTS[r.domain]) r.status = 'any'; r.concepts = []; r.hits = null; r.exp = null; r.q = ''; replaceCard(r); }
+        if (e.target.dataset.f === 'sys') { r.sys = e.target.value; r.hits = null; if (r.q || document.activeElement === e.target) runSearch(r); }
+        else if (e.target.dataset.f === 'domain') { r.domain = e.target.value; r.sys = ''; if (!STATUS_OPTS[r.domain]) r.status = 'any'; r.concepts = []; r.hits = null; r.exp = null; r.q = ''; replaceCard(r); }
         else if (e.target.dataset.f === 'status') { r.status = e.target.value === 'active' ? 'active' : 'any'; logicPreview(); }
         else if (e.target.dataset.f === 'mode') { r.mode = e.target.value; r.exp = null; renderExp(r); refreshExp(r); }
     });
@@ -6177,7 +6188,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const btn = $('sqGenerate'); btn.disabled = true; btn.textContent = 'Generating...'; msg('');
         try {
             const d = await post('/api/snomed/query/build', Object.assign({
-                rules: S.rules.map((r, i) => ({ open: r.open, close: r.close, gnot: r.gnot, op: r.op, conn: i ? r.conn : null, domain: r.domain, mode: r.mode, status: STATUS_OPTS[r.domain] ? r.status : 'any', codes: r.concepts.map(x => x.code) }))
+                rules: S.rules.map((r, i) => ({ open: r.open, close: r.close, gnot: r.gnot, op: r.op, conn: i ? r.conn : null, domain: r.domain, mode: r.mode, status: STATUS_OPTS[r.domain] ? r.status : 'any', codes: r.concepts.map(x => ({ code: x.code, system: x.sys || '' })) }))
             }, scopeParams()));
             S.out = d;
             $('sqCriteria').value = d.criteriaSql; $('sqFull').value = d.fullSql;
@@ -6209,8 +6220,8 @@ document.addEventListener('DOMContentLoaded', function () {
 <div id="snomedQueryModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="sqTitle">
     <div class="modal-content sq">
         <span class="close-button" id="sqClose" role="button" tabindex="0" aria-label="Close">&times;</span>
-        <h2 id="sqTitle">Build SNOMED CT Query</h2>
-        <p class="sq-lede">Prepare a dictionary from the codes in your imported data, combine concepts into include / exclude rules, then run the SQL it generates.</p>
+        <h2 id="sqTitle">Build Code Query</h2>
+        <p class="sq-lede">Prepare a dictionary from the codes in your imported data (SNOMED CT, ICD-10, LOINC, RxNorm and CVX, each kept as its own system, never mapped to another), combine concepts into include / exclude rules, then run the SQL it generates.</p>
         <div id="sqMsg" class="sq-msg" role="status" aria-live="polite"></div>
 
         <section class="sq-step" aria-labelledby="sqH1">
@@ -6233,7 +6244,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 <details id="sqHier" class="sq-hier">
                     <summary id="sqHierSummary">Hierarchy</summary>
                     <div class="sq-hier-body">
-                        <p>Descendants and ancestors follow is-a links between concepts. Your imported data holds codes but no links, so they come from here. Exact match works without any.</p>
+                        <p>Descendants and ancestors follow is-a links between concepts. Your imported data holds codes but no links, so they come from here. Exact match works without any. In this version links exist for <b>SNOMED CT</b> only; ICD-10, LOINC, RxNorm and CVX codes are always matched exactly (their own dictionaries come next).</p>
                         <div class="sq-row">
                             <button type="button" id="sqLoadDemo" class="btn-secondary">Load demo hierarchy</button>
                             <span class="sq-dim">Simplified links for the demo codes only. Use a real SNOMED CT release for anything beyond demos.</span>

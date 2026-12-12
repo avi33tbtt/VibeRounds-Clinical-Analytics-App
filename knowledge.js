@@ -388,6 +388,30 @@ const DOMAINS = {
   im: { label: 'Immunizations', table: 'immunization', code: 'vaccine_code',    system: J('vaccineCode', 'system'), display: `COALESCE(${J('vaccineCode', 'display')}, json_content->'vaccineCode'->>'text')` }
 };
 const MODES = ['exact', 'descendants', 'ancestors'];
+// Code systems the builder knows. The dictionary keeps one row per (domain, system, code), so SNOMED CT and ICD-10 codes of the same
+// domain sit side by side and are never mapped to each other. Only SNOMED CT has a hierarchy for now (HIER_SYS); every other system is matched exactly.
+const SYS_LABEL = { snomed: 'SNOMED CT', icd10: 'ICD-10', loinc: 'LOINC', rxnorm: 'RxNorm', cvx: 'CVX', other: 'Other / no system' };
+const HIER_SYS = ['snomed'];
+const DEF_SYS = { dx: 'snomed', pr: 'snomed', al: 'snomed', ob: 'loinc', rx: 'rxnorm', im: 'cvx' };
+// SQL that turns the stored system text (URI or name) into one of the keys above. A record with no system falls back to the domain's usual system;
+// for diagnoses a code shaped like ICD-10 (E11.9, I10) is read as ICD-10 and a 6 to 18 digit code as SNOMED CT.
+function sysCase(domainKey, codeExpr, sysExpr) {
+  const s = `lower(COALESCE(${sysExpr}, ''))`;
+  const fb = domainKey === 'dx'
+    ? `CASE WHEN ${codeExpr}::text ~ '^[A-Za-z][0-9]{2}(\\.[0-9A-Za-z]{1,4})?$' THEN 'icd10' WHEN ${codeExpr}::text ~ '^[0-9]{6,18}$' THEN 'snomed' ELSE 'other' END`
+    : `'${DEF_SYS[domainKey]}'`;
+  return `(CASE WHEN btrim(${s}) = '' THEN ${fb} WHEN ${s} LIKE '%snomed%' THEN 'snomed' WHEN ${s} ~ 'icd-?10' THEN 'icd10' WHEN ${s} LIKE '%loinc%' THEN 'loinc' WHEN ${s} LIKE '%rxnorm%' THEN 'rxnorm' WHEN ${s} LIKE '%cvx%' THEN 'cvx' ELSE 'other' END)`;
+}
+// A picked concept may come as { code, system } or as a bare code (older callers): a bare code matches in any system.
+function pairsOf(list) {
+  const seen = new Set(), out = [];
+  for (const c of (Array.isArray(list) ? list : [])) {
+    const code = String(c && typeof c === 'object' ? c.code : c == null ? '' : c).trim();
+    const sys = c && typeof c === 'object' && c.system && SYS_LABEL[c.system] ? String(c.system) : '';
+    if (!code || seen.has(sys + '|' + code)) continue; seen.add(sys + '|' + code); out.push({ code, sys });
+  }
+  return out.slice(0, 500);
+}
 // Record status (optional per rule): "any" = every record, "active" = only records that are currently active.
 // Conditions and allergies keep it in FHIR clinicalStatus (active / recurrence / relapse count as active; inactive, remission, resolved do not);
 // medications keep it in status (active). A record with no status at all is kept (it is not known to be inactive).
@@ -503,11 +527,18 @@ function register(app, pool, opts = {}) {
     CREATE TABLE IF NOT EXISTS snomed_isa (child_code TEXT NOT NULL, parent_code TEXT NOT NULL, source TEXT, PRIMARY KEY (child_code, parent_code));
     CREATE INDEX IF NOT EXISTS idx_snomed_isa_parent ON snomed_isa(parent_code);
     CREATE TABLE IF NOT EXISTS snomed_concept (code TEXT PRIMARY KEY, display TEXT, source TEXT);
-    CREATE TABLE IF NOT EXISTS snomed_dictionary (
-      domain TEXT NOT NULL, code TEXT NOT NULL, code_system TEXT, display TEXT,
-      patients INT NOT NULL DEFAULT 0, records INT NOT NULL DEFAULT 0, patients_rollup INT NOT NULL DEFAULT 0, in_data BOOLEAN NOT NULL DEFAULT TRUE,
-      PRIMARY KEY (domain, code));
     CREATE TABLE IF NOT EXISTS snomed_dictionary_meta (domain TEXT PRIMARY KEY, scope TEXT, concepts INT, in_data INT, built_at TIMESTAMPTZ DEFAULT NOW(), hier_version BIGINT);
+    -- the dictionary is derived data: an older one without the system key is dropped and has to be prepared again
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'snomed_dictionary')
+         AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'snomed_dictionary' AND column_name = 'sys') THEN
+        DROP TABLE snomed_dictionary; DELETE FROM snomed_dictionary_meta;
+      END IF;
+    END $$;
+    CREATE TABLE IF NOT EXISTS snomed_dictionary (
+      domain TEXT NOT NULL, sys TEXT NOT NULL DEFAULT 'other', code TEXT NOT NULL, code_system TEXT, display TEXT,
+      patients INT NOT NULL DEFAULT 0, records INT NOT NULL DEFAULT 0, patients_rollup INT NOT NULL DEFAULT 0, in_data BOOLEAN NOT NULL DEFAULT TRUE,
+      PRIMARY KEY (domain, sys, code));
     CREATE TABLE IF NOT EXISTS snomed_hier_meta (id INT PRIMARY KEY DEFAULT 1, version BIGINT NOT NULL DEFAULT 0, updated_at TIMESTAMPTZ DEFAULT NOW());
     INSERT INTO snomed_hier_meta (id) VALUES (1) ON CONFLICT DO NOTHING;
   `).catch(e => { ready = null; throw e; }));
@@ -549,12 +580,14 @@ function register(app, pool, opts = {}) {
       // stale = the hierarchy changed after the build AND this domain actually uses hierarchy links (its roll-ups could differ)
       let stale = false;
       if (m && Number(m.hier_version) !== Number(hv.version)) {
-        stale = (await pool.query(`SELECT EXISTS (SELECT 1 FROM snomed_dictionary d JOIN snomed_isa e ON e.child_code = d.code WHERE d.domain = $1 AND d.in_data)
+        stale = (await pool.query(`SELECT EXISTS (SELECT 1 FROM snomed_dictionary d JOIN snomed_isa e ON e.child_code = d.code WHERE d.domain = $1 AND d.in_data AND d.sys = 'snomed')
                                        OR EXISTS (SELECT 1 FROM snomed_dictionary WHERE domain = $1 AND NOT in_data) AS s`, [k])).rows[0].s;
       }
-      domains[k] = { key: k, label: d.label, built: !!(m && m.concepts > 0), concepts: m ? m.concepts : 0, inData: m ? m.in_data : 0, builtAt: m ? m.built_at : null, scope: m ? m.scope : null, stale };
+      const systems = m ? (await pool.query(`SELECT sys, count(*)::int AS concepts, count(*) FILTER (WHERE in_data)::int AS in_data FROM snomed_dictionary WHERE domain = $1 GROUP BY sys ORDER BY (sum(patients) ) DESC, sys`, [k])).rows
+        .map(x => ({ sys: x.sys, label: SYS_LABEL[x.sys] || x.sys, concepts: x.concepts, inData: x.in_data, hierarchy: HIER_SYS.includes(x.sys) })) : [];
+      domains[k] = { key: k, label: d.label, built: !!(m && m.concepts > 0), concepts: m ? m.concepts : 0, inData: m ? m.in_data : 0, builtAt: m ? m.built_at : null, scope: m ? m.scope : null, stale, systems };
     }
-    return { domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
+    return { systems: SYS_LABEL, hierarchySystems: HIER_SYS, domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
   }
 
   // ---- 1. prepare dictionary -------------------------------------------------------------------------------------
@@ -573,29 +606,31 @@ function register(app, pool, opts = {}) {
         await client.query('DROP TABLE IF EXISTS _sq_src, _sq_codes, _sq_cp, _sq_cl, _sq_roll');
         await client.query('DELETE FROM snomed_dictionary WHERE domain = $1', [k]);
         const parts = sc.suffixes.filter(s => sc.names.has(tbl(d.table, s))).map(s =>
-          `SELECT patient_id::text AS patient_id, NULLIF(${d.code}::text, '') AS code, ${d.system}::text AS system, ${d.display}::text AS display FROM ${tbl(d.table, s)}`);
+          `SELECT patient_id::text AS patient_id, NULLIF(${d.code}::text, '') AS code, ${d.system}::text AS system, ${sysCase(k, d.code, d.system)} AS sys, ${d.display}::text AS display FROM ${tbl(d.table, s)}`);
         if (parts.length) {
           await client.query(`CREATE TEMP TABLE _sq_src AS ${parts.join(' UNION ALL ')}`);
           await client.query(`CREATE TEMP TABLE _sq_codes AS
-            SELECT code, mode() WITHIN GROUP (ORDER BY system) FILTER (WHERE system IS NOT NULL) AS code_system,
+            SELECT code, sys, mode() WITHIN GROUP (ORDER BY system) FILTER (WHERE system IS NOT NULL) AS code_system,
                    mode() WITHIN GROUP (ORDER BY display) FILTER (WHERE display IS NOT NULL) AS display,
                    count(DISTINCT patient_id)::int AS patients, count(*)::int AS records
-            FROM _sq_src WHERE code IS NOT NULL GROUP BY code`);
-          await client.query(`CREATE TEMP TABLE _sq_cp AS SELECT DISTINCT code, patient_id FROM _sq_src WHERE code IS NOT NULL AND patient_id IS NOT NULL`);
-          await client.query('CREATE INDEX ON _sq_cp (code)');
-          // every code in the data plus all of its ancestors; patients are rolled up so a parent counts patients of its children once
+            FROM _sq_src WHERE code IS NOT NULL GROUP BY code, sys`);
+          await client.query(`CREATE TEMP TABLE _sq_cp AS SELECT DISTINCT code, sys, patient_id FROM _sq_src WHERE code IS NOT NULL AND patient_id IS NOT NULL`);
+          await client.query('CREATE INDEX ON _sq_cp (sys, code)');
+          // every SNOMED CT code in the data plus all of its ancestors; patients are rolled up so a parent counts patients of its children once.
+          // Other systems have no hierarchy yet: each code is its own roll-up.
           await client.query(`CREATE TEMP TABLE _sq_cl AS WITH RECURSIVE up(code, anc) AS (
-              SELECT code, code FROM _sq_codes
+              SELECT code, code FROM _sq_codes WHERE sys = 'snomed'
               UNION SELECT up.code, e.parent_code FROM up JOIN snomed_isa e ON e.child_code = up.anc)
             SELECT code, anc FROM up`);
           await client.query('CREATE INDEX ON _sq_cl (code)');
-          await client.query(`CREATE TEMP TABLE _sq_roll AS SELECT cl.anc AS code, count(DISTINCT cp.patient_id)::int AS n FROM _sq_cl cl JOIN _sq_cp cp ON cp.code = cl.code GROUP BY cl.anc`);
-          await client.query(`INSERT INTO snomed_dictionary (domain, code, code_system, display, patients, records, patients_rollup, in_data)
-            SELECT $1, c.code, c.code_system, COALESCE(c.display, sc.display), c.patients, c.records, COALESCE(r.n, c.patients), TRUE
-            FROM _sq_codes c LEFT JOIN _sq_roll r ON r.code = c.code LEFT JOIN snomed_concept sc ON sc.code = c.code`, [k]);
-          await client.query(`INSERT INTO snomed_dictionary (domain, code, display, patients, records, patients_rollup, in_data)
-            SELECT $1, r.code, sc.display, 0, 0, r.n, FALSE FROM _sq_roll r LEFT JOIN snomed_concept sc ON sc.code = r.code
-            WHERE NOT EXISTS (SELECT 1 FROM _sq_codes c WHERE c.code = r.code)`, [k]);
+          await client.query(`CREATE TEMP TABLE _sq_roll AS SELECT cl.anc AS code, count(DISTINCT cp.patient_id)::int AS n FROM _sq_cl cl JOIN _sq_cp cp ON cp.code = cl.code AND cp.sys = 'snomed' GROUP BY cl.anc`);
+          await client.query(`INSERT INTO snomed_dictionary (domain, sys, code, code_system, display, patients, records, patients_rollup, in_data)
+            SELECT $1, c.sys, c.code, c.code_system, COALESCE(c.display, CASE WHEN c.sys = 'snomed' THEN sc.display END), c.patients, c.records,
+                   CASE WHEN c.sys = 'snomed' THEN COALESCE(r.n, c.patients) ELSE c.patients END, TRUE
+            FROM _sq_codes c LEFT JOIN _sq_roll r ON c.sys = 'snomed' AND r.code = c.code LEFT JOIN snomed_concept sc ON c.sys = 'snomed' AND sc.code = c.code`, [k]);
+          await client.query(`INSERT INTO snomed_dictionary (domain, sys, code, display, patients, records, patients_rollup, in_data)
+            SELECT $1, 'snomed', r.code, sc.display, 0, 0, r.n, FALSE FROM _sq_roll r LEFT JOIN snomed_concept sc ON sc.code = r.code
+            WHERE NOT EXISTS (SELECT 1 FROM _sq_codes c WHERE c.sys = 'snomed' AND c.code = r.code)`, [k]);
         }
         const cnt = (await client.query(`SELECT count(*)::int AS concepts, count(*) FILTER (WHERE in_data)::int AS in_data FROM snomed_dictionary WHERE domain = $1`, [k])).rows[0];
         await client.query(`INSERT INTO snomed_dictionary_meta (domain, scope, concepts, in_data, built_at, hier_version) VALUES ($1, $2, $3, $4, NOW(), $5)
@@ -615,29 +650,35 @@ function register(app, pool, opts = {}) {
     const domain = String(q.domain || ''); if (!DOMAINS[domain]) throw httpError(400, 'Unknown domain.');
     const term = String(q.q || '').trim().slice(0, 100), lim = Math.min(Math.max(parseInt(q.limit, 10) || 30, 1), 100);
     const esc = term.replace(/[\\%_]/g, '\\$&');
-    const r = await pool.query(`SELECT code, display, code_system, patients, patients_rollup, in_data FROM snomed_dictionary
-      WHERE domain = $1 AND ($2 = '' OR display ILIKE $3 OR code LIKE $4)
-      ORDER BY (code = $2) DESC, patients_rollup DESC, display NULLS LAST, code LIMIT $5`, [domain, term, `%${esc}%`, `${esc}%`, lim]);
-    return { domain, concepts: r.rows.map(x => ({ code: x.code, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data })) };
+    const sys = String(q.system || ''); if (sys && !SYS_LABEL[sys]) throw httpError(400, 'Unknown code system.');
+    const r = await pool.query(`SELECT code, sys, display, code_system, patients, patients_rollup, in_data FROM snomed_dictionary
+      WHERE domain = $1 AND ($2 = '' OR display ILIKE $3 OR code ILIKE $4) AND ($6 = '' OR sys = $6)
+      ORDER BY (lower(code) = lower($2)) DESC, patients_rollup DESC, display NULLS LAST, sys, code LIMIT $5`, [domain, term, `%${esc}%`, `${esc}%`, lim, sys]);
+    return { domain, system: sys, concepts: r.rows.map(x => ({ code: x.code, sys: x.sys, sysLabel: SYS_LABEL[x.sys] || x.sys, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data, hierarchy: HIER_SYS.includes(x.sys) })) };
   }
 
   // ---- expansion: selected codes -> codes that exist in the data -------------------------------------------------
   async function expand({ domain, codes, mode }) {
     if (!DOMAINS[domain]) throw httpError(400, 'Unknown domain.');
     if (!MODES.includes(mode)) throw httpError(400, 'Unknown match type.');
-    const sel = [...new Set((Array.isArray(codes) ? codes : []).map(c => String(c).trim()).filter(Boolean))].slice(0, 500);
-    if (!sel.length) return { domain, mode, selected: [], codes: [], total: 0, extra: 0 };
+    const sel = pairsOf(codes);
+    if (!sel.length) return { domain, mode, selected: [], codes: [], total: 0, extra: 0, selectedNotInData: [], noHierarchy: [] };
+    const ss = sel.map(x => x.sys), cc = sel.map(x => x.code);
+    // exact part: the picked (system, code) pairs as they sit in the data. SNOMED CT picks also walk the is-a links; other systems stay exact.
+    const exactJoin = `EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) s(sys, code) WHERE s.code = d.code AND (s.sys = '' OR s.sys = d.sys))`;
     const walk = mode === 'descendants'
       ? 'SELECT e.child_code FROM w JOIN snomed_isa e ON e.parent_code = w.code'
       : 'SELECT e.parent_code FROM w JOIN snomed_isa e ON e.child_code = w.code';
     const sql = mode === 'exact'
-      ? `SELECT d.code, d.display, d.patients FROM snomed_dictionary d WHERE d.domain = $1 AND d.in_data AND d.code = ANY($2::text[]) ORDER BY d.patients DESC, d.code`
-      : `WITH RECURSIVE w(code) AS (SELECT unnest($2::text[]) UNION ${walk})
-         SELECT d.code, d.display, d.patients FROM snomed_dictionary d JOIN w ON w.code = d.code WHERE d.domain = $1 AND d.in_data ORDER BY d.patients DESC, d.code`;
-    const hits = (await pool.query(sql, [domain, sel])).rows;
-    const selRows = (await pool.query(`SELECT code, display, in_data FROM snomed_dictionary WHERE domain = $1 AND code = ANY($2::text[])`, [domain, sel])).rows;
+      ? `SELECT d.code, d.sys, d.display, d.patients FROM snomed_dictionary d WHERE d.domain = $1 AND d.in_data AND ${exactJoin} ORDER BY d.patients DESC, d.sys, d.code`
+      : `WITH RECURSIVE w(code) AS (SELECT s.code FROM unnest($2::text[], $3::text[]) s(sys, code) WHERE s.sys IN ('snomed', '') UNION ${walk})
+         SELECT d.code, d.sys, d.display, d.patients FROM snomed_dictionary d
+         WHERE d.domain = $1 AND d.in_data AND ((d.sys = 'snomed' AND d.code IN (SELECT code FROM w)) OR ${exactJoin}) ORDER BY d.patients DESC, d.sys, d.code`;
+    const hits = (await pool.query(sql, [domain, ss, cc])).rows.map(x => ({ ...x, sysLabel: SYS_LABEL[x.sys] || x.sys }));
+    const selRows = (await pool.query(`SELECT d.code, d.sys, d.display, d.in_data FROM snomed_dictionary d WHERE d.domain = $1 AND ${exactJoin}`, [domain, ss, cc])).rows;
     const exactInData = selRows.filter(r => r.in_data).length;
-    return { domain, mode, selected: sel, codes: hits, total: hits.length, extra: Math.max(0, hits.length - exactInData), selectedNotInData: selRows.filter(r => !r.in_data).map(r => r.code) };
+    const noHierarchy = mode === 'exact' ? [] : [...new Set(sel.filter(x => x.sys && !HIER_SYS.includes(x.sys)).map(x => x.sys))].map(k => ({ sys: k, label: SYS_LABEL[k] }));
+    return { domain, mode, selected: sel.map(x => x.code), codes: hits, total: hits.length, extra: Math.max(0, hits.length - exactInData), selectedNotInData: selRows.filter(r => !r.in_data).map(r => r.code), noHierarchy };
   }
 
   // ---- 3. query generation ---------------------------------------------------------------------------------------
@@ -659,21 +700,29 @@ function register(app, pool, opts = {}) {
       if (!codes.length) throw httpError(400, `Rule ${n}: pick at least one concept.`);
       const status = r.status === 'active' && STATUS[r.domain] ? 'active' : 'any';
       const ex = await expand({ domain: r.domain, codes, mode: r.mode });
-      const nm = (await pool.query(`SELECT code, display FROM snomed_dictionary WHERE domain = $1 AND code = ANY($2::text[])`, [r.domain, ex.selected])).rows;
-      const names = ex.selected.map(c => { const f = nm.find(x => x.code === c); return f && f.display ? f.display : c; });
+      const picked = pairsOf(codes), nm = (await pool.query(`SELECT code, sys, display FROM snomed_dictionary WHERE domain = $1 AND code = ANY($2::text[])`, [r.domain, picked.map(x => x.code)])).rows;
+      const sysSet = new Set(nm.filter(x => picked.some(p => p.code === x.code && (!p.sys || p.sys === x.sys))).map(x => x.sys));
+      const names = picked.map(p => { const f = nm.find(x => x.code === p.code && (!p.sys || p.sys === x.sys)); const nmx = f && f.display ? f.display : p.code; return picked.some(q => q !== p) && sysSet.size > 1 && (p.sys || (f && f.sys)) ? `${nmx} [${SYS_LABEL[p.sys || f.sys]}]` : nmx; });
+      // the generated SQL compares codes only: warn when a picked code text also exists in the data under another system
+      const clash = nm.filter(x => picked.some(p => p.code === x.code && p.sys && p.sys !== x.sys));
+      if (clash.length) warnings.push(`Rule ${n}: the code ${[...new Set(clash.map(x => x.code))].join(', ')} also appears in your data under another code system, so the query may match records of that system too.`);
+      if (r.mode !== 'exact') {
+        const nh = [...new Set(picked.filter(p => p.sys && !HIER_SYS.includes(p.sys)).map(p => SYS_LABEL[p.sys]))];
+        if (nh.length) warnings.push(`Rule ${n}: ${nh.join(', ')} has no hierarchy loaded yet, so its codes in this rule are matched exactly (descendants / ancestors apply to SNOMED CT only).`);
+      }
       const how = { exact: 'exact', descendants: '+ descendants', ancestors: '+ ancestors' }[r.mode];
       const label = `${r.op === 'exclude' ? 'Exclude' : 'Include'} ${DOMAINS[r.domain].label}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3} more` : ''} ${how}${status === 'active' ? ', active records only' : ''} -> ${ex.total} code${ex.total === 1 ? '' : 's'}`;
       if (!ex.total) warnings.push(`Rule ${n} (${names.join(', ')}) matches no code in your data, so it ${r.op === 'exclude' ? 'excludes nobody' : 'matches nobody'}.`);
       const open = Math.max(0, Math.min(3, parseInt(r.open, 10) || 0)), close = Math.max(0, Math.min(3, parseInt(r.close, 10) || 0)), gnot = !!r.gnot && open > 0;
       items.push({ conn, open, close, gnot, text: predicate(r.domain, r.op, ex.codes.map(c => c.code), label, status) });
       summary.push(`${i === 0 ? '' : conn + ' '}${gnot ? 'NOT ' : ''}${'('.repeat(open)}${label}${')'.repeat(close)}`);
-      perRule.push({ rule: n, domain: r.domain, op: r.op, mode: r.mode, status, selected: names, codes: ex.total });
+      perRule.push({ rule: n, domain: r.domain, op: r.op, mode: r.mode, status, selected: names, systems: [...new Set(picked.map(p => p.sys).filter(Boolean))], codes: ex.total });
     }
     const criteriaSql = combineGrouped(items);
     const sc = await resolveScope(body);
     const parts = sc.suffixes.map(s => `SELECT patient_id, gender, birth_date\nFROM ${tbl('patient', s)}\nWHERE ${indent(criteriaSql.replace(TABLE_REF, (m, t) => tbl(t, s)), 6).trimStart()}`);
     const union = parts.join('\nUNION ALL\n');
-    const fullSql = `-- Generated by Build SNOMED CT Query\n-- Scope: ${sc.label}\n${summary.map(s => `-- ${commentSafe(s)}`).join('\n')}\n${union};`;
+    const fullSql = `-- Generated by the code query builder\n-- Scope: ${sc.label}\n${summary.map(s => `-- ${commentSafe(s)}`).join('\n')}\n${union};`;
     let patientCount = null, countError = null;
     if (body.count !== false) {
       try { patientCount = Number((await pool.query(`SELECT count(*) FROM (${union}) q`)).rows[0].count); }
@@ -764,7 +813,7 @@ function register(app, pool, opts = {}) {
 
 module.exports = register;
 module.exports.DOMAINS = DOMAINS;
-module.exports._test = { lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES };
+module.exports._test = { lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS };
 
 // ---------------------------------------------------------------------------------------------------------------------
 module.exports.selftest = () => {
@@ -795,6 +844,12 @@ module.exports.selftest = () => {
   assert.ok(t.combineGrouped([{ text: 'A' }, { conn: 'AND', text: 'B', open: 1, gnot: true }, { conn: 'OR', text: 'C', close: 1 }]).includes('AND NOT ('));
   assert.throws(() => t.combineGrouped([{ text: 'A', open: 1 }]), /never closed/);
   assert.throws(() => t.combineGrouped([{ text: 'A', close: 1 }]), /no matching/);
+  // code systems: pairs keep their system, a bare code matches in any system; the SQL maps system URIs to short keys, with per-domain fallbacks
+  assert.deepStrictEqual(t.pairsOf(['1', { code: '2', system: 'icd10' }, { code: '2', system: 'icd10' }, { code: ' ', system: 'snomed' }, { code: '3', system: 'bogus' }]), [{ code: '1', sys: '' }, { code: '2', sys: 'icd10' }, { code: '3', sys: '' }]);
+  assert.ok(t.HIER_SYS.includes('snomed') && !t.HIER_SYS.includes('icd10'));
+  const sq = t.sysCase('dx', 'code', 'code_system');
+  assert.ok(sq.includes("'icd10'") && sq.includes("LIKE '%snomed%'") && sq.includes("~ 'icd-?10'") && sq.includes("^[A-Za-z][0-9]{2}"), 'dx maps SNOMED / ICD-10 and falls back on the code shape');
+  assert.ok(t.sysCase('rx', 'c', 's').includes("THEN 'rxnorm' WHEN") && t.sysCase('ob', 'c', 's').includes("THEN 'loinc' WHEN"));
   // demo hierarchy: every link endpoint has a name, no self links, no duplicates
   const seen = new Set();
   for (const [c, p] of t.DEMO_EDGES) { assert.ok(t.DEMO_NAMES[c] && t.DEMO_NAMES[p], `unnamed concept in ${c}->${p}`); assert.notStrictEqual(c, p); assert.ok(!seen.has(c + p)); seen.add(c + p); }
@@ -1690,7 +1745,7 @@ async function fromSnomed(pool, domain, sTok) {
   const pats = keys.map(k => `%${likeEsc(k)}%`);
   const r = await pool.query(`
     SELECT * FROM (SELECT code, display, code_system, patients, in_data, 'dictionary' AS src FROM snomed_dictionary
-                   WHERE domain = $2 AND display ILIKE ANY($1::text[]) ORDER BY patients DESC, length(display) LIMIT 200) a
+                   WHERE domain = $2 AND sys IN ('snomed', 'other') AND display ILIKE ANY($1::text[]) ORDER BY patients DESC, length(display) LIMIT 200) a
     UNION ALL
     SELECT * FROM (SELECT code, display, NULL::text, 0, FALSE, 'snomed_concept' FROM snomed_concept
                    WHERE display ILIKE ANY($1::text[]) ORDER BY length(display) LIMIT 200) b`, [pats, domain]);
