@@ -54,6 +54,23 @@ function cohortBoosts(opt, profiles = require('./disease-module').loadProfiles()
     .map(p => ({ snomed: p.condition.codes.filter(c => c.system === 'SNOMED').map(c => c.code), share: p.generator.cohortShare, minAge: p.generator.minAge || 18 }));
 }
 
+// S13.05: the diseases the generator offers = the loaded profiles (built-in plus installed Marketplace modules that are ON) that carry a `generator` block.
+// A removed or switched-off module is not loaded, so it is not offered. Combined profiles (`includes`) are not offered. -> [{ key, title, cohortShare, minAge }]
+function offered(profiles = require('./disease-module').loadProfiles()) {
+  return [...profiles.values()].filter(p => p.condition && !p.includes && p.generator && typeof p.generator === 'object')
+    .map(p => ({ key: p.key, title: p.title || p.key, cohortShare: p.generator.cohortShare || 0, minAge: p.generator.minAge || 18 }));
+}
+
+// The `disease` option as a list of keys: refuses a key that is not offered (a name the generator would silently ignore). `true`, 'all' and false pass as they are.
+function checkWanted(opt, profiles = require('./disease-module').loadProfiles()) {
+  if (!opt || /^(0|false|off|no|none)$/i.test(String(opt))) return null;
+  const only = wanted(opt);
+  if (!only) return null;
+  const known = new Set(offered(profiles).map(o => o.key).concat(['dm2', 'htn']));
+  const bad = [...only].filter(k => !known.has(k));
+  return bad.length ? `no generator for: ${bad.join(', ')}. Install the disease first (Marketplace); one that is removed or off has no generator.` : null;
+}
+
 // ctx = { end, years, stats, only (the `disease` option), profiles (optional, for tests) }
 function addDiseaseData(entries, rng2, ctx) {
   const { end, years, stats } = ctx;
@@ -240,7 +257,7 @@ function addDiseaseData(entries, rng2, ctx) {
   return info;
 }
 
-module.exports = { addDiseaseData, cohortBoosts, RATES, wanted };
+module.exports = { addDiseaseData, cohortBoosts, RATES, wanted, offered, checkWanted };
 
 // ---- self-test: node synthetic-disease.js --selftest (needs synthetic.js and the disease profiles; no database) ----
 if (require.main === module && process.argv.includes('--selftest')) {
@@ -304,5 +321,25 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const ckdN = x => x.bundle.entry.filter(e => e.resource.resourceType === 'Condition' && e.resource.code.coding[0].code === '709044004').length;
   ok(JSON.stringify(ck.bundle) === JSON.stringify(ck2.bundle), 'CKD cohort: same seed, identical');
   ok(ckdN(ck) > 3 * ckdN(d) && ckdN(d) === ckdN(a), `CKD by key raises CKD patients (${ckdN(a)} -> ${ckdN(ck)}); true does not`);
+  // S13.05: a made-up disease installed from the Marketplace brings its generator; off or removed, it is gone
+  {
+    const DM = require('./disease-module'), fs = require('fs'), path = require('path');
+    const made = JSON.parse(fs.readFileSync(path.join(__dirname, 'disease-modules', 'ckd.json'), 'utf8'));
+    made.key = 'madeup'; made.title = 'Made-up disease (test)';
+    made.analytics = [];   // no analytics of its own: only the generator is under test
+    made.condition = { ...made.condition, codes: [{ system: 'SNOMED', code: '99999001' }] };
+    const plain = JSON.parse(JSON.stringify(made)); plain.key = 'madeplain'; delete plain.generator;
+    const load = items => DM.loadProfilesChecked(DM.DIR || path.join(__dirname, 'disease-modules'), { items: items.map(c => ({ item: { id: c.key }, content: c })), problems: [] });
+    const keys = items => offered(load(items).profiles).map(o => o.key);
+    ok(keys([]).includes('ckd') && !keys([]).includes('madeup'), 'clean app: ckd offered, the made-up disease is not');
+    ok(keys([made]).includes('madeup'), 'installed (on): the made-up disease is offered');
+    ok(!keys([made]).includes('madeplain') && !keys([plain]).includes('madeplain'), 'a module without a generator block is not offered');
+    ok(!keys([]).includes('madeup'), 'off or removed (not in the active list): gone');
+    const pr = load([made]).profiles;
+    ok(checkWanted('madeup', pr) === null && /madeup/.test(checkWanted('madeup', load([]).profiles) || ''), 'asking for it is allowed only while it is offered');
+    const cb = cohortBoosts('madeup', pr);
+    ok(cb.length === 1 && cb[0].snomed[0] === '99999001' && cb[0].share === made.generator.cohortShare && cohortBoosts('madeup', load([]).profiles).length === 0, 'its generator block is read while installed and gone after');
+    ok(checkWanted(false) === null && checkWanted(true) === null && checkWanted('dm2,htn,ckd') === null && /nokey/.test(checkWanted('nokey')), 'false, true and known keys pass; an unknown key is refused');
+  }
   console.log(`synthetic-disease selftest passed (${n} checks)`);
 }

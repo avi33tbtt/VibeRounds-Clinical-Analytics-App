@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-12: an installed disease brings its generator (S13.05)
+
+- The data generator's disease checkboxes now come from the loaded disease modules that have a `generator` block (`GET /api/synthetic/diseases`), not from a fixed list. Install a module from the Marketplace (after a restart, as for any module) and its checkbox appears; switch it off or remove it and it is gone.
+- `POST /api/synthetic/generate` refuses a disease key that is not offered (400, says to install it first). `true` and `false` work as before.
+- Test: `node synthetic-disease.js --selftest` (a made-up disease: offered when installed, not offered without a generator block, gone when off or removed). The checkbox list was not seen in a browser.
+
 ## 2026-12-12: CKD synthetic data (S13.03)
 
 - New checkbox "Disease module: chronic kidney disease" makes a CKD cohort (more CKD patients, UACR, potassium, kidney drugs, safety cases, therapy inertia).

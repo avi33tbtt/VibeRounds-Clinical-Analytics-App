@@ -3499,8 +3499,16 @@ function register(app, pool, helpers = {}) {
   __s.readiness(app, readPool, engine, { CATALOG, scopeOf, fail });                  // analytics readiness: POST /api/readiness/*
   require('./evidence').patientExplorer(app, readPool, engine, { fail });                              // patient data explorer: GET /api/explorer/patients, /api/explorer/patient
 
+  // S13.05: which diseases the generator offers: the loaded modules that have a `generator` block (installed and ON; built-in ones)
+  app.get('/api/synthetic/diseases', (req, res) => {
+    try { res.json({ success: true, diseases: require('./synthetic-disease').offered() }); }
+    catch (err) { fail(res, 'Synthetic disease list', err); }
+  });
+
   app.post('/api/synthetic/generate', async (req, res) => {
     try { const { count, seed, years, endDate, messy, inpatient, enrich, uncoded, disease } = req.body || {};
+      const refused = require('./synthetic-disease').checkWanted(disease);
+      if (refused) return res.status(400).json({ success: false, error: refused });
       const out = generateBundle({ count, seed: seed ?? Date.now() % 100000, years, messy, inpatient, enrich, uncoded, disease, endDate: endDate || new Date().toISOString().slice(0, 10) }); res.json({ success: true, ...out }); }
     catch (err) { fail(res, 'Synthetic data generation', err); }
   });
