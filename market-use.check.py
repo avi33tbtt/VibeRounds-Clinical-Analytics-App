@@ -4,6 +4,7 @@ import hashlib, json, os, socket, subprocess, sys, tempfile, time, urllib.reques
 from playwright.sync_api import sync_playwright
 root = os.path.dirname(os.path.abspath(__file__))
 TITLE, GROUP = 'Hypertension from the market', 'Disease: Hypertension from the market'
+CKD, CKD_GROUP = 'Chronic kidney disease', 'Disease: Chronic kidney disease'
 ok = fail = 0
 def check(name, cond):
     global ok, fail
@@ -12,9 +13,12 @@ def check(name, cond):
 def market():
     src = tempfile.mkdtemp(); os.makedirs(os.path.join(src, 'fhir/cohort/modules'))
     m = json.load(open(os.path.join(root, 'disease-modules/htn.json'))); m.update(key='htn-extra', title=TITLE)
-    b = json.dumps(m).encode(); p = 'fhir/cohort/modules/htn-extra.json'; open(os.path.join(src, p), 'wb').write(b)
+    files = []
+    for name, b in (('htn-extra', json.dumps(m).encode()), ('ckd', open(os.path.join(root, 'disease-modules/ckd.json'), 'rb').read())):   # S13.06b3: the Marketplace also offers CKD
+        p = f'fhir/cohort/modules/{name}.json'; open(os.path.join(src, p), 'wb').write(b)
+        files.append({'path': p, 'role': 'disease-module', 'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)})
     json.dump({'format': 'ccis-market/1', 'entries': []}, open(os.path.join(src, 'index.json'), 'w'))
-    json.dump({'format': 'vibe-market-fhir/1', 'files': [{'path': p, 'role': 'disease-module', 'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)}]}, open(os.path.join(src, 'fhir/manifest.json'), 'w'))
+    json.dump({'format': 'vibe-market-fhir/1', 'files': files}, open(os.path.join(src, 'fhir/manifest.json'), 'w'))
     return src
 srv = None
 def restart(port, src, data):
@@ -46,8 +50,9 @@ with sync_playwright() as p:
                 pg.click('.tab[data-tab="tab4"]')
                 if not pg.evaluate('document.getElementById("mkCard").open'): pg.click('#mkCard summary')
                 msg(pg, 'Read from')
-            def press(name, said):
-                pg.locator('#mkList .mk-item').get_by_role('button', name=name, exact=True).click(); msg(pg, said)
+            def mine(which=TITLE): return pg.locator('#mkList .mk-item', has_text=which)
+            def press(name, said, which=TITLE):
+                mine(which).get_by_role('button', name=name, exact=True).click(); msg(pg, said)
                 check(tag + name + ' says a restart is needed', 'after the server restarts' in pg.inner_text('#mkMsg'))
             def step(label, shown):   # unchanged before the restart, changed after it
                 before = GROUP in groups_now[0]
@@ -62,10 +67,18 @@ with sync_playwright() as p:
             press('Install', 'Installed.'); step('install', True)
             card(); press('Off', 'Switched off.'); step('off', False)
             card(); press('On', 'Switched on.'); step('on', True)
-            card(); pg.get_by_role('button', name='Remove', exact=True).click(); pg.get_by_role('button', name='Yes, remove').click(); msg(pg, 'Removed.'); step('remove', False)
+            card(); mine().get_by_role('button', name='Remove', exact=True).click(); pg.get_by_role('button', name='Yes, remove').click(); msg(pg, 'Removed.'); step('remove', False)
+            # S13.06b3: a built-in is removed with the same card, is gone after the restart, and installed again from the Marketplace it is back
+            check(tag + 'built-in CKD listed at first', CKD_GROUP in groups(pg))
+            card(); mine(CKD).get_by_role('button', name='Remove', exact=True).click(); pg.get_by_role('button', name='Yes, remove').click(); msg(pg, 'Removed.')
+            load(); check(tag + 'CKD removed: still listed before the restart', CKD_GROUP in groups(pg))
+            restart(port, src, data); load(); check(tag + 'CKD removed: gone after the restart', CKD_GROUP not in groups(pg) and 'Disease: Hypertension' in groups(pg))
+            restart(port, src, data); load(); check(tag + 'CKD stays removed after another restart', CKD_GROUP not in groups(pg))
+            card(); press('Install', 'Installed.', CKD)
+            restart(port, src, data); load(); check(tag + 'CKD installed again from the Marketplace: back after the restart', CKD_GROUP in groups(pg))
             # an altered installed copy is left out at the next start, and the card says so
             card(); press('Install', 'Installed.')
-            d = os.path.join(data, 'copies/module'); open(os.path.join(d, os.listdir(d)[0]), 'a').write(' ')
+            d = os.path.join(data, 'copies/module'); open(os.path.join(d, [f for f in os.listdir(d) if f.startswith('htn-extra')][0]), 'a').write(' ')
             restart(port, src, data); load(); check(tag + 'altered copy: not listed', GROUP not in groups(pg))
             card(); check(tag + 'altered copy: said on the card', 'Not used since the server started: htn-extra' in pg.inner_text('#mkList'))
             check(tag + 'card fits', pg.evaluate('document.getElementById("mkCard").getBoundingClientRect().right <= window.innerWidth + 1'))

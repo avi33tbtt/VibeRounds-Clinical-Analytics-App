@@ -18,3 +18,8 @@ test('the card sits in the Import data tab and every id the script uses exists o
 test('text only, nothing kept in the browser', () => {
   assert.ok(!/localStorage|sessionStorage|innerHTML|insertAdjacentHTML/.test(ui));
 });
+
+test('S13.06b3: built-in modules say so, and a removed one points to Sync', () => {
+  assert.ok(ui.includes("installed.by === 'built-in'") && ui.includes('built in, installed on the first start'));
+  assert.ok(ui.includes('Press Sync') && ui.includes('can be installed again from the Marketplace'));
+});

@@ -1,4 +1,4 @@
-// Marketplace install, screen (S3.11c1). Card in the Import data tab, for administrators: what the last synced Marketplace offers to the Cohort app
+// Marketplace install, screen (S3.11c1; S13.06b3: the built-in modules show as installed, "built in", and a removed one is offered again after a Sync). Card in the Import data tab, for administrators: what the last synced Marketplace offers to the Cohort app
 // (disease modules, draft or reviewed label), Sync (only when pressed), Install, Off, On, Remove (asks first). Talks to /api/market/* (market-routes.js).
 // Adapted from the Case app's market-ui.js. Text only (textContent). Nothing is stored in the browser. Nothing installs by itself.
 // Self-test: node --test market-ui.test.js; browser check: python3 market-ui.check.py
@@ -23,7 +23,7 @@ function row(x, installed) {
   const box = node('div'); box.className = 'mk-item'; box.style.cssText = 'border-top:1px solid #cfd8dc;padding:6px 0;overflow-wrap:anywhere';
   box.appendChild(node('h4', `${label(x)} (${state(x)})`));
   const meta = [`version ${x.version}`, installed ? (installed.on ? 'installed, on' : 'installed, off') : 'not installed'];
-  if (installed) meta.push(`by ${installed.by} at ${installed.at}`);
+  if (installed) meta.push(installed.by === 'built-in' ? `built in, installed on the first start (${installed.at})` : `by ${installed.by} at ${installed.at}`);   // S13.06b3
   box.appendChild(node('p', meta.join('; ') + '.'));
   if (x.newerOffered) box.appendChild(node('p', 'The Marketplace now offers a different version. It is not applied; the pinned version stays.'));
   const p = node('p');
@@ -52,6 +52,7 @@ function draw(j) {
     for (const i of gone) box.appendChild(row({ ...i, newerOffered: false }, i));
   }
   if (!offered.length && !gone.length) box.appendChild(node('p', 'Nothing is offered or installed.'));
+  if (!offered.length && gone.length) box.appendChild(node('p', 'Press Sync to see what the Marketplace offers. A module you remove can be installed again from there.'));   // S13.06b3
   if (j.problems) problems = j.problems;   // from server start; only the list call sends them
   for (const x of problems) box.appendChild(node('p', `Not used since the server started: ${x.id}: ${x.error}.`));
 }
@@ -80,7 +81,7 @@ async function call(path, method, body, done) {
 }
 
 const LATER = ' Applies after the server restarts.';
-const DONE = { install: 'Installed.' + LATER, on: 'Switched on.' + LATER, off: 'Switched off.' + LATER, remove: 'Removed.' + LATER };
+const DONE = { install: 'Installed.' + LATER, on: 'Switched on.' + LATER, off: 'Switched off.' + LATER, remove: 'Removed.' + LATER + ' It can be installed again from the Marketplace (Sync first).' };
 const act = (a, x) => call('/api/market/' + a, 'POST', { kind: x.kind, id: x.id }, DONE[a]);
 const load = () => call('/api/market/items', 'GET', undefined, 'Read from the last synced copy, checked just now.');
 const sync = () => call('/api/market/sync', 'POST', {}, 'Synced and checked. Nothing was installed.');
