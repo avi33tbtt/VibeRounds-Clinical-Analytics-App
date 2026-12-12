@@ -589,7 +589,26 @@ function combineGrouped(items) {
   return combine(stack[0].terms);
 }
 
-function predicate(domainKey, op, codes, comment, status) {
+// Value filter for a lab / vital rule: { op, value, value2, unit }. The unit is mandatory: a number without its unit can mean
+// something else entirely (glucose 7 mmol/L and 7 mg/dL). Returns null when the rule has no filter; throws on a bad one.
+const VALUE_OPS = { '>': '>', '>=': '≥', '<': '<', '<=': '≤', '=': '=', between: 'between' };
+function parseValueFilter(vf) {
+  if (!vf || !vf.op) return null;
+  if (!Object.prototype.hasOwnProperty.call(VALUE_OPS, vf.op)) throw httpError(400, 'Unknown value comparison.');
+  const num = x => (typeof x === 'number' || (typeof x === 'string' && x.trim() !== '')) && Number.isFinite(Number(x)) ? Number(x) : null;
+  const value = num(vf.value), value2 = vf.op === 'between' ? num(vf.value2) : null, unit = String(vf.unit == null ? '' : vf.unit).trim();
+  if (value === null || (vf.op === 'between' && value2 === null)) throw httpError(400, 'Enter a number for the value.');
+  if (vf.op === 'between' && value > value2) throw httpError(400, 'The first value must not be larger than the second.');
+  if (!unit || unit.length > 50) throw httpError(400, 'Choose the unit of the value.');
+  return { op: vf.op, value, value2, unit };
+}
+const valueText = f => (f.op === 'between' ? `value ${f.value} to ${f.value2} ${f.unit}` : `value ${VALUE_OPS[f.op]} ${f.value} ${f.unit}`);
+function valueSql(f) {
+  const cmp = f.op === 'between' ? `value BETWEEN ${f.value} AND ${f.value2}` : `value ${f.op} ${f.value}`;
+  return ` AND ${cmp} AND lower(unit) = lower(${lit(f.unit)})`;
+}
+
+function predicate(domainKey, op, codes, comment, status, valueFilter) {
   // No inline /* ... */ note: cohort criteria may not contain SQL comments (security.js refuses them, so a cohort saved with one
   // could never run). The rule labels are already written as -- comments in the full query header.
   const d = DOMAINS[domainKey], note = '';
@@ -597,7 +616,7 @@ function predicate(domainKey, op, codes, comment, status) {
   const list = codes.map(lit).join(', ');
   const st = status === 'active' && STATUS[domainKey] ? STATUS[domainKey] : null;
   const stSql = st ? ` AND COALESCE(lower(${st.path}), 'active') IN (${st.active.map(lit).join(', ')})` : '';
-  const sub = `SELECT patient_id FROM fhir_${d.table} WHERE ${d.code} IN (${list})${stSql}`;
+  const sub = `SELECT patient_id FROM fhir_${d.table} WHERE ${d.code} IN (${list})${stSql}${domainKey === 'ob' && valueFilter ? valueSql(valueFilter) : ''}`;
   // NOT IN with a NULL patient_id would match nobody, so NULLs are filtered out of the excluded set.
   return (op === 'exclude' ? `patient_id NOT IN (${sub} AND patient_id IS NOT NULL)` : `patient_id IN (${sub})`) + note;
 }
@@ -827,7 +846,7 @@ function register(app, pool, opts = {}) {
   }
 
   // ---- expansion: selected codes -> codes that exist in the data -------------------------------------------------
-  async function expand({ domain, codes, mode }) {
+  async function expand({ domain, codes, mode, units, batchId, batchGroup }) {
     if (!DOMAINS[domain]) throw httpError(400, 'Unknown domain.');
     if (!MODES.includes(mode)) throw httpError(400, 'Unknown match type.');
     const sel = pairsOf(codes);
@@ -847,7 +866,18 @@ function register(app, pool, opts = {}) {
     const hits = (await pool.query(sql, mode === 'exact' ? [domain, ss, cc] : [domain, ss, cc, hs])).rows.map(x => ({ ...x, sysLabel: SYS_LABEL[x.sys] || x.sys }));
     const selRows = (await pool.query(`SELECT d.code, d.sys, d.display, d.in_data FROM snomed_dictionary d WHERE d.domain = $1 AND ${exactJoin}`, [domain, ss, cc])).rows;
     const exactInData = selRows.filter(r => r.in_data).length;
-    return { domain, mode, selected: sel.map(x => x.code), codes: hits, total: hits.length, extra: Math.max(0, hits.length - exactInData), selectedNotInData: sel.filter(x => !selRows.some(r => r.in_data && r.code === x.code && (!x.sys || x.sys === r.sys))).map(x => x.code), noHierarchy: mode === 'exact' ? [] : [...new Set(sel.filter(x => x.sys && !hs.includes(x.sys)).map(x => x.sys))].map(k => ({ sys: k, label: SYS_LABEL[k] })) };
+    // lab / vital rules: the units those results are stored in (within the chosen population), for the value filter
+    const unitRows = units && domain === 'ob' ? await unitCounts(hits.map(h => h.code), { batchId, batchGroup }) : undefined;
+    return { domain, mode, units: unitRows, selected: sel.map(x => x.code), codes: hits, total: hits.length, extra: Math.max(0, hits.length - exactInData), selectedNotInData: sel.filter(x => !selRows.some(r => r.in_data && r.code === x.code && (!x.sys || x.sys === r.sys))).map(x => x.code), noHierarchy: mode === 'exact' ? [] : [...new Set(sel.filter(x => x.sys && !hs.includes(x.sys)).map(x => x.sys))].map(k => ({ sys: k, label: SYS_LABEL[k] })) };
+  }
+
+  // Numeric results per unit for these codes. Units are matched without regard to case, the same way the generated SQL does.
+  async function unitCounts(codes, scope) {
+    if (!codes.length) return [];
+    const sc = await resolveScope(scope);
+    const parts = sc.suffixes.filter(s => sc.names.has(tbl('observation', s))).map(s => `SELECT unit FROM ${tbl('observation', s)} WHERE code = ANY($1::text[]) AND value IS NOT NULL`);
+    if (!parts.length) return [];
+    return (await pool.query(`SELECT COALESCE(mode() WITHIN GROUP (ORDER BY unit), '') AS unit, count(*)::int AS results FROM (${parts.join(' UNION ALL ')}) u GROUP BY lower(COALESCE(unit, '')) ORDER BY results DESC, 1`, [codes])).rows;
   }
 
   // ---- 3. query generation ---------------------------------------------------------------------------------------
@@ -869,6 +899,15 @@ function register(app, pool, opts = {}) {
       if (!codes.length) throw httpError(400, `Rule ${n}: pick at least one concept.`);
       const status = r.status === 'active' && STATUS[r.domain] ? 'active' : 'any';
       const ex = await expand({ domain: r.domain, codes, mode: r.mode });
+      let vf = null;
+      if (r.domain === 'ob') { try { vf = parseValueFilter(r.value); } catch (e) { throw httpError(400, `Rule ${n}: ${e.message}`); } }
+      if (vf && ex.total) {
+        const u = await unitCounts(ex.codes.map(c => c.code), body);
+        const other = u.filter(x => x.unit.toLowerCase() !== vf.unit.toLowerCase());
+        const skipped = other.reduce((a, x) => a + x.results, 0);
+        if (skipped) warnings.push(`Rule ${n}: ${skipped} result${skipped === 1 ? '' : 's'} in another unit (${other.map(x => x.unit || 'no unit').join(', ')}) ${skipped === 1 ? 'is' : 'are'} not compared. Values are not converted.`);
+      }
+      if (vf && r.op === 'exclude') warnings.push(`Rule ${n}: NOT ${valueText(vf)} also keeps patients who never had this test or have it only in another unit.`);
       const picked = pairsOf(codes), nm = (await pool.query(`SELECT code, sys, display FROM snomed_dictionary WHERE domain = $1 AND code = ANY($2::text[]) UNION ALL SELECT code, sys, display FROM code_dict WHERE code = ANY($2::text[])`, [r.domain, picked.map(x => x.code)])).rows;
       const sysSet = new Set(nm.filter(x => picked.some(p => p.code === x.code && (!p.sys || p.sys === x.sys))).map(x => x.sys));
       const names = picked.map(p => { const f = nm.find(x => x.code === p.code && (!p.sys || p.sys === x.sys)); const nmx = f && f.display ? f.display : p.code; return picked.some(q => q !== p) && sysSet.size > 1 && (p.sys || (f && f.sys)) ? `${nmx} [${SYS_LABEL[p.sys || f.sys]}]` : nmx; });
@@ -880,12 +919,12 @@ function register(app, pool, opts = {}) {
         if (nh.length) warnings.push(`Rule ${n}: ${nh.join(', ')} has no hierarchy loaded yet, so its codes in this rule are matched exactly (descendants / ancestors apply to SNOMED CT only).`);
       }
       const how = { exact: 'exact', descendants: '+ descendants', ancestors: '+ ancestors' }[r.mode];
-      const label = `${r.op === 'exclude' ? 'Exclude' : 'Include'} ${DOMAINS[r.domain].label}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3} more` : ''} ${how}${status === 'active' ? ', active records only' : ''} -> ${ex.total} code${ex.total === 1 ? '' : 's'}`;
+      const label = `${r.op === 'exclude' ? 'Exclude' : 'Include'} ${DOMAINS[r.domain].label}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3} more` : ''} ${how}${status === 'active' ? ', active records only' : ''}${vf ? `, ${valueText(vf)}` : ''} -> ${ex.total} code${ex.total === 1 ? '' : 's'}`;
       if (!ex.total) warnings.push(`Rule ${n} (${names.join(', ')}) matches no code in your data, so it ${r.op === 'exclude' ? 'excludes nobody' : 'matches nobody'}.`);
       const open = Math.max(0, Math.min(3, parseInt(r.open, 10) || 0)), close = Math.max(0, Math.min(3, parseInt(r.close, 10) || 0)), gnot = !!r.gnot && open > 0;
-      items.push({ conn, open, close, gnot, text: predicate(r.domain, r.op, ex.codes.map(c => c.code), label, status) });
+      items.push({ conn, open, close, gnot, text: predicate(r.domain, r.op, ex.codes.map(c => c.code), label, status, vf) });
       summary.push(`${i === 0 ? '' : conn + ' '}${gnot ? 'NOT ' : ''}${'('.repeat(open)}${label}${')'.repeat(close)}`);
-      perRule.push({ rule: n, domain: r.domain, op: r.op, mode: r.mode, status, selected: names, systems: [...new Set(picked.map(p => p.sys).filter(Boolean))], codes: ex.total });
+      perRule.push({ rule: n, domain: r.domain, op: r.op, mode: r.mode, status, value: vf, selected: names, systems: [...new Set(picked.map(p => p.sys).filter(Boolean))], codes: ex.total });
     }
     const criteriaSql = combineGrouped(items);
     const sc = await resolveScope(body);
@@ -1045,7 +1084,7 @@ function register(app, pool, opts = {}) {
 
 module.exports = register;
 module.exports.DOMAINS = DOMAINS;
-module.exports._test = { lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS, parseClinicalTables, parseRxNav, parseRxApprox, parseFhirExpand, ONLINE, fetchOnline };
+module.exports._test = { parseValueFilter, valueText, lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS, parseClinicalTables, parseRxNav, parseRxApprox, parseFhirExpand, ONLINE, fetchOnline };
 
 // ---------------------------------------------------------------------------------------------------------------------
 module.exports.selftest = async () => {
@@ -1066,6 +1105,12 @@ module.exports.selftest = async () => {
   assert.ok(t.predicate('rx', 'include', ['5'], '', 'active').includes("json_content->>'status'"));
   assert.ok(!t.predicate('pr', 'include', ['5'], '', 'active').includes('COALESCE'), 'domains without a status ignore the option');
   assert.ok(t.STATUS && t.STATUS.dx && !t.STATUS.pr);
+  const vf = t.parseValueFilter({ op: '>=', value: '9', unit: '%' });
+  assert.strictEqual(t.predicate('ob', 'include', ['4548-4'], '', 'any', vf), "patient_id IN (SELECT patient_id FROM fhir_observation WHERE code IN ('4548-4') AND value >= 9 AND lower(unit) = lower('%'))");
+  assert.ok(t.predicate('ob', 'exclude', ['1'], '', 'any', t.parseValueFilter({ op: 'between', value: 1, value2: 2, unit: "a'b" })).includes("value BETWEEN 1 AND 2 AND lower(unit) = lower('a''b') AND patient_id IS NOT NULL"));
+  assert.ok(!t.predicate('dx', 'include', ['1'], '', 'any', vf).includes('value'), 'only lab rules take a value');
+  assert.strictEqual(t.parseValueFilter({ op: '' }), null);
+  for (const bad of [{ op: '!=', value: 1, unit: '%' }, { op: '__proto__', value: 1, unit: '%' }, { op: '>', value: '', unit: '%' }, { op: '>', value: '1; DROP', unit: '%' }, { op: '>', value: 1, unit: '' }, { op: 'between', value: 2, value2: 1, unit: '%' }]) assert.throws(() => t.parseValueFilter(bad));
   assert.strictEqual(t.combine([{ text: 'A' }]), 'A');
   assert.strictEqual(t.combine([{ text: 'A' }, { conn: 'AND', text: 'B' }, { conn: 'AND', text: 'C' }]), '(\n  A\n  AND B\n  AND C\n)');
   // mixed connectors nest strictly left to right: (A AND B) OR C
@@ -1292,7 +1337,7 @@ function register(app, pool, engine, { fail }) {
       const pairs = pairRows.map(r => ({ a: nodeId(r.ak, r.ac), b: nodeId(r.bk, r.bc), n: r.n, aFirst: r.a_first, bFirst: r.b_first, gap: r.gap === null ? null : Number(r.gap) }));
       const edges = buildGraph(nodes, pairs, Math.max(total, 1));
       const labThr = {};                       // abnormal limits (terminology.js) for the lab nodes present, used by "abnormal only" in the cohort SQL builder
-      nodes.forEach(n => { if (n.abnPct !== null) labThr[n.id] = { dir: T.LABS[n.id].dir, thr: T.LABS[n.id].thr }; });
+      nodes.forEach(n => { if (n.abnPct !== null) labThr[n.id] = { dir: T.LABS[n.id].dir, thr: T.LABS[n.id].thr, unit: T.LABS[n.id].unit }; });
       const patients = sample.map(r => ({ id: r.patient_id, gender: r.gender, age: r.age, items: r.items.map(s => { const [k, c] = s.split('|'); return nodeId(k, c); }) }));
 
       res.json({ success: true, scope: { patients: ctx.patients, cohort: ctx.cohort, population: ctx.population, batches: ctx.suffixes.map(x => x || '(legacy tables)'), asOf: ctx.asOf },

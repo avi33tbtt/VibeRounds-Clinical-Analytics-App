@@ -6066,6 +6066,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (prev && [...fmt.options].some(o => o.value === prev)) fmt.value = prev;
     }
     $('sqDictSys').addEventListener('change', fillFormats);
+    $('sqScope').addEventListener('change', () => S.rules.forEach(r => { if (r.domain === 'ob' && r.concepts.length) refreshExp(r); }));
     $('sqDictList').addEventListener('change', e => {
         const k = e.target.dataset.dictUse; if (!k) return;
         if (e.target.checked) S.dictOff.delete(k); else S.dictOff.add(k);
@@ -6102,7 +6103,31 @@ document.addEventListener('DOMContentLoaded', function () {
     const rulesEl = $('sqRules');
     const ruleOf = el => { const c = el && el.closest('.sq-rule'); return c ? S.rules.find(r => String(r.id) === c.dataset.id) : null; };
     const cardOf = r => rulesEl.querySelector('[data-id="' + r.id + '"]');
-    const newRule = prev => ({ id: S.seq++, op: 'include', conn: 'AND', domain: prev ? prev.domain : builtKeys()[0], sys: prev ? prev.sys : '', mode: 'exact', status: 'any', concepts: [], q: '', hits: null, exp: null, showCodes: false, sseq: 0, eseq: 0, open: 0, close: 0, gnot: false });
+    // Value filter of a lab / vital rule; op '' = any result.
+    const newValue = () => ({ op: '', v: '', v2: '', unit: '' });
+    const VALUE_OPS = [['', 'Any result'], ['>', '>'], ['>=', '≥'], ['<', '<'], ['<=', '≤'], ['=', '='], ['between', 'between']];
+    const valueText = r => {
+        const f = r.value; if (r.domain !== 'ob' || !f.op) return '';
+        return ' ' + (f.op === 'between' ? (f.v || '?') + ' to ' + (f.v2 || '?') : VALUE_OPS.find(o => o[0] === f.op)[1] + ' ' + (f.v || '?')) + ' ' + (f.unit || '(no unit)');
+    };
+    const valueHtml = r => {
+        const f = r.value, num = (k, label) => '<input type="number" step="any" data-f="' + k + '" value="' + esc(f[k]) + '" aria-label="' + label + '" placeholder="' + label + '" style="width:110px;">';
+        return '<div class="sq-value" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:10px; font-size:13px;"><span>Test value</span>' +
+            '<select data-f="vop" aria-label="Value comparison">' + VALUE_OPS.map(o => '<option value="' + esc(o[0]) + '"' + (o[0] === f.op ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select>' +
+            (f.op ? num('v', 'Value') + (f.op === 'between' ? '<span>and</span>' + num('v2', 'Upper value') : '') + '<select data-f="unit" aria-label="Unit"></select><span class="sq-unit-note sq-dim"></span>' : '') + '</div>';
+    };
+    // Fills the unit list from the units the matched results are stored in.
+    function renderUnits(r) {
+        const c = cardOf(r), sel = c && c.querySelector('[data-f="unit"]'); if (!sel) return;
+        const rows = (r.exp && r.exp.units) || [], units = rows.filter(x => x.unit);
+        if (r.exp && !units.some(x => x.unit === r.value.unit)) r.value.unit = units.length === 1 ? units[0].unit : '';
+        sel.innerHTML = '<option value="" disabled' + (r.value.unit ? '' : ' selected') + '>' + (!r.concepts.length ? 'Pick a test first' : !r.exp ? 'Checking...' : units.length ? 'Choose unit' : 'No unit in your data') + '</option>' +
+            units.map(x => '<option value="' + esc(x.unit) + '"' + (x.unit === r.value.unit ? ' selected' : '') + '>' + esc(x.unit) + ' (' + x.results + ')</option>').join('');
+        const skipped = r.value.unit ? rows.filter(x => x.unit !== r.value.unit).reduce((a, x) => a + x.results, 0) : 0;
+        c.querySelector('.sq-unit-note').textContent = skipped ? plural(skipped, 'result') + ' in another or no unit will not be compared' : '';
+        logicPreview();
+    }
+    const newRule = prev => ({ id: S.seq++, op: 'include', conn: 'AND', domain: prev ? prev.domain : builtKeys()[0], sys: prev ? prev.sys : '', mode: 'exact', status: 'any', value: newValue(), concepts: [], q: '', hits: null, exp: null, showCodes: false, sseq: 0, eseq: 0, open: 0, close: 0, gnot: false });
 
     const seg = (k, opts, cur, label) => '<span class="sq-seg" role="group" aria-label="' + label + '">' + opts.map(o =>
         '<button type="button" data-act="seg" data-k="' + k + '" data-v="' + o[0] + '" aria-pressed="' + (o[0] === cur) + '" class="sq-' + o[0].toLowerCase() + (o[0] === cur ? ' is-on' : '') + '">' + o[1] + '</button>').join('') + '</span>';
@@ -6161,12 +6186,13 @@ document.addEventListener('DOMContentLoaded', function () {
             }).join('') + '</div>' +
             (STATUS_OPTS[r.domain] ? '<div class="sq-mode" role="radiogroup" aria-label="' + STATUS_OPTS[r.domain][0] + '">' + [['any', 'Any status', STATUS_OPTS[r.domain][1]], ['active', 'Active only', STATUS_OPTS[r.domain][2]]].map(m =>
                 '<label class="sq-mode-opt"><input type="radio" name="sqstatus' + r.id + '" data-f="status" value="' + m[0] + '"' + ((r.status || 'any') === m[0] ? ' checked' : '') + '><span>' + m[1] + '<small>' + m[2] + '</small></span></label>').join('') + '</div>' : '') +
+            (r.domain === 'ob' ? valueHtml(r) : '') +
             '<div class="sq-exp" aria-live="polite"></div></div>';
     }
     function logicText() {
         let depth = 0, ok = true, out = '';
         S.rules.forEach((r, i) => {
-            const nm = r.concepts.length ? (r.concepts[0].display || r.concepts[0].code) + (r.concepts.length > 1 ? ' +' + (r.concepts.length - 1) : '') + (r.status === 'active' && STATUS_OPTS[r.domain] ? ' [active]' : '') : 'rule ' + (i + 1);
+            const nm = r.concepts.length ? (r.concepts[0].display || r.concepts[0].code) + (r.concepts.length > 1 ? ' +' + (r.concepts.length - 1) : '') + (r.status === 'active' && STATUS_OPTS[r.domain] ? ' [active]' : '') + valueText(r) : 'rule ' + (i + 1);
             depth += (r.open || 0); out += (i ? ' ' + r.conn + ' ' : '') + (r.gnot && r.open ? 'NOT ' : '') + '('.repeat(r.open || 0) + (r.op === 'exclude' ? 'NOT ' : '') + nm;
             depth -= (r.close || 0); out += ')'.repeat(r.close || 0);
             if (depth < 0) ok = false;
@@ -6180,7 +6206,7 @@ document.addEventListener('DOMContentLoaded', function () {
         el.textContent = 'Logic: ' + l.text + (l.ok ? '' : '  (parentheses do not match)');
         el.style.color = l.ok ? '' : '#c62828';
     }
-    function paintCard(r) { renderChips(r); renderExp(r); logicPreview(); }
+    function paintCard(r) { renderChips(r); renderExp(r); renderUnits(r); logicPreview(); }
     function renderRules() {
         if (!builtKeys().length) { rulesEl.innerHTML = ''; return; }
         if (!S.rules.length) S.rules.push(newRule());
@@ -6232,14 +6258,14 @@ document.addEventListener('DOMContentLoaded', function () {
         clearTimeout(r.et);
         r.et = setTimeout(async () => {
             if (!cardOf(r)) return;
-            if (!r.concepts.length) { r.exp = null; renderExp(r); return; }
+            if (!r.concepts.length) { r.exp = null; renderExp(r); renderUnits(r); return; }
             const my = ++r.eseq;
             try {
-                const d = await post('/api/snomed/expand', { domain: r.domain, codes: r.concepts.map(x => ({ code: x.code, system: x.sys || '' })), mode: r.mode });
+                const d = await post('/api/snomed/expand', { domain: r.domain, codes: r.concepts.map(x => ({ code: x.code, system: x.sys || '' })), mode: r.mode, units: r.domain === 'ob', ...scopeParams() });
                 if (my !== r.eseq) return;
                 r.exp = d; r.expError = null;
             } catch (e) { r.exp = null; r.expError = e.message; }
-            renderExp(r);
+            renderExp(r); renderUnits(r);
         }, 120);
     }
     function renderExp(r) {
@@ -6285,13 +6311,16 @@ document.addEventListener('DOMContentLoaded', function () {
         if (e.target.dataset.f === 'sys') {
             const u = e.target.value;
             if (!availSys(r.domain).some(x => x.sys === u)) { const ds = sysDomains(u); if (ds.length) { r.domain = ds[0]; if (!STATUS_OPTS[r.domain]) r.status = 'any'; } }
-            r.sys = u; r.concepts = []; r.hits = null; r.exp = null; r.q = ''; ensureSys(r); replaceCard(r);
+            r.sys = u; r.value = newValue(); r.concepts = []; r.hits = null; r.exp = null; r.q = ''; ensureSys(r); replaceCard(r);
         }
-        else if (e.target.dataset.f === 'domain') { r.domain = e.target.value; r.sys = ''; if (!STATUS_OPTS[r.domain]) r.status = 'any'; r.concepts = []; r.hits = null; r.exp = null; r.q = ''; ensureSys(r); replaceCard(r); }
+        else if (e.target.dataset.f === 'domain') { r.domain = e.target.value; r.value = newValue(); r.sys = ''; if (!STATUS_OPTS[r.domain]) r.status = 'any'; r.concepts = []; r.hits = null; r.exp = null; r.q = ''; ensureSys(r); replaceCard(r); }
         else if (e.target.dataset.f === 'status') { r.status = e.target.value === 'active' ? 'active' : 'any'; logicPreview(); }
+        else if (e.target.dataset.f === 'vop') { r.value.op = e.target.value; replaceCard(r); }
+        else if (e.target.dataset.f === 'unit') { r.value.unit = e.target.value; renderUnits(r); }
         else if (e.target.dataset.f === 'mode') { r.mode = e.target.value; r.exp = null; renderExp(r); refreshExp(r); }
     });
     rulesEl.addEventListener('input', e => {
+        if (e.target.dataset.f === 'v' || e.target.dataset.f === 'v2') { const x = ruleOf(e.target); if (x) { x.value[e.target.dataset.f] = e.target.value; logicPreview(); } return; }
         if (e.target.dataset.f !== 'q') return;
         const r = ruleOf(e.target); if (!r) return;
         r.q = e.target.value; clearTimeout(r.qt); r.qt = setTimeout(() => runSearch(r), 200);
@@ -6312,11 +6341,13 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!S.rules.length) { msg('Add at least one rule.', 'error'); return; }
         const bad = S.rules.findIndex(r => !r.concepts.length);
         if (bad >= 0) { msg('Rule ' + (bad + 1) + ' has no concepts yet.', 'error'); const c = cardOf(S.rules[bad]); if (c) c.querySelector('[data-f="q"]').focus(); return; }
+        const badV = S.rules.findIndex(r => r.domain === 'ob' && r.value.op && (r.value.v === '' || (r.value.op === 'between' && r.value.v2 === '') || !r.value.unit));
+        if (badV >= 0) { msg('Rule ' + (badV + 1) + ': enter the test value and choose its unit, or set it to "Any result".', 'error'); return; }
         if (!logicText().ok) { msg('The parentheses do not match: every ( needs a ) on the same or a later rule.', 'error'); return; }
         const btn = $('sqGenerate'); btn.disabled = true; btn.textContent = 'Generating...'; msg('');
         try {
             const d = await post('/api/snomed/query/build', Object.assign({
-                rules: S.rules.map((r, i) => ({ open: r.open, close: r.close, gnot: r.gnot, op: r.op, conn: i ? r.conn : null, domain: r.domain, mode: r.mode, status: STATUS_OPTS[r.domain] ? r.status : 'any', codes: r.concepts.map(x => ({ code: x.code, system: x.sys || '' })) }))
+                rules: S.rules.map((r, i) => ({ open: r.open, close: r.close, gnot: r.gnot, op: r.op, conn: i ? r.conn : null, domain: r.domain, mode: r.mode, status: STATUS_OPTS[r.domain] ? r.status : 'any', value: r.domain === 'ob' && r.value.op ? { op: r.value.op, value: r.value.v, value2: r.value.v2, unit: r.value.unit } : null, codes: r.concepts.map(x => ({ code: x.code, system: x.sys || '' })) }))
             }, scopeParams()));
             S.out = d;
             $('sqCriteria').value = d.criteriaSql; $('sqFull').value = d.fullSql;
@@ -10333,7 +10364,7 @@ const KGC = (function () {
             const n = S.byId.get(id); if (!n) return;
             if (!codeOk(n.code)) { skipped.push(n.display); return; }
             const [t, col] = tbl[n.kind]; let cond = `${col} = '${n.code}'`;
-            if (n.kind === 'lab' && S.abnOnly && LAB_THR[n.id]) cond += ` AND value ${LAB_THR[n.id].dir === 'high' ? '>' : '<'} ${LAB_THR[n.id].thr}`;
+            if (n.kind === 'lab' && S.abnOnly && LAB_THR[n.id]) cond += ` AND value ${LAB_THR[n.id].dir === 'high' ? '>' : '<'} ${LAB_THR[n.id].thr} AND lower(unit) = lower('${String(LAB_THR[n.id].unit).replace(/'/g, "''")}')`;
             parts.push(`patient_id IN (SELECT patient_id FROM ${t} WHERE ${cond})   -- ${n.display.replace(/[\r\n]/g, ' ')}`);
         });
         return { sql: parts.join(`\n  ${S.comb}\n`), skipped, count: parts.length };

@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-12: query builder filters lab / vital results by value and unit
+- Observation rules have a "Test value" filter (>, ≥, <, ≤, =, between). Default is "Any result". A unit is required and is chosen from the units in your data.
+- Matches any result ever. Results in another unit or with no unit are not compared (a warning gives the count); no conversion.
+- Exclude with a value also keeps patients who never had the test.
+- Knowledge graph "labs: abnormal only" now checks the unit too.
+
 ## 2026-12-12: cohort analytics follow the case app (parity)
 - `disease-module.js`: control options `inclusiveEdges`, `goalInclusive`, `individualGoal`, `bandThresholds2`, `altGoal` (parameter `bpGoal` on control and care gaps). Shared by control and care gaps (`goalTools`).
 - `dm2.json`: HbA1c bands `8.0 to 9.0` and `>9.0` (9.0 included in the lower band); per-patient target (relaxed by age, eGFR or coded advanced CKD); at goal = at or below. **This changes counts** compared with earlier versions.
