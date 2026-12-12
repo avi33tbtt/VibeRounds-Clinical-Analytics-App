@@ -2968,6 +2968,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                             </div>
                             <div class="an-muted" style="margin-top:6px;">The active cohort applies to both sides unless scope B is itself a cohort (then B runs on all batches restricted to that cohort).</div>
                         </details>
+                        <label id="anDrillBar" style="display:flex; gap:8px; align-items:center; font-size:13px; margin-top:12px; margin-bottom:0;" title="When on, new custom-query and catalog runs also list the case (patient) IDs behind each group count, with a Copy button. Applies to runs started after you switch it on."><input type="checkbox" id="anDrillToggle" onchange="ANDD.on = this.checked"> <span><strong>Drill-down mode</strong> <span class="an-muted">(show case IDs for each group of a custom query or catalog analytic; applies to the next run)</span></span></label>
                         <div style="display:flex; gap:10px; margin-top:12px; flex-wrap:wrap;">
                             <button class="btn-primary" id="anRunBtn" onclick="runCatalogAnalytic([demoMode()])">Run analytic</button>
                             <button class="btn-secondary" onclick="runCatalogAnalytic(['v1','v2','v4'])">Compare V1 / V2 / V4</button>
@@ -3596,7 +3597,6 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 <!-- Output: every analytic run and knowledge-graph view lands here, newest on top -->
                 <details class="an-collapse analytics-section" id="outputSection" style="margin-top:30px;"><summary class="an-sum"><h3 style="display:inline; margin:0;">Output</h3></summary>
                     <div class="an-muted" style="margin-bottom:10px;">Every analytics run and knowledge-graph view appears here with its cohort, population, date and time, and parameters. Newest on top. Save the whole section as a session in this browser and open it again later, or download it as JSON and upload that file to view it again.</div>
-                    <label id="anDrillBar" style="display:flex; gap:8px; align-items:center; font-size:13px; margin-bottom:10px;" title="When on, new custom-query and catalog runs also list the case (patient) IDs behind each group count, with a Copy button. Applies to runs started after you switch it on."><input type="checkbox" id="anDrillToggle" onchange="ANDD.on = this.checked"> <span><strong>Drill-down mode</strong> <span class="an-muted">(show case IDs for each group of a custom query or catalog analytic; applies to the next run)</span></span></label>
                     <div id="anHistoryBar" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:13px;">
                         <button class="btn-primary" id="anSessSave" onclick="anSessionSave()" title="Saves every run below, the research assistant's steps and your choices as a named session in the database.">Save session</button>
                         <button class="btn-secondary" id="anSessOpen" onclick="anSessionTogglePanel()" title="Lists your saved sessions so you can open one.">Open saved session</button>
