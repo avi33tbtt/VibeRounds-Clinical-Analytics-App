@@ -711,6 +711,11 @@ function generateBundle(opts = {}) {
   const inpatient = o.inpatient === true || /^(1|true|on|yes)$/i.test(String(o.inpatient));
   const inpatientInfo = inpatient ? addInpatientDetail(entries, rng2, { end, seed: o.seed, stats }) : null;
 
+  // Insurance and claims (off by default, synthetic-insurance.js): the clinical facts are noted here, before messy and uncoded, and the
+  // resources are appended after them, so neither pass changes and the money does not depend on them.
+  const insurance = o.insurance === true || /^(1|true|on|yes)$/i.test(String(o.insurance));
+  const insuranceSnap = insurance ? require('./synthetic-insurance').snapshot(entries) : null;
+
   // Messy-data mode (off by default): corrupt a copy of the story with realistic defects, using its own random stream.
   const messy = o.messy === true || /^(1|true|on|yes)$/i.test(String(o.messy));
   const messyInfo = messy ? applyMess(entries, rng2('messy'), { end, seed: o.seed }) : null;
@@ -719,9 +724,11 @@ function generateBundle(opts = {}) {
   const uncodedMode = /^(partial|all|dx_only)$/i.test(String(o.uncoded)) ? String(o.uncoded).toLowerCase() : 'none';
   const uncodedInfo = uncodedMode !== 'none' ? applyUncoded(entries, rng2, uncodedMode) : null;
 
+  const insuranceInfo = insurance ? require('./synthetic-insurance').addInsurance(entries, rng2, insuranceSnap, { end, years: o.years, options: o }) : null;
+
   return {
     bundle: { resourceType: 'Bundle', type: 'collection', meta: { tag: [{ code: 'synthetic', display: 'Synthetic data - not real patients' }] }, entry: entries },
-    summary: { ...stats, resources: entries.length, seed: o.seed, years: o.years, endDate: isoDate(end), ...(enrich ? { enrich: enrichInfo } : {}), ...(inpatient ? { inpatient: inpatientInfo } : {}), ...(diseaseInfo ? { disease: diseaseInfo } : {}), ...(messy ? { messy: messyInfo } : {}), ...(uncodedInfo ? { uncoded: uncodedInfo } : {}) },
+    summary: { ...stats, resources: entries.length, seed: o.seed, years: o.years, endDate: isoDate(end), ...(enrich ? { enrich: enrichInfo } : {}), ...(inpatient ? { inpatient: inpatientInfo } : {}), ...(diseaseInfo ? { disease: diseaseInfo } : {}), ...(messy ? { messy: messyInfo } : {}), ...(uncodedInfo ? { uncoded: uncodedInfo } : {}), ...(insuranceInfo ? { insurance: insuranceInfo } : {}) },
   };
 }
 
@@ -741,5 +748,34 @@ if (require.main === module && process.argv.includes('--selftest')) {
   { const d = generateBundle({ ...base, uncoded: 'dx_only' }), u = d.summary.uncoded;
     assert.ok(u && u.mode === 'dx_only' && u.uncoded.dx === 0 && u.records.dx > 0, 'dx_only keeps every diagnosis coded');
     assert.ok(['rx', 'ob', 'pr', 'al', 'im'].every(k => u.uncoded[k] === u.records[k]), 'dx_only strips all other domains'); }
+  // insurance (I2)
+  { const on = generateBundle({ ...base, insurance: true }), res = x => x.bundle.entry.map(e => e.resource);
+    const extra = ['Coverage', 'ExplanationOfBenefit'], clinical = x => JSON.stringify(res(x).filter(v => !extra.includes(v.resourceType)));
+    assert.strictEqual(json(generateBundle({ ...base, insurance: false })), json(r), 'insurance off changes nothing');
+    assert.strictEqual(json(generateBundle({ ...base, insurance: true })), json(on), 'same seed, same insurance');
+    assert.strictEqual(clinical(on), clinical(r), 'insurance only adds resources');
+    for (const opt of [{ messy: true }, { uncoded: 'partial' }, { inpatient: true }]) assert.strictEqual(clinical(generateBundle({ ...base, ...opt, insurance: true })), clinical(generateBundle({ ...base, ...opt })), 'also with ' + Object.keys(opt));
+    const all = res(on), ids = new Set(all.map(v => v.resourceType + '/' + v.id)), covs = all.filter(v => v.resourceType === 'Coverage'), eobs = all.filter(v => v.resourceType === 'ExplanationOfBenefit');
+    assert.deepStrictEqual([covs.length, eobs.length], [on.summary.insurance.coverages, on.summary.insurance.claims]);
+    assert.strictEqual(new Set(eobs.map(v => v.id)).size, eobs.length, 'claim ids are unique');
+    const tot = (v, c) => v.total.find(t => t.category.coding[0].code === c).amount.value;
+    for (const v of eobs) {
+      assert.ok(ids.has(v.patient.reference), 'claim patient exists');
+      const enc = v.item[0].encounter; if (v.type.coding[0].code !== 'pharmacy') assert.ok(ids.has(enc[0].reference), 'claim encounter exists');
+      assert.ok(v.total.every(t => t.amount.value >= 0));
+      assert.ok(tot(v, 'benefit') + tot(v, 'copay') + tot(v, 'deductible') + tot(v, 'coinsurance') <= tot(v, 'eligible') + 0.02, 'paid + patient share <= allowed');
+      if (v.adjudication) assert.strictEqual(v.payment.amount.value, 0, 'a denied claim pays nothing');
+    }
+    assert.ok(eobs.some(v => v.adjudication), 'some claims are denied');
+    const nowAt = (x, lo) => { const born = new Map(res(x).filter(v => v.resourceType === 'Patient').map(v => [v.id, (end - new Date(v.birthDate)) / YEAR]));
+      const open = res(x).filter(v => v.resourceType === 'Coverage' && !v.period.end && lo(born.get(v.beneficiary.reference.slice(8))));
+      return type => open.filter(v => v.type.coding[0].code === type).length / open.length; };
+    assert.ok(nowAt(on, a => a >= 66)('medicare') > 0.6, '65 and over are mostly Medicare');
+    assert.ok(nowAt(on, a => a < 18)('medicare') === 0, 'children are not on Medicare');
+    assert.ok(nowAt(generateBundle({ ...base, insurance: true, payerMix: 'public' }), a => a < 65)('commercial') < nowAt(generateBundle({ ...base, insurance: true, payerMix: 'private' }), a => a < 65)('commercial'), 'payer mix');
+    assert.strictEqual(nowAt(generateBundle({ ...base, insurance: true, uninsuredPct: 100 }), a => a < 65)('self_pay'), 1, 'uninsured number');
+    assert.strictEqual(nowAt(generateBundle({ ...base, insurance: true, uninsuredPct: 0 }), a => a < 65)('self_pay'), 0);
+    assert.ok(!res(generateBundle({ ...base, insurance: true, pharmacyClaims: false })).some(v => v.resourceType === 'ExplanationOfBenefit' && v.type.coding[0].code === 'pharmacy'));
+  }
   console.log('synthetic.js self-test: all checks passed');
 }

@@ -3,6 +3,7 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 I2 DONE. synthetic-insurance.js + form. Off = same output as before. Every MedicationStatement is a fill; ICU child stays not billed; the Patient `payer` extension follows Coverage. 500 patients imported via the form on Postgres 16: 13,334 claims.
 - 2026-12-13 I1 DONE. fhir_coverage / fhir_eob (insurance-rows.js, import, overview, delete, TABLE_REF, start-up backfill). Denied = adjudication `denialreason` + nothing paid (I2 must emit it). test:insurance passes on Postgres 16. Not: browser.
 - 2026-12-13 I0 DONE (read only). Inventory of places listing the table families is in PHASE-I-INSURANCE.md under I0: server.js (many), analytics.js 3153/3174, knowledge.js 554, cohort-specs-routes.js 12, 5 tests. No code changed.
 - 2026-12-13 P3 DONE. Custom run accepts V3/V5 (resolveScope enrich, code_source column, prompt note); Pattern Builder: V1-V5 radios + Enrich boxes synced both ways with Analytics, GET /api/pbuilder/mode hint. Verified: selftests, PGlite V3>=V2 (=V2 if none approved), jsdom. Not: real browser/Postgres.
