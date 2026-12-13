@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 C1 DONE. chronic_control "Custom (LOINC test)": test from data or typed codes, unit, goal, condition. Matches built-in diabetes and BP on Postgres 16 (400 synthetic); custom hides groups under 5, so small years drop. Form checked in headless browser.
+
 - 2026-12-13 TASKS ADDED: U1-U7, choose by code in other analytics (PHASE-U-CODES.md). No code changed.
 
 - 2026-12-13 I6 DONE. docs/INSURANCE_DATA.md (tables, payer codes, real import rules, limits), README section, CHANGES entry. Docs only. Skipped the optional patient explorer view. Note: real payer codes are not mapped to the five demo types.

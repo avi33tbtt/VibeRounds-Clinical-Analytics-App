@@ -1,5 +1,10 @@
 # Changes
 
+## 2026-12-13: custom measure for Chronic disease control (C1)
+
+- Measure "Custom (LOINC test)": pick a test found in the data or type LOINC codes, with unit, goal, optional poor-control threshold and condition. V2 to V5.
+- Other units are converted only where a standard factor is known; the rest are counted as excluded. Groups under the minimum cell size are not shown. Goals you enter are not clinical advice.
+
 ## 2026-12-13: insurance and cost data (Patterns tracker I1-I6)
 
 - FHIR `Coverage`, `ExplanationOfBenefit` and `Claim` import into new per-batch tables; cohort criteria can use `fhir_coverage` and `fhir_eob`.

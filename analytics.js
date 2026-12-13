@@ -3054,18 +3054,110 @@ function controlBase(mode, q, a) {
   return `cp AS (SELECT DISTINCT patient_id FROM dx WHERE code = ${q.add(c0.code, 'text')}),
     obs AS (SELECT patient_id, value::float8 AS v, effective_date FROM ob WHERE value IS NOT NULL AND patient_id IN (SELECT patient_id FROM cp) AND code = ${q.add(l.code, 'text')})`;
 }
-const controlParams = [{ name: 'measure', label: 'Measure', type: 'select', options: () => Object.entries(T.CONTROL_MEASURES).map(([k, v]) => ({ value: k, label: v.label })), default: 'diabetes_hba1c' }];
+// C1: "Custom (LOINC test)": any test by code, with unit, goal and tracking. The three built-in measures above are untouched.
+// Only server-defined strings reach the SQL; codes, units, the condition and every number go through q.add().
+const C1_MODES = ['v2', 'v3', 'v4', 'v5'];
+const OPS = { lt: '<', le: '<=', gt: '>', ge: '>=', between: 'between' };
+const POOR_OP = { lt: '>=', le: '>', gt: '<=', ge: '<' };   // poor control lies on the far side of the goal
+const MAX_CODES = 50;
+const only = { modes: C1_MODES, showWhen: { measure: 'custom' } };
+const controlParams = [
+  { name: 'measure', label: 'Measure', type: 'select', options: () => [...Object.entries(T.CONTROL_MEASURES).map(([k, v]) => ({ value: k, label: v.label })), { value: 'custom', label: 'Custom (LOINC test)' }], default: 'diabetes_hba1c' },
+  { name: 'condition', label: 'Condition (empty = all with a result)', type: 'select', fromData: 'dx', ...only },
+  { name: 'test', label: 'Test in the data (code and unit)', type: 'select', fromData: 'ob', ...only },
+  { name: 'loinc', label: 'or LOINC code(s), comma separated', type: 'text', ...only },
+  { name: 'unit', label: 'Unit (needed with typed codes)', type: 'text', ...only },
+  { name: 'op', label: 'Goal is', type: 'select', default: 'lt', options: [{ value: 'lt', label: 'below (<)' }, { value: 'le', label: 'at most (<=)' }, { value: 'gt', label: 'above (>)' }, { value: 'ge', label: 'at least (>=)' }, { value: 'between', label: 'between' }], ...only },
+  { name: 'goal', label: 'Goal value (lower value for between)', type: 'number', ...only },
+  { name: 'goal2', label: 'Upper value (between only)', type: 'number', ...only },
+  { name: 'poor', label: 'Poor control threshold (optional)', type: 'number', ...only }
+];
+const blank = v => v === undefined || v === null || String(v).trim() === '';
+function customPlan(a) {
+  const [pickCode = '', ...pickUnit] = blank(a.test) ? [] : String(a.test).split('|');
+  const codes = [...new Set((blank(a.loinc) ? pickCode : String(a.loinc)).split(',').map(x => x.trim()).filter(Boolean))];
+  if (!codes.length) throw bad400('Choose a test from the list or type a LOINC code');
+  if (codes.length > MAX_CODES) throw bad400(`At most ${MAX_CODES} codes`);
+  if (codes.some(c => !/^[A-Za-z0-9.\-]{1,30}$/.test(c))) throw bad400('A code may hold letters, digits, dots and hyphens only');
+  const unit = String(blank(a.unit) ? (blank(a.loinc) ? pickUnit.join('|') : '') : a.unit).trim();
+  if (!unit) throw bad400('Choose a unit');
+  if (unit.length > 40 || /[\u0000-\u001f\u007f<>"'`;\\]/.test(unit)) throw bad400('The unit has characters that are not allowed');
+  const op = blank(a.op) ? 'lt' : String(a.op);
+  if (!Object.hasOwn(OPS, op)) throw bad400('Unknown goal operator');
+  const value = (v, label, required) => { if (blank(v)) { if (required) throw bad400(`${label} is needed`); return null; } const n = Number(v); if (!Number.isFinite(n)) throw bad400(`${label} must be a number`); return n; };
+  const goal = value(a.goal, 'Goal value', true), goal2 = op === 'between' ? value(a.goal2, 'Upper value', true) : null, poor = value(a.poor, 'Poor control threshold', false);
+  if (op === 'between' && goal2 < goal) throw bad400('The upper value must not be below the lower value');
+  if (poor !== null && (op === 'lt' || op === 'le') && poor < goal) throw bad400('The poor control threshold must not be better than the goal');
+  if (poor !== null && (op === 'gt' || op === 'ge') && poor > goal) throw bad400('The poor control threshold must not be better than the goal');
+  if (poor !== null && op === 'between' && poor >= goal && poor <= goal2) throw bad400('The poor control threshold must lie outside the goal range');
+  const cond = blank(a.condition) ? null : String(a.condition);
+  if (cond && (cond.length > 100 || /[\u0000-\u001f\u007f]/.test(cond))) throw bad400('Condition must be a short text value');
+  const conversions = codes.flatMap(code => LR.convertAlts(code, unit).map(x => ({ code, unit: x.unit, factor: x.factor })));   // factor: other unit = chosen unit x factor
+  const goalText = op === 'between' ? `${goal} to ${goal2} ${unit}` : `${OPS[op]} ${goal} ${unit}`;
+  return { codes, unit, op, goal, goal2, poor, conversions, condition: cond && (Object.hasOwn(T.CONDITIONS, cond) ? T.CONDITIONS[cond].code : cond), label: `LOINC ${codes.join(', ')}, goal ${goalText}` };
+}
+// raw = every numeric result with these codes; val = in the chosen unit (converted where lab-ranges.js knows the factor), NULL = unit mismatch.
+function customBase(q, m) {
+  const codes = q.add(m.codes, 'text[]'), unit = q.add(m.unit.toLowerCase(), 'text');
+  const conv = m.conversions.map(c => ` WHEN code = ${q.add(c.code, 'text')} AND lower(btrim(unit)) = ${q.add(c.unit.toLowerCase(), 'text')} THEN value::float8 / ${q.add(c.factor, 'float8')}`).join('');
+  return `raw AS (SELECT patient_id, effective_date, CASE WHEN lower(btrim(unit)) = ${unit} THEN value::float8${conv} END AS val, lower(btrim(unit)) IS DISTINCT FROM ${unit} AS other_unit FROM ob WHERE value IS NOT NULL AND code = ANY(${codes})),
+    cp AS (${m.condition ? `SELECT DISTINCT patient_id FROM dx WHERE code = ${q.add(m.condition, 'text')}` : 'SELECT DISTINCT patient_id FROM raw'}),
+    obs AS (SELECT patient_id, val AS v, effective_date FROM raw WHERE val IS NOT NULL AND patient_id IN (SELECT patient_id FROM cp))`;
+}
+const atGoal = (q, m, col) => m.op === 'between' ? `${col} BETWEEN ${q.add(m.goal, 'float8')} AND ${q.add(m.goal2, 'float8')}` : `${col} ${OPS[m.op]} ${q.add(m.goal, 'float8')}`;
+const isPoor = (q, m, col) => m.poor === null ? 'NULL::boolean' : `${col} ${m.op === 'between' ? (m.poor > m.goal2 ? '>=' : '<=') : POOR_OP[m.op]} ${q.add(m.poor, 'float8')}`;
+const MIN = () => require('./pathways').MIN_CELL_FLOOR;
+const customCheck = (c, m) => S('check', 'Results for the chosen code(s)', q => `${c.with}, ${customBase(q, m)}
+  SELECT count(*)::int AS results, count(DISTINCT patient_id)::int AS patients_with_result,
+    count(*) FILTER (WHERE val IS NOT NULL AND other_unit)::int AS results_converted, count(*) FILTER (WHERE val IS NULL)::int AS results_excluded_unit_mismatch,
+    CASE WHEN count(*) = 0 THEN 'No results for this code' WHEN count(val) = 0 THEN 'No results in the chosen unit' ELSE '' END AS note
+  FROM raw`);
+// Same columns as the built-in controlSummary; groups under the minimum cell size are not shown.
+function customSummary(q, m) {
+  return `pv AS (SELECT patient_id, avg(v) AS mean_v FROM obs GROUP BY patient_id),
+  j AS (SELECT mean_v, ${atGoal(q, m, 'mean_v')} AS ok, ${isPoor(q, m, 'mean_v')} AS bad FROM pv)
+  SELECT (SELECT count(*) FROM cp)::int AS patients_with_condition, count(*)::int AS patients_tested, ${pct('count(*)', '(SELECT count(*) FROM cp)')} AS pct_tested,
+    count(*) FILTER (WHERE ok)::int AS at_goal, ${pct('count(*) FILTER (WHERE ok)', 'count(*)')} AS pct_at_goal_of_tested,
+    ${m.poor === null ? 'NULL::float8' : pct('count(*) FILTER (WHERE bad)', 'count(*)')} AS pct_poor_control_of_tested, round(avg(mean_v)::numeric,2)::float8 AS mean_of_patient_means FROM j HAVING count(*) >= ${MIN()}`;
+}
+function customV4(c, m) {
+  const recent = 'd >= (SELECT d FROM ref) - 365';
+  return [customCheck(c, m),
+    S('last_12_months', `${m.label}: latest result within 12 months of the as-of date`, q => { const base = customBase(q, m); return `${c.with}, ${base},
+      lst AS (SELECT DISTINCT ON (patient_id) patient_id, v, effective_date::date AS d FROM obs WHERE effective_date IS NOT NULL ORDER BY patient_id, effective_date DESC),
+      j AS (SELECT d, ${atGoal(q, m, 'v')} AS ok, ${isPoor(q, m, 'v')} AS bad FROM lst)
+      SELECT (SELECT count(*) FROM cp)::int AS patients_with_condition, count(*) FILTER (WHERE ${recent})::int AS tested_last_12m,
+        ${pct(`count(*) FILTER (WHERE ${recent})`, '(SELECT count(*) FROM cp)')} AS pct_tested_last_12m,
+        count(*) FILTER (WHERE ${recent} AND ok)::int AS at_goal,
+        ${pct(`count(*) FILTER (WHERE ${recent} AND ok)`, '(SELECT count(*) FROM cp)')} AS pct_at_goal_of_all,
+        ${m.poor === null ? 'NULL::float8' : pct(`count(*) FILTER (WHERE ${recent} AND bad)`, `count(*) FILTER (WHERE ${recent})`)} AS pct_poor_of_tested
+      FROM j HAVING count(*) >= ${MIN()}`; }),
+    S('by_year', 'Control rate by year (last result of the year per patient)', q => { const base = customBase(q, m), ok = atGoal(q, m, 'v'); return `${c.with}, ${base},
+      ly AS (SELECT DISTINCT ON (patient_id, EXTRACT(YEAR FROM effective_date)) patient_id, EXTRACT(YEAR FROM effective_date)::int AS year, v FROM obs WHERE effective_date IS NOT NULL ORDER BY patient_id, EXTRACT(YEAR FROM effective_date), effective_date DESC)
+      SELECT year, count(*)::int AS patients_tested, count(*) FILTER (WHERE ${ok})::int AS at_goal, ${pct(`count(*) FILTER (WHERE ${ok})`, 'count(*)')} AS pct_at_goal FROM ly GROUP BY year HAVING count(*) >= ${MIN()} ORDER BY year`; }),
+    S('testing_interval', 'Days between consecutive tests', q => `${c.with}, ${customBase(q, m)},
+      g AS (SELECT patient_id, effective_date::date - lag(effective_date::date) OVER (PARTITION BY patient_id ORDER BY effective_date) AS gap FROM obs WHERE effective_date IS NOT NULL)
+      SELECT count(gap)::int AS intervals, percentile_cont(0.5) WITHIN GROUP (ORDER BY gap)::float8 AS median_days, percentile_cont(0.9) WITHIN GROUP (ORDER BY gap)::float8 AS p90_days, ${pct('count(*) FILTER (WHERE gap > 365)', 'count(gap)')} AS pct_gaps_over_1y FROM g HAVING count(DISTINCT patient_id) >= ${MIN()}`),
+    S('first_to_last', 'First against latest result (patients tested on 2 or more days)', q => { const base = customBase(q, m); return `${c.with}, ${base},
+      dv AS (SELECT patient_id, effective_date::date AS d, avg(v) AS v FROM obs WHERE effective_date IS NOT NULL GROUP BY 1, 2),
+      fl AS (SELECT patient_id, (array_agg(v ORDER BY d))[1] AS first_v, (array_agg(v ORDER BY d DESC))[1] AS last_v FROM dv GROUP BY patient_id HAVING count(*) >= 2),
+      j AS (SELECT last_v - first_v AS change, ${atGoal(q, m, 'first_v')} AS ok1, ${atGoal(q, m, 'last_v')} AS ok2 FROM fl)
+      SELECT count(*)::int AS patients, round((percentile_cont(0.5) WITHIN GROUP (ORDER BY change))::numeric, 2)::float8 AS median_change,
+        count(*) FILTER (WHERE NOT ok1 AND ok2)::int AS reached_goal, count(*) FILTER (WHERE ok1 AND NOT ok2)::int AS left_goal,
+        count(*) FILTER (WHERE ok1 AND ok2)::int AS stayed_at_goal, count(*) FILTER (WHERE NOT ok1 AND NOT ok2)::int AS stayed_off_goal FROM j HAVING count(*) >= ${MIN()}`; })];
+}
 const controlSummary = (m) => `pv AS (SELECT patient_id, avg(v) AS mean_v FROM obs GROUP BY patient_id)
   SELECT (SELECT count(*) FROM cp)::int AS patients_with_condition, count(*)::int AS patients_tested, ${pct('count(*)', '(SELECT count(*) FROM cp)')} AS pct_tested,
     count(*) FILTER (WHERE mean_v < ${m.goalBelow})::int AS at_goal, ${pct(`count(*) FILTER (WHERE mean_v < ${m.goalBelow})`, 'count(*)')} AS pct_at_goal_of_tested,
     ${pct(`count(*) FILTER (WHERE mean_v >= ${m.poorAtOrAbove})`, 'count(*)')} AS pct_poor_control_of_tested, round(avg(mean_v)::numeric,2)::float8 AS mean_of_patient_means FROM pv`;
 def({
   id: 'chronic_control', category: 'Quality measures', title: 'Chronic disease control',
-  description: 'Is the disease controlled? V1/V2 judge each patient by the mean of all their results (no dates). V4 uses the latest result in the last 12 months, control rate by year, and the gap between tests.',
+  description: 'Is the disease controlled? V1/V2 judge each patient by the mean of all their results (no dates). V4 uses the latest result in the last 12 months, control rate by year, and the gap between tests. Custom (V2-V5): any LOINC test with your own unit and goal, optionally for one condition; other units are converted only where a standard factor is known; groups under the minimum cell size are not shown. A goal you enter is not clinical advice.',
   params: controlParams,
-  v1: (a, c) => [S('summary', `${cm(a).label} (mean of all results; condition and test found in text)`, (q) => `${c.with}, ${controlBase('v1', q, a)}, ${controlSummary(cm(a))}`)],
-  v3: (a, c) => [S('summary', `${cm(a).label} (mean of all results; coded)`, (q) => `${c.with}, ${controlBase('v3', q, a)}, ${controlSummary(cm(a))}`)],
-  v4: (a, c) => { const m = cm(a); return [
+  v1: (a, c) => { if (a.measure === 'custom') throw bad400('The custom measure needs codes: use V2 to V5'); return [S('summary', `${cm(a).label} (mean of all results; condition and test found in text)`, (q) => `${c.with}, ${controlBase('v1', q, a)}, ${controlSummary(cm(a))}`)]; },
+  v3: (a, c) => { if (a.measure === 'custom') { const m = customPlan(a); return [customCheck(c, m), S('summary', `${m.label} (mean of all results)`, q => `${c.with}, ${customBase(q, m)}, ${customSummary(q, m)}`)]; }
+    return [S('summary', `${cm(a).label} (mean of all results; coded)`, (q) => `${c.with}, ${controlBase('v3', q, a)}, ${controlSummary(cm(a))}`)]; },
+  v4: (a, c) => { if (a.measure === 'custom') return customV4(c, customPlan(a)); const m = cm(a); return [
     S('last_12_months', `${m.label}: latest result within 12 months of the as-of date`, (q) => `${c.with}, ${controlBase('v3', q, a)},
       lst AS (SELECT DISTINCT ON (patient_id) patient_id, v, effective_date::date AS d FROM obs WHERE effective_date IS NOT NULL ORDER BY patient_id, effective_date DESC)
       SELECT (SELECT count(*) FROM cp)::int AS patients_with_condition, count(*) FILTER (WHERE d >= (SELECT d FROM ref) - 365)::int AS tested_last_12m,
@@ -3529,6 +3621,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
   async function catalog(scopeOpts = {}) {
     let dx = null;
     const optsFor = async p => {
+      if (p.fromData === 'ob') return [{ value: '', label: '(type codes below)' }, ...await testOptions(scopeOpts)];
       if (p.fromData !== 'dx') return typeof p.options === 'function' ? p.options() : p.options;
       if (!dx) dx = await conceptOptions(scopeOpts).catch(() => Object.entries(T.CONDITIONS).map(([k, v]) => ({ value: k, label: v.display || v.label })));
       return [{ value: '', label: '(all)' }, ...dx];
@@ -3587,6 +3680,19 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     if (!opts) return dictOptions();                        // fallback is not cached, so data that arrives later is picked up
     conceptCache.set(key, opts);
     return opts;
+  }
+  // C1: numeric tests in the scope, one option per (code, unit). No data or any error = an empty list (codes can still be typed).
+  async function testOptions(scopeOpts = {}) {
+    const key = 'ob:' + scopeKey(scopeOpts);
+    if (conceptCache.has(key)) return conceptCache.get(key);
+    try {
+      const ctx = await resolveScope(scopeOpts);
+      const r = await pool.query(`${ctx.with} SELECT code, btrim(unit) AS unit, mode() WITHIN GROUP (ORDER BY ${DISPLAY}) AS display, count(DISTINCT patient_id)::int AS patients
+        FROM ob WHERE value IS NOT NULL AND code IS NOT NULL AND btrim(unit) <> '' GROUP BY 1, 2 ORDER BY patients DESC, 1, 2 LIMIT 500`);
+      const list = r.rows.map(x => ({ value: `${x.code}|${x.unit}`, label: `${x.display || x.code} (${x.code}) [${x.unit}] (${x.patients} patients)` }));
+      if (list.length) conceptCache.set(key, list);
+      return list;
+    } catch (e) { return []; }
   }
   // ---- Step D.8c: reviewer decisions (concept_overrides), loaded once and cached until clearConceptCache() (server.js calls it after every non-GET request, including /api/overrides).
   // A missing table or any error gives an empty list and is not cached, so the engine works before the schema is initialised.
@@ -3828,6 +3934,14 @@ async function modeDispatchSelftest() {
     }
   }
   assert.ok(CATALOG.some(a => mo(a).includes('v2')) && CATALOG.some(a => mo(a).includes('v4')) && CATALOG.some(a => mo(a).includes('v1')));
+  // C1: custom LOINC measure
+  { const cc = CATALOG.find(a => a.id === 'chronic_control'), ctx = { with: 'WITH p AS (SELECT 1)' };
+    const ok = { measure: 'custom', test: '4548-4|%', op: 'lt', goal: '7', poor: '9' };
+    for (const fn of ['v3', 'v4']) for (const sec of cc[fn](ok, ctx)) { const q = new Q(), sql = sec.sql(q); for (let i = 1; i <= q.params.length; i++) assert.ok(sql.includes('$' + i), `custom ${fn} ${sec.name}: $${i}`); assert.ok(!sql.includes('4548-4'), 'codes are bound, not inlined'); }
+    for (const bad of [{ goal: '' }, { goal: 'x' }, { op: 'drop' }, { test: '', loinc: "1'; --" }, { test: '', loinc: '4548-4' }, { test: '' }, { op: 'between', goal2: '1' }, { poor: '5' }, { loinc: Array.from({ length: 51 }, (_, i) => i + '-1').join(','), unit: '%' }])
+      assert.throws(() => cc.v3({ ...ok, ...bad }, ctx), e => e.status === 400, JSON.stringify(bad).slice(0, 80));
+    assert.throws(() => cc.v1(ok, ctx), e => e.status === 400);
+    assert.strictEqual(cc.v3({ measure: 'diabetes_hba1c' }, ctx).length, 1, 'built-in unchanged'); }
   // Insurance & cost (I4): V2 / V4 only (V1, V3, V5 are na), every section builds SQL with a bound parameter list, the minimum cell size is applied, and a data section comes first
   { const INS = CATALOG.filter(a => a.category === 'Insurance & cost'), want = ['payer_mix', 'coverage_continuity', 'cost_summary', 'high_cost_claimants', 'utilization_by_payer', 'readmission_by_payer', 'denials_and_burden', 'cost_by_condition'];
     assert.deepStrictEqual(INS.map(a => a.id), want, 'the eight insurance analytics, in order');

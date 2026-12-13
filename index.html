@@ -3453,6 +3453,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                             const radio = document.querySelector(`input[name="analyticsMode"][value="${sg.mode}"]`); if (radio) radio.checked = true;
                             refreshModeUI();
                             Object.entries(sg.args || {}).forEach(([k, v]) => { const el = $('anParams__' + k); if (el) el.value = v; });
+                            anSyncShow('anParams');
                         }
                         const before = CAT.runSeq;
                         await runCatalogAnalytic([sg ? sg.mode : demoMode()]);
@@ -7230,8 +7231,20 @@ function renderParamForm(elId, params, mode) {
         const input = p.type === 'select'
             ? `<select id="${id}">${(p.options || []).map(o => `<option value="${escapeHtml(o.value)}"${String(o.value) === dflt ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select>`
             : `<input id="${id}" type="${p.type === 'number' ? 'number' : p.type === 'date' ? 'date' : 'text'}" value="${escapeHtml(dflt)}">`;
-        return `<label>${escapeHtml(p.label)}${input}</label>`;
+        return `<label data-param="${escapeHtml(p.name)}">${escapeHtml(p.label)}${input}</label>`;
     }).join('');
+    el.anParamDefs = params;
+    el.onchange = () => anSyncShow(elId);
+    anSyncShow(elId);
+}
+// Parameters with `showWhen: { other: value }` are shown only while that other field has that value.
+function anSyncShow(elId) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    (el.anParamDefs || []).filter(p => p.showWhen).forEach(p => {
+        const label = el.querySelector(`label[data-param="${p.name}"]`);
+        if (label) label.style.display = Object.entries(p.showWhen).every(([k, v]) => (document.getElementById(`${elId}__${k}`) || {}).value === v) ? '' : 'none';
+    });
 }
 function readParams(elId, params, mode) {
     const args = {};
@@ -7485,6 +7498,7 @@ async function reloadCatalogUI(force) {
         if (e.tagName === 'SELECT') { if ([...e.options].some(o => o.value === saved[p.name])) e.value = saved[p.name]; }
         else e.value = saved[p.name];
     });
+    anSyncShow('anParams');
 }
 const currentAnalytic = () => CAT.list.find(a => a.id === document.getElementById('anSelect').value);
 
@@ -7663,6 +7677,7 @@ function applyAiForm(r) {
             e.addEventListener('input', () => tag.remove(), { once: true });
             e.addEventListener('change', () => tag.remove(), { once: true });
         }
+        anSyncShow('anParams');
     });
 }
 function showAskResult(r) {
@@ -8158,6 +8173,7 @@ async function asRun(sg, card) {
         const radio = document.querySelector(`input[name="analyticsMode"][value="${sg.mode}"]`); if (radio) radio.checked = true;
         refreshModeUI();
         Object.entries(sg.args || {}).forEach(([k, v]) => { const el = document.getElementById('anParams__' + k); if (el) el.value = v; });
+        anSyncShow('anParams');
         const before = CAT.runSeq;
         await runCatalogAnalytic([sg.mode]);
         if (CAT.runSeq === before) throw new Error('The analytic did not run: see the status line above');
