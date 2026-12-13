@@ -10,14 +10,14 @@ How to use this file: do one task per session, in order. At the end of each task
 
 ## PROGRESS SNAPSHOT (update at the end of every task)
 
-- Last task delivered: none (plan written 2026-12-13)
-- Next task: P0a
+- Last task delivered: P0a (2026-12-13), read only
+- Next task: P0b
 - Base commit when planning started: f3b7104
 - Open questions for the owner: see section 9
 
 ## PROGRESS LOG (newest first, one line per delivered task)
 
-- (empty)
+- 2026-12-13 P0a DONE (read only, no code changed). Inventory of the old Patterns code, see section 10 below. New findings that change P0b: (1) `emr-readonly.test.js` line 99 calls `GET /api/patterns` and expects 200 so the pattern tables get created, then checks `pattern_runs` is closed to the read-only role: this test breaks when the routes go and must be edited in P0b; (2) `readonly-lock.js` (SENSITIVE_TABLES) and `db-readonly.sql` (REVOKE loop, guarded by `to_regclass`) list `pattern_runs`: harmless if the table is gone, keep them; (3) the minimum cell size is NOT in `patterns.js`: it is `MIN_CELL_FLOOR` (env `PATHWAY_MIN_CELL`, default 5) in `pathways.js` line 41, so nothing to rescue, P3/P8 import it from there; (4) the read-only run wrapper already exists in `analytics.js` ~472-473 (`BEGIN READ ONLY` plus `SET LOCAL statement_timeout`), reuse it; (5) patient explorer link is `window.peOpen(id)` (index.html), use the same call in P8; (6) nothing outside `security.js`, `analytics.js` ~3498 and `server.js` ~1500 imports `patterns.js` or `pattern-ai.js`, so deleting them is safe once those three lines go.
 
 ---
 
@@ -108,7 +108,7 @@ The UI edits it, the LLM produces it, the compiler reads it. The LLM never write
 - Mode V1 compiles to text matching on display strings (the same approach as the existing V1 analytics); V2/V3 ignore dates; V4/V5 allow time relations. The validator rejects a time relation in V1/V2/V3 with a plain message, and the UI greys those controls out by mode.
 - V3/V5 use the same enrichment CTEs as `resolveScope` (not a second implementation).
 - Output goes through the read-only pool with a statement timeout and row cap, like `custom/run`.
-- Small counts are hidden below the app's minimum cell size (copy the constant from old `patterns.js` before deleting it, task P0a).
+- Small counts are hidden below the app's minimum cell size: import `MIN_CELL_FLOOR` from `pathways.js` (env `PATHWAY_MIN_CELL`, default 5). Do not add a second constant.
 
 ### 3.4 English to query (LLM)
 
@@ -135,12 +135,12 @@ Legend: `[ ]` open, `[x]` done. Each task lists **Files**, **Do**, **Done when**
 
 **Important:** the old Patterns code is wired into more than the tab. Do this in two steps so nothing breaks, and do **not** drop the database tables without the owner's OK (see section 9).
 
-- [ ] **P0a. Inventory and rescue (no deletions)**
+- [x] **P0a. Inventory and rescue (no deletions)**
   - Files: read only.
   - Do:
     1. `grep -rn -i "patterns\b\|pattern-ai\|patterns-ui\|patterns:review\|wordCase\|pattern_runs\|pattern_history" --include=*.js --include=*.html --include=*.md --include=*.json .` and save the list in the PROGRESS LOG.
     2. Known footprint: `patterns.js`, `patterns-ui.js`, `pattern-ai.js`, `patterns-sql-check.js`, `e2e-patterns.js`, `vibe-rounds-project-patterns-approach.html`; wiring in `analytics.js` ~3498 (`require('./patterns')(...)` with `wordCase`), `server.js` ~1499-1500 and ~1523 (`pattern-ai`, `/patterns-ui.js`), `index.html` (tab button ~1491, panel `#tab11` ~3863, `<script src="/patterns-ui.js">` ~11733); `security.js` (role `reviewer` and permission `patterns:review` ~195-207, audit rows ~702-715, selftest lines ~493-496 and ~998-1002); `package.json` scripts (`test` chain has `node patterns.js --selftest && node pattern-ai.js --selftest`; `e2e:patterns`); docs: `README.md`, `ARCHITECTURE.md`, `about.html`.
-    3. Rescue before deleting: the minimum cell size constant and the small-count hiding helper from `patterns.js`, and the read-only run wrapper if useful. Put them in `pattern-query.js` later (P3), note their names in the log now.
+    3. Rescue before deleting: checked, nothing to copy (min cell is in `pathways.js`, the read-only runner is in `analytics.js`).
     4. Check that nothing else imports the old files (Research tab, cohort specs, spec-check, market files). The first search suggests only `security.js` references them.
   - Done when: a written list of every file and line to change is in the log, plus the rescued constants.
   - Test: none (read only).
@@ -153,6 +153,7 @@ Legend: `[ ]` open, `[x]` done. Each task lists **Files**, **Do**, **Done when**
     4. `package.json`: remove `node patterns.js --selftest && node pattern-ai.js --selftest` from `test` and delete the `e2e:patterns` script.
     5. `index.html`: keep the tab button and an empty `#tab11` panel; remove the `patterns-ui.js` script tag. Put a one-line placeholder "Pattern Builder (coming)" in the panel.
     6. Docs: remove or reword mentions in `README.md`, `ARCHITECTURE.md`, `about.html`.
+    6b. Tests and readonly files: edit `emr-readonly.test.js` (remove the `/api/patterns` fetch at line 99 and the `closed(['pattern_runs'])` line 100, or create the table in the test setup if you want to keep checking the lock); leave `readonly-lock.js` and `db-readonly.sql` unchanged (they only mention `pattern_runs` as a sensitive table). Also update the line in `DISEASE_MODULE_PLAN_AND_TRACKER.md` ~61 and ~161 only if you want it to stop pointing at the deleted `patterns-sql-check.js` (`disease-sql-check.js` already contains the harness copy).
     7. Add `drop-pattern-tables.sql` (`DROP TABLE IF EXISTS pattern_runs, pattern_history, patterns;`) as a **separate file, not run automatically**, the same way `drop-disease-tables.sql` exists.
   - Done when: `npm test` passes, the app starts, every tab opens with no console errors, `#tab11` shows only the placeholder, and a repo-wide grep for the old names returns nothing (except `drop-pattern-tables.sql` and the log).
   - Test: `npm test`; start the app and click every tab.
@@ -308,3 +309,27 @@ Statistical models, survival curves, review and certainty workflow from the old 
 3. Keep the `reviewer` role / `patterns:review` permission for the new tab's saved queries, or remove it?
 4. Should the English box be able to query on **all** modes, or default to the mode selected in the tab? (Plan: the tab's mode wins.)
 5. Is there Coverage / Claim data in your FHIR feed? If yes, share a sample resource shape so P4a can map it.
+
+---
+
+## 10. P0a inventory (old Patterns footprint, 2026-12-13)
+
+**Delete in P0b (whole files):** `patterns.js` (2777 lines), `patterns-ui.js` (705), `pattern-ai.js` (763), `patterns-sql-check.js` (165), `e2e-patterns.js` (118). Optional: `vibe-rounds-project-patterns-approach.html` (owner decides).
+
+**Edit in P0b:**
+
+| File | Lines | What |
+|---|---|---|
+| `analytics.js` | 3498 | remove `require('./patterns')(app, pool, { ... wordCase: require('./pattern-ai').makeWordCase(pool) })` |
+| `server.js` | 1499-1500, 1519, 1523 | remove the `pattern-ai` require with its comment, and the `/patterns-ui.js` route with its comment |
+| `index.html` | 11733 | remove `<script src="/patterns-ui.js">`; keep tab button (1491) and `#tab11` (3863), put a placeholder in the panel |
+| `security.js` | 195-197, 207, 493-496, 702-715, 998-1005, 1046-1047, 1069-1070, 1114, 1126 | role `reviewer` text, the `patterns:review` rule, the audit rows for `/api/patterns/*`, and the selftest asserts and mock routes that use them (decision on keeping the `reviewer` role: section 9 question 3) |
+| `package.json` | 8 (`test`), 10 | remove `node patterns.js --selftest && node pattern-ai.js --selftest` from `test`; delete `e2e:patterns` |
+| `emr-readonly.test.js` | 99-100 | remove the `/api/patterns` fetch and the `pattern_runs` check, or create the table in setup |
+| `README.md` | 19-23, 37, 351-352, 370 and the Patterns section around them | remove rows and section text |
+| `ARCHITECTURE.md` | 18, 63, 88-91 | remove rows |
+| `DISEASE_MODULE_PLAN_AND_TRACKER.md` | ~61, ~161 | optional: mention only |
+
+**Leave unchanged:** `readonly-lock.js` and `db-readonly.sql` (`pattern_runs` stays in the sensitive-table lists), `about.html` (no live reference found by this grep; re-check wording "pattern" in P14).
+
+**Database objects:** tables `patterns`, `pattern_history`, `pattern_runs` (created lazily by `patterns.js`, lines ~386-417). Not dropped by P0b; `drop-pattern-tables.sql` is added for the owner to run.
