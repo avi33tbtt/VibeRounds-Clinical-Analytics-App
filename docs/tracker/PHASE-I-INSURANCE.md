@@ -42,7 +42,7 @@ Payer categories: a small coded list in `knowledge.js` terminology (demo values,
   - Done when: generating 500 patients with the option on and loading them shows Coverage and ExplanationOfBenefit counts in the overview; payer mix roughly follows the chosen mix; with the option off, `generateBundle({ seed: 7, count: 50 })` equals the saved pre-change output.
   - Test: `node synthetic.js --selftest` (add: determinism both ways, age rules, every claim links to an existing encounter and patient, amounts non-negative with `paid + patient_amount <= allowed`, denied claims have paid 0).
 
-- [ ] **I3. Scoped views `cv` (coverage) and `cl` (claims)**
+- [x] **I3. Scoped views `cv` (coverage) and `cl` (claims)**
   - Files: `analytics.js` (`resolveScope` view builder, readiness profile).
   - Do: add `cv` (`patient_id, payer_type_code, payer_name, plan_name, status, period_start, period_end`) and `cl` (`patient_id, encounter_id, claim_type, status, outcome, service_start, billed_amount, allowed_amount, paid_amount, patient_amount`) next to `dx ob rx pr al im en`, both restricted to the cohort exactly like the others, and an empty-view fallback when a batch has no such table (same `un()` helper). Add them to `NOT_ALLOWED_TABLES`-style allow lists for the custom analytic so a plain-English query can use them; add `needs` entries so Analytics readiness can say "no coverage data" or "no claims". V1, V3 and V5 do not apply (no text, nothing to enrich): `hasMode` returns na with the reason "insurance data is coded by construction; use V2 or V4".
   - Done when: a custom V2 query `SELECT payer_type_code, count(DISTINCT patient_id) FROM cv GROUP BY 1` runs, and the readiness report lists coverage and claims.

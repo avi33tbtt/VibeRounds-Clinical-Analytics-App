@@ -3,6 +3,7 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 I3 DONE. Views cv / cl (V2, V4 only; `insurance: true` flags I4 analytics), readiness lists them. cl skips a Claim already covered by an EOB. I4: V2 refuses period_start / service_start, so date-free SQL there. test:insurance passes. Not: browser, LLM.
 - 2026-12-13 I2 DONE. synthetic-insurance.js + form. Off = same output as before. Every MedicationStatement is a fill; ICU child stays not billed; the Patient `payer` extension follows Coverage. 500 patients imported via the form on Postgres 16: 13,334 claims.
 - 2026-12-13 I1 DONE. fhir_coverage / fhir_eob (insurance-rows.js, import, overview, delete, TABLE_REF, start-up backfill). Denied = adjudication `denialreason` + nothing paid (I2 must emit it). test:insurance passes on Postgres 16. Not: browser.
 - 2026-12-13 I0 DONE (read only). Inventory of places listing the table families is in PHASE-I-INSURANCE.md under I0: server.js (many), analytics.js 3153/3174, knowledge.js 554, cohort-specs-routes.js 12, 5 tests. No code changed.

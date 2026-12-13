@@ -21,7 +21,10 @@ const ENRICHED = new Set(['v3', 'v5']);   // modes that join code_enrichment (de
 // (resolveScope({ enrich })): V3 follows the V2 rules, V5 the V4 rules, and the views gain a code_source column.
 const CUSTOM_MODES = ['v1', 'v2', 'v3', 'v4', 'v5'];
 const customBadMode = m => !CUSTOM_MODES.includes(m) ? `mode must be one of ${CUSTOM_MODES.join(', ')}` : null;
-const hasMode = (a, m) => MODES.includes(m) && typeof a[FN[m]] === 'function' && (!Array.isArray(a.only) || a.only.includes(m));
+const hasMode = (a, m) => MODES.includes(m) && typeof a[FN[m]] === 'function' && (!a.insurance || INSURANCE_MODES.includes(m)) && (!Array.isArray(a.only) || a.only.includes(m));
+// Insurance analytics (`insurance: true`) and custom queries on cv / cl: no text to match and nothing to enrich.
+const INSURANCE_MODES = ['v2', 'v4'];
+const INSURANCE_NA = 'insurance data is coded by construction; use V2 or V4';
 const modesOf = a => MODES.filter(m => !NOT_READY.has(m) && hasMode(a, m));
 const badMode = m => !MODES.includes(m) ? `mode must be one of ${MODES.filter(x => !NOT_READY.has(x)).join(', ')}` : NOT_READY.has(m) ? `Mode ${m.toUpperCase()} (enriched codes) is not available yet` : null;
 
@@ -58,7 +61,7 @@ const { checkCriteria } = require('./security').sqlGuard;
 const MAX_Q = 600, MAX_SQL = 8000, MAX_ROWS = 1000, TIMEOUT_MS = 60000;
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 
-const EVENT_DATES = ['onset_date', 'effective_date', 'prescribed_date', 'performed_date', 'start_date', 'end_date', 'occurrence_date'];
+const EVENT_DATES = ['onset_date', 'effective_date', 'prescribed_date', 'performed_date', 'start_date', 'end_date', 'occurrence_date', 'period_start', 'period_end', 'service_start'];
 const CODE_COLS = ['code', 'code_system', 'medication_code', 'vaccine_code'];
 const BIRTH_COLS = ['birth_date', 'ref'];                                  // age needs these; V1 uses no dates at all
 const NOT_ALLOWED_TABLES = /(?<![A-Za-z0-9_])(?:fhir_[a-z_0-9]*|snomed_[a-z_0-9]*|cohorts|concept_overrides|pico_templates|code_enrichment|pg_[a-z_]+|information_schema)(?![A-Za-z0-9_])/i;
@@ -66,8 +69,8 @@ const JSON_DATE_KEY = /date|period|time|issued|authored|recorded|onset|effective
 
 const MODE_RULES = {
   v1: 'V1 = TEXT MATCHING. Find concepts only by their display text or narrative (ILIKE on the display text, e.g. j->\'code\'->\'coding\'->0->>\'display\' or j->\'code\'->>\'text\'; for medications j->\'medicationCodeableConcept\'->\'coding\'->0->>\'display\'). You must NOT use code columns (code, code_system, medication_code, vaccine_code), numeric code values, any date column, birth_date or ref. No ages, no time windows. Counts, gender and values are fine.',
-  v2: 'V2 = CODE BASED (source codes). Use SNOMED / LOINC / RxNorm codes (columns code, code_system) to find concepts. You must NOT use any event date (onset_date, effective_date, prescribed_date, performed_date, start_date, end_date, occurrence_date) and no date arithmetic on them. birth_date and ref may be used only to compute age.',
-  v4: 'V4 = CODE + TEMPORALITY (source codes). Use codes together with dates (onset_date, effective_date, prescribed_date, performed_date, start_date, end_date, occurrence_date): time windows, first/last, incidence, time-to-event, trends by year or month. ref.d is the as-of date.'
+  v2: 'V2 = CODE BASED (source codes). Use SNOMED / LOINC / RxNorm codes (columns code, code_system) to find concepts. You must NOT use any event date (onset_date, effective_date, prescribed_date, performed_date, start_date, end_date, occurrence_date, period_start, period_end, service_start) and no date arithmetic on them. birth_date and ref may be used only to compute age.',
+  v4: 'V4 = CODE + TEMPORALITY (source codes). Use codes together with dates (onset_date, effective_date, prescribed_date, performed_date, start_date, end_date, occurrence_date, period_start, period_end, service_start): time windows, first/last, incidence, time-to-event, trends by year or month. ref.d is the as-of date.'
 };
 
 const RULE_KEY = { v1: 'v1', v2: 'v2', v3: 'v2', v4: 'v4', v5: 'v4' };   // V3 follows the V2 rules, V5 the V4 rules (when they are switched on)
@@ -82,6 +85,12 @@ const VIEWS = [
   'im(patient_id, code, occurrence_date, j jsonb)         -- immunizations',
   'ref(d date)                                            -- the as-of date (single row)'
 ];
+const INSURANCE_VIEWS = [
+  'cv(patient_id, payer_type_code, payer_name, plan_name, status, period_start date, period_end date) -- insurance coverage periods (payer_type_code: medicare, medicaid, commercial, self_pay, other_public; no period_end = still covered)',
+  'cl(patient_id, encounter_id, claim_type, status, outcome, service_start, billed_amount, allowed_amount, paid_amount, patient_amount) -- claims (claim_type: institutional, professional, pharmacy, other; outcome can be denied; synthetic or imported amounts, not for billing)'
+];
+const viewLines = mode => (INSURANCE_MODES.includes(mode) ? [...VIEWS, ...INSURANCE_VIEWS] : VIEWS).join('\n');
+const USES_INSURANCE = /\b(?:from|join)\s+(?:[a-z_]\w*(?:\s+(?:as\s+)?[a-z_]\w*)?\s*,\s*)*(?:cv|cl)\b(?!\s*\.)/i;
 
 // ---- checks ------------------------------------------------------------------------------------------------------
 function stripLiterals(s) { return s.replace(/'(?:[^']|'')*'/g, "''"); }
@@ -98,7 +107,8 @@ function checkQuery(sql, mode) {
   if (!/^\s*(?:select|with)\b/i.test(s)) return { ok: false, error: 'The query must start with SELECT (or WITH).' };
   const body = stripLiterals(s);
   const hit = body.match(NOT_ALLOWED_TABLES);
-  if (hit) return { ok: false, error: `Use only the views p, dx, ob, rx, pr, en, al, im and ref (not "${hit[0]}"): they are already limited to the selected population and cohort.` };
+  if (hit) return { ok: false, error: `Use only the views p, dx, ob, rx, pr, en, al, im, cv, cl and ref (not "${hit[0]}"): they are already limited to the selected population and cohort.` };
+  if (!INSURANCE_MODES.includes(mode) && USES_INSURANCE.test(body)) return { ok: false, error: `${mode.toUpperCase()} cannot read cv or cl: ${INSURANCE_NA}.` };
   const lits = [...s.matchAll(/'((?:[^']|'')*)'/g)].map(m => m[1]);
   if (RULE_KEY[mode] !== 'v4') {
     const d = body.match(wordRe(EVENT_DATES));
@@ -124,7 +134,7 @@ const QUERY_FORMAT = 'Reply with ONE JSON object and nothing else: {"title": str
 function querySystem(mode, format = QUERY_FORMAT) {
   return [
     'You write ONE read-only PostgreSQL SELECT for a clinical analyst working on FHIR data that is already loaded into these views (CTEs). They are already restricted to the chosen population and cohort, so never filter on cohort and never use any other table:',
-    VIEWS.join('\n'),
+    viewLines(mode),
     MODE_RULES[RULE_KEY[mode]],
     ENRICHED.has(mode) ? ENRICH_NOTE : null,
     'Rules: a single SELECT (it may start with WITH); no semicolon, no comments; answer with aggregates (counts of DISTINCT patient_id, percentages, medians, groupings), never list individual patients or their ids; give every output column a clear snake_case alias; add ORDER BY; use ILIKE for text; cast counts to int and percentages with round(...,1). Do not guess: if the question cannot be answered in this mode, still return the closest valid query and say what it does not cover in "explanation".',
@@ -212,7 +222,7 @@ const FOCUS = {
 function buildPlanMessages(kind, subject, mode, repair) {
   const system = [
     'You plan a small set of read-only PostgreSQL SELECT analytics for a clinical analyst working on FHIR data that is already loaded into these views (CTEs). They are already restricted to the chosen population and cohort, so never filter on cohort and never use any other table:',
-    VIEWS.join('\n'),
+    viewLines(mode),
     MODE_RULES[RULE_KEY[mode]],
     ENRICHED.has(mode) ? ENRICH_NOTE : null,
     FOCUS[kind],
@@ -695,6 +705,14 @@ module.exports.selftest = () => {
     const ex = await (await fetch(pbase + '/api/analytics/custom/examples')).json(); assert.ok(ex.success && ex.examples.length === EXAMPLES.length && ex.ideas.disease.length && ex.ideas.department.length);
     psrv.close();
     srv.close();
+  // insurance views (I3): custom queries read them in V2 / V4 only; V2 refuses their dates
+  assert.ok(checkQuery('SELECT payer_type_code, count(DISTINCT patient_id) FROM cv GROUP BY 1', 'v2').ok);
+  assert.ok(checkQuery('SELECT sum(paid_amount) FROM cl', 'v4').ok);
+  for (const m of ['v1', 'v3', 'v5']) assert.ok(/coded by construction/.test(checkQuery('SELECT count(*) FROM p, cl', m).error), m);
+  assert.ok(!checkQuery('SELECT count(*) FROM cv WHERE period_end IS NULL', 'v2').ok);
+  assert.ok(checkQuery("SELECT count(*) AS cv FROM dx", 'v3').ok, 'an alias named cv is fine');
+  assert.ok(/cl\(patient_id/.test(querySystem('v2')) && !/cl\(patient_id/.test(querySystem('v3')));
+  { const ins = { insurance: true, v3: () => [], v4: () => [] }; assert.deepStrictEqual(modesOf(ins), ['v2', 'v4']); }
     console.log('custom-analytic.js self-test: all checks passed');
   })().catch(e => { console.error(e); process.exit(1); });
 };
@@ -737,7 +755,10 @@ const TABLES = {
   pr: { label: 'procedures', code: 'code', date: 'performed_date' },
   en: { label: 'encounters', code: 'cls', date: 'start_date', end: 'end_date' },
   al: { label: 'allergies', code: 'substance', date: null },
-  im: { label: 'immunizations', code: 'code', date: 'occurrence_date' }
+  im: { label: 'immunizations', code: 'code', date: 'occurrence_date' },
+  // insurance: no narrative and no terminology codes, so they stay out of the text share, the history span and the "No records for" line
+  cv: { label: 'coverage', code: 'payer_type_code', date: 'period_start', insurance: true },
+  cl: { label: 'claims', code: null, date: 'service_start', insurance: true }
 };
 
 // which resource types an analytic needs, guessed from its id / title / category (the catalog has no requirement metadata)
@@ -747,6 +768,7 @@ const NEEDS = [
   [/allerg/, 'al'], [/procedur|screening|dialysis|surgery|care gap|colonoscop|mammo/, 'pr'],
   [/encounter|admission|readmi|utiliz|visit|emergency|inpatient|length of stay|\bicu\b|\bed\b/, 'en'],
   [/immuni|vaccin/, 'im'],
+  [/payer mix(?! equity)|insurance|coverage continuity|by payer/, 'cv'], [/\bclaims?\b|claimant|cost (summary|by)|denial/, 'cl'],
   [/condition|diagnos|comorbid|chronic|prevalence|incidence|multimorbid|disease|survival|kaplan|pathway|risk|burden/, 'dx']
 ];
 const needsOf = a => { const s = `${a.id} ${a.title} ${a.category}`.toLowerCase(); const out = new Set(); for (const [re, t] of NEEDS) if (re.test(s)) out.add(t); return [...out]; };
@@ -761,7 +783,7 @@ function profileSql(ctxWith) {
     const val = d.value ? `, count(${d.value})::int AS valued` : '';
     const end = d.end ? `, count(${d.end})::int AS ended` : '';
     return `'${a}', (SELECT row_to_json(x) FROM (SELECT count(*)::int AS n, count(DISTINCT patient_id)::int AS patients, ${code}, ${date}${val}${end},
-      count(*) FILTER (WHERE j->'text'->>'div' IS NOT NULL)::int AS texted FROM ${a}) x)`;
+      ${d.insurance ? '0' : `count(*) FILTER (WHERE j->'text'->>'div' IS NOT NULL)::int`} AS texted FROM ${a}) x)`;
   });
   return `${ctxWith} SELECT json_build_object(
     'patients', (SELECT count(*)::int FROM p), 'gender', (SELECT count(*)::int FROM p WHERE gender IS NOT NULL), 'birth', (SELECT count(*)::int FROM p WHERE birth_date IS NOT NULL),
@@ -776,7 +798,8 @@ async function buildProfile(pool, ctx) {
   const raw = r.rows[0].prof, P = { patients: raw.patients, gender: raw.gender, birth: raw.birth, texted: raw.texted, tables: {}, asOf: ctx.asOf, scope: { cohort: ctx.cohort, population: ctx.population, batches: ctx.suffixes.map(s => s || '(legacy tables)') } };
   for (const a of Object.keys(TABLES)) P.tables[a] = Object.assign({ label: TABLES[a].label }, raw[a]);
   P.tables.dx.dict = raw.dictDx; P.tables.ob.dict = raw.dictOb; P.tables.rx.dict = raw.dictRx;
-  const firsts = Object.values(P.tables).map(t => t.first_d).filter(Boolean).sort(), lasts = Object.values(P.tables).map(t => t.last_d).filter(Boolean).sort();
+  const clinical = Object.entries(P.tables).filter(([a]) => !TABLES[a].insurance).map(([, t]) => t);
+  const firsts = clinical.map(t => t.first_d).filter(Boolean).sort(), lasts = clinical.map(t => t.last_d).filter(Boolean).sort();
   P.first = firsts[0] || null; P.last = lasts[lasts.length - 1] || null;
   P.years = P.first && P.last ? Math.round(((Date.parse(P.last) - Date.parse(P.first)) / (365.25 * 86400000)) * 10) / 10 : 0;
   return P;
@@ -789,7 +812,7 @@ function deficits(P, need, mode, enrich) {
   if (!P.patients) return ['the selected population has no patients'];
   for (const a of need) {
     const t = P.tables[a]; if (!t) continue;
-    if (!t.n) { out.push(`no ${t.label} records`); continue; }
+    if (!t.n) { out.push(TABLES[a].insurance ? `no ${t.label} data` : `no ${t.label} records`); continue; }
     if (enr && Object.hasOwn(ENRICH_DOMAINS, a)) {
       // enrichment adds approved codes for uncoded text only, and only for the domains in the run's enrich list
       if (!enr.includes(a)) { if (t.coded < t.n) out.push(`${t.label} are not in the enrichment scope (enrich: ${enr.join(', ') || 'none'}), so ${pctOf(t.n - t.coded, t.n)}% uncoded stay uncoded`); }
@@ -833,10 +856,12 @@ function dataInsights(P) {
   if (!P.patients) { add('bad', 'The selected population has no patients, so nothing can run. Check the Population / Batch and the active cohort.'); return I; }
   if (P.patients < 30) add('warn', `Only ${P.patients} patients: many analytics will show tiny or unstable numbers (several flag groups under 30). Fetch or generate more patients.`);
   else add('good', `${P.patients.toLocaleString()} patients in scope${P.scope.cohort ? ` (cohort "${P.scope.cohort.name}")` : ''}.`);
-  const empty = Object.values(P.tables).filter(t => !t.n).map(t => t.label);
+  const clinical = Object.entries(P.tables).filter(([a]) => !TABLES[a].insurance).map(([, t]) => t);
+  const empty = clinical.filter(t => !t.n).map(t => t.label);
   if (empty.length) add('warn', `No records for: ${empty.join(', ')}. Analytics that need them will be empty (see "blocked by" below).`);
   const dx = P.tables.dx, ob = P.tables.ob, rx = P.tables.rx;
-  const textShare = pctOf(Object.values(P.tables).reduce((t, x) => t + x.texted, 0), Object.values(P.tables).reduce((t, x) => t + x.n, 0));
+  const textShare = pctOf(clinical.reduce((t, x) => t + x.texted, 0), clinical.reduce((t, x) => t + x.n, 0));
+  for (const a of ['cv', 'cl']) if (P.tables[a]) add('info', P.tables[a].n ? `Insurance data: ${P.tables[a].label}, ${P.tables[a].n.toLocaleString()} record(s), ${P.tables[a].patients.toLocaleString()} patient(s).` : `No ${P.tables[a].label} data: insurance and cost questions cannot be answered.`);
   if (textShare < 20) add('warn', `Only ${textShare}% of records carry narrative text, so V1 (text) will mostly be empty. This is typical for data fetched from an EHR API; rely on V2 / V4. Synthetic data includes narratives.`);
   else add('good', `${textShare}% of records have narrative text, so V1 can work.`);
   for (const t of [dx, ob, rx]) if (t.n && t.coded / t.n < 0.8) add('warn', `${pctOf(t.coded, t.n)}% of ${t.label} have a code; the rest are invisible to V2 / V4 (V3 / V5 can recover some through code enrichment).`);
@@ -885,7 +910,7 @@ async function runCheck(job, { catalog, runFn, profile, scope, modes }) {
     job.profile = profile; job.insights = dataInsights(profile);
     const work = [];
     job.rows = catalog.map(a => { const row = { id: a.id, title: a.title, category: a.category || '', needs: needsOf(a), modes: {} };
-      for (const m of MODES) { if (!hasMode(a, m) || NOT_READY.has(m)) row.modes[m] = { status: 'na' }; else if (modes.includes(m)) work.push([a, m, row]); else row.modes[m] = { status: 'skipped' }; }
+      for (const m of MODES) { if (!hasMode(a, m) || NOT_READY.has(m)) row.modes[m] = { status: 'na' }; else if (modes.includes(m)) work.push([a, m, row]); else row.modes[m] = { status: 'skipped' }; if (a.insurance && !INSURANCE_MODES.includes(m)) row.modes[m].reasons = [INSURANCE_NA]; }
       return row; });
     job.total = work.length; let i = 0;
     const worker = async () => {
@@ -3177,6 +3202,12 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
       al: `SELECT patient_id, substance, reaction, severity, json_content AS j FROM (${un('allergy', 'patient_id, substance, reaction, severity, json_content', `NULL::text AS patient_id, NULL::text AS substance, NULL::text AS reaction, NULL::text AS severity, NULL::jsonb AS json_content`)}) u WHERE ${inP}`,
       im: `SELECT patient_id, vaccine_code AS code, occurrence_date, json_content AS j FROM (${un('immunization', 'patient_id, vaccine_code, occurrence_date, json_content', `NULL::text AS patient_id, NULL::text AS vaccine_code, NULL::timestamp AS occurrence_date, NULL::jsonb AS json_content`)}) u WHERE ${inP}`
     };
+    // Insurance (I3): coded by construction, so never enriched. A batch without the table gives an empty view.
+    const cv = `SELECT patient_id, payer_type_code, payer_name, plan_name, status, period_start, period_end FROM (${un('coverage', 'patient_id, payer_type_code, payer_name, plan_name, status, period_start, period_end', `NULL::text AS patient_id, NULL::text AS payer_type_code, NULL::text AS payer_name, NULL::text AS plan_name, NULL::text AS status, NULL::date AS period_start, NULL::date AS period_end`)}) u WHERE ${inP}`;
+    // A bare Claim whose ExplanationOfBenefit arrived in another upload chunk was stored too: count the ExplanationOfBenefit only.
+    const clCols = 'patient_id, encounter_id, claim_type, status, outcome, service_start, billed_amount, allowed_amount, paid_amount, patient_amount';
+    const clParts = suffixes.filter(s => names.has(tbl('eob', s))).map(s => `SELECT ${clCols} FROM ${tbl('eob', s)} c WHERE c.fhir_resource_type <> 'Claim' OR NOT EXISTS (SELECT 1 FROM ${tbl('eob', s)} e WHERE e.patient_id = c.patient_id AND e.fhir_resource_type = 'ExplanationOfBenefit' AND regexp_replace(e.json_content #>> '{claim,reference}', '^(urn:uuid:|.*Claim/)', '') = substr(c.fhir_resource_id, 7))`);
+    const cl = `SELECT ${clCols} FROM (${clParts.length ? clParts.join(' UNION ALL ') : `SELECT NULL::text AS patient_id, NULL::text AS encounter_id, NULL::text AS claim_type, NULL::text AS status, NULL::text AS outcome, NULL::timestamp AS service_start, NULL::numeric AS billed_amount, NULL::numeric AS allowed_amount, NULL::numeric AS paid_amount, NULL::numeric AS patient_amount WHERE false`}) u WHERE ${inP}`;
     // The columns each domain keeps as they are (besides its code, and its code system where it has one).
     const keep = { dx: ['patient_id', 'onset_date'], ob: ['patient_id', 'value', 'unit', 'effective_date'], rx: ['patient_id', 'prescribed_date'], pr: ['patient_id', 'performed_date'], im: ['patient_id', 'occurrence_date'] };
     const hasSystem = { dx: true, ob: true };
@@ -3202,7 +3233,9 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
       ${cte('pr')},
       en AS (SELECT patient_id, encounter_type AS cls, start_date, end_date, json_content AS j FROM (${un('encounter', 'patient_id, encounter_type, start_date, end_date, json_content', `NULL::text AS patient_id, NULL::text AS encounter_type, NULL::timestamp AS start_date, NULL::timestamp AS end_date, NULL::jsonb AS json_content`)}) u WHERE ${inP}),
       ${cte('al')},
-      ${cte('im')}`;
+      ${cte('im')},
+      cv AS (${cv}),
+      cl AS (${cl})`;
     let asOf = validDate(opts.asOf);
     if (!asOf) {
       const r = await pool.query(`${withSql} SELECT GREATEST((SELECT max(effective_date) FROM ob), (SELECT max(start_date) FROM en), (SELECT max(onset_date) FROM dx), (SELECT max(prescribed_date) FROM rx), (SELECT max(performed_date) FROM pr))::date AS d`);
@@ -3263,7 +3296,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     if (!a) throw httpErr(404, `Unknown analytic '${id}'`);
     if (!MODES.includes(mode)) throw httpErr(400, `Mode '${mode}' is not supported (use ${MODES.join(', ')})`);
     if (NOT_READY.has(mode)) throw httpErr(400, badMode(mode));
-    if (!modesOf(a).includes(mode)) throw httpErr(400, `'${a.title}' has no ${mode.toUpperCase()} version`);
+    if (!modesOf(a).includes(mode)) throw httpErr(400, `'${a.title}' has no ${mode.toUpperCase()} version${a.insurance && !INSURANCE_MODES.includes(mode) ? ` (${INSURANCE_NA})` : ''}`);
     args = { ...args }; delete args.termList; // internal only (Step D.7d)
     // Enrichment applies only to V3 / V5 (default: DEFAULT_ENRICH); V1 / V2 / V4 never join it, whatever was sent. `enrich` comes beside the scope or in args.
     const enrichAsked = normalizeEnrich(scopeOpts.enrich !== undefined ? scopeOpts.enrich : args.enrich);
