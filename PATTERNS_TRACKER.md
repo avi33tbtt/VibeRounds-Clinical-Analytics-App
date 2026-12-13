@@ -47,7 +47,8 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [ ] | P8b | Create cohort from result | PHASE3-5 |
 | [ ] | P9, P10 | English to query | PHASE3-5 |
 | [ ] | P11-P14 | Save, compare, security, docs | PHASE3-5 |
+| [ ] | C1 | Chronic disease control: custom LOINC measure (value, unit, tracking) | PHASE-C-CONTROL |
 
 ## Detail files (`docs/tracker/`)
 
-LOG.md (history, newest first) | DESIGN.md (goal, existing code, query model) | PHASE0-1.md | PHASE-I-INSURANCE.md | PHASE2-BLOCKS.md | PHASE3-5.md | REFERENCE.md (order, tests, risks, P0a inventory)
+LOG.md (history, newest first) | DESIGN.md (goal, existing code, query model) | PHASE0-1.md | PHASE-I-INSURANCE.md | PHASE2-BLOCKS.md | PHASE3-5.md | PHASE-C-CONTROL.md | REFERENCE.md (order, tests, risks, P0a inventory)

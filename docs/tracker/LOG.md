@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 TASK ADDED: C1, custom LOINC measure for Chronic disease control (PHASE-C-CONTROL.md). No code changed.
+
 - 2026-12-13 I4 DONE. Eight analytics (category Insurance & cost, insurance: true, V2/V4; continuity and readmission V4 only) after readmission_drivers, each with a first 'data' section that says no coverage / claims data; groups under MIN_CELL_FLOOR (now exported by pathways.js) are cut; cl view gained payer_type_code; ended periods stored as 'cancelled' still count. Dashboard group + playbook, Capabilities text, README, about. Real Postgres 16, 400 synthetic patients: totals match raw SQL. Not: browser, LLM.
 - 2026-12-13 I3 DONE. Views cv / cl (V2, V4 only; `insurance: true` flags I4 analytics), readiness lists them. cl skips a Claim already covered by an EOB. I4: V2 refuses period_start / service_start, so date-free SQL there. test:insurance passes. Not: browser, LLM.
 - 2026-12-13 I2 DONE. synthetic-insurance.js + form. Off = same output as before. Every MedicationStatement is a fill; ICU child stays not billed; the Patient `payer` extension follows Coverage. 500 patients imported via the form on Postgres 16: 13,334 claims.
