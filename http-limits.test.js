@@ -28,7 +28,7 @@ test('finding 12: small limit for ordinary routes; large only on imports and sav
   await withApp({ JSON_MAX_BYTES: '10kb', IMPORT_MAX_BYTES: '200kb' }, async (post) => {
     for (const [m, p] of [['POST', '/api/cohorts'], ['PUT', '/api/cohorts/1'], ['POST', '/api/lab-ranges/import'], ['POST', '/api/analytics/custom/run'], ['GET', '/api/import-fhir'], ['PUT', '/api/import-fhir'], ['POST', '/api/sessions-evil'], ['POST', '/api/snomed/expand']])
       if (m !== 'GET') assert.strictEqual((await post(m, p, 50)).status, 413, `${m} ${p}`);
-    for (const [m, p] of [['POST', '/api/import-fhir'], ['POST', '/api/snomed/hierarchy/load']]) {
+    for (const [m, p] of [['POST', '/api/import-fhir'], ['POST', '/api/snomed/hierarchy/load'], ['POST', '/api/codedict/load']]) {
       assert.strictEqual((await post(m, p, 50)).status, 200, `${m} ${p} takes an import-sized body`);
       assert.strictEqual((await post(m, p, 300)).status, 413, `${m} ${p} still has a limit`);
     }

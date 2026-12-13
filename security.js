@@ -207,7 +207,7 @@ const ROUTE_PERMISSIONS = [
   ['POST', /^\/api\/patterns\/[^/]+\/(status|certainty)$/, 'patterns:review'],   // pattern review: reviewer or admin (kept for the reviewer role; reserved for saved queries, P11)
   ['*', /^\/api\/market(\/|$)/, 'market:admin'],                                   // S3.11b: listing, syncing, installing from the Marketplace: admin only (admin has '*')
   // S8.15g6b (security finding 11): imports and deletes of data need their own permissions, which `reviewer` does not hold.
-  ['POST', /^\/api\/(import-fhir|init-schema|ehr\/fetch|snomed\/hierarchy\/load)$/, 'data:import'],   // same four routes the import password gate covers in server.js
+  ['POST', /^\/api\/(import-fhir|init-schema|ehr\/fetch|snomed\/hierarchy\/load|codedict\/load|terminology\/(?:upload|load|cancel))$/, 'data:import'],   // same routes the import password gate covers in server.js
   ['DELETE', /^\/api\/(batches|batch-groups)\/[^/]+$/, 'data:delete']
 ];
 
@@ -496,7 +496,7 @@ module.exports.selftest = () => {
     assert.ok(can({ role: 'reviewer' }, 'app:access') && can({ role: 'reviewer' }, 'patterns:review') && !can({ role: 'reviewer' }, 'audit:read'));
     assert.strictEqual(requiredPermission('GET', '/api/audit'), 'audit:read');
     // S8.15g6b: imports and batch deletes need their own permission; a reviewer does not hold them, an admin does
-    for (const [m, p] of [['POST', '/api/import-fhir'], ['POST', '/api/init-schema'], ['POST', '/api/ehr/fetch'], ['POST', '/api/snomed/hierarchy/load']]) { assert.strictEqual(requiredPermission(m, p), 'data:import'); assert.ok(can({ role: 'admin' }, 'data:import') && !can({ role: 'reviewer' }, 'data:import')); }
+    for (const [m, p] of [['POST', '/api/import-fhir'], ['POST', '/api/init-schema'], ['POST', '/api/ehr/fetch'], ['POST', '/api/snomed/hierarchy/load'], ['POST', '/api/codedict/load'], ['POST', '/api/terminology/upload'], ['POST', '/api/terminology/load'], ['POST', '/api/terminology/cancel']]) { assert.strictEqual(requiredPermission(m, p), 'data:import'); assert.ok(can({ role: 'admin' }, 'data:import') && !can({ role: 'reviewer' }, 'data:import')); }
     for (const p of ['/api/batches/b1', '/api/batch-groups/base']) { assert.strictEqual(requiredPermission('DELETE', p), 'data:delete'); assert.ok(can({ role: 'admin' }, 'data:delete') && !can({ role: 'reviewer' }, 'data:delete')); }
     assert.strictEqual(requiredPermission('GET', '/api/batches'), 'app:access'); assert.strictEqual(requiredPermission('DELETE', '/api/cohorts/c1'), 'app:access');
     assert.strictEqual(requiredPermission('GET', '/api/market/items'), 'market:admin'); assert.strictEqual(requiredPermission('POST', '/api/market/install'), 'market:admin'); assert.ok(can({ role: 'admin' }, 'market:admin') && !can({ role: 'reviewer' }, 'market:admin'));   // S3.11b
@@ -671,6 +671,11 @@ const RULES = [
   ['POST',   /^\/api\/llm\/test$/, 'settings.llm_test', 'admin'],
   ['POST',   /^\/api\/synthetic\/generate$/, 'synthetic.generate', 'data'],
   ['POST',   /^\/api\/snomed\/hierarchy\/load$/, 'terminology.load', 'data'],
+  ['POST',   /^\/api\/codedict\/load$/, 'terminology.load', 'data'],
+  ['DELETE', /^\/api\/codedict$/, 'terminology.delete', 'data'],
+  ['POST',   /^\/api\/terminology\/upload$/, 'terminology.upload', 'data'],       // P2d: file name and size only (req.auditDetails); never file content
+  ['POST',   /^\/api\/terminology\/load$/, 'terminology.load', 'data'],           // file, type, system, size; counts are in table terminology_loads
+  ['POST',   /^\/api\/terminology\/cancel$/, 'terminology.cancel', 'data'],
   ['DELETE', /^\/api\/snomed\/hierarchy$/, 'terminology.delete', 'data'],
   ['POST',   /^\/api\/snomed\/dictionary\/build$/, 'terminology.dictionary_build', 'data'],
   ['POST',   /^\/api\/research\/run-step$/, 'research.step', 'analytics', { capture: 'research' }],  // one analytic of an AI study plan

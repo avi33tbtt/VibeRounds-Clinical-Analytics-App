@@ -61,7 +61,7 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Done when: a planted text-only diabetes record with an approved enrichment code is found in V3 under a parent code in descendants mode, and not in V2.
   - Test: `node knowledge.js --selftest` plus a case in `pattern-builder-check.js`. Check that the Analytics modal behaves the same for V1 / V2 / V4 (no change) .
 
-- [ ] **P2d. Real terminology files: a safe way to load them (owner answer: wanted)**
+- [x] **P2d. Real terminology files: a safe way to load them (owner answer: wanted)**
   - Files: `knowledge.js` (loaders), new `terminology-files.js` (routes, folder listing, upload, jobs), `http-limits.js`, `security.js` (audit and gate rows), `server.js`, `.gitignore`, `pattern-builder-ui.js` (panel from P2b).
   - Today: the loaders read a pasted file as JSON text (capped at 6mb because `/api/codedict/load` is not in `IMPORT_ROUTES`) or any file path on the server (`linesOf`, no folder check). Real releases are large (SNOMED relationships and RxNorm RXNCONSO are hundreds of MB), so this needs a proper path.
   - Do:

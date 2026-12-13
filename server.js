@@ -61,7 +61,7 @@ app.locals.importToken = IMPORT_TOKEN;
 const audit = require('./security').audit(app, () => pool);
 const auth = require('./security').auth(app, () => pool, { importToken: IMPORT_TOKEN, audit });
 audit.routes();
-const IMPORT_GATED = new Set(['/api/import-fhir', '/api/init-schema', '/api/ehr/fetch', '/api/snomed/hierarchy/load', '/api/codedict/load']);
+const IMPORT_GATED = new Set(['/api/import-fhir', '/api/init-schema', '/api/ehr/fetch', '/api/snomed/hierarchy/load', '/api/codedict/load', '/api/terminology/upload', '/api/terminology/load', '/api/terminology/cancel']);
 const sha = v => crypto.createHash('sha256').update(String(v)).digest();
 const sameSecret = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 const importFails = new Map();   // ip -> { n, until }: 10 wrong passwords locks that address for 5 minutes
@@ -1502,6 +1502,9 @@ require('./evidence').registerAi(app, pool);
 
 // SNOMED CT query builder (dictionary from the data, is-a hierarchy, SQL generator)
 require('./knowledge').snomedQuery(app, pool, { sanitizeBatchId });
+
+// P2d: real terminology files (folder listing, upload, background load jobs). Uses the loaders the query builder just registered.
+require('./terminology-files')(app, pool, { loaders: app.locals.terminologyLoaders });
 
 // Enrichment candidates (V3 / V5): real codes from the reference tables for strings that have no source code (read-only, strings in, codes out)
 require('./knowledge').enrichCandidates(app, pool);

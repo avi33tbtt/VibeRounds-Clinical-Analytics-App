@@ -316,6 +316,8 @@ Online terminology servers (the optional code suggestions in the SNOMED builder 
 | `HOST` | `127.0.0.1` (`0.0.0.0` when `RENDER` is set) | address to listen on |
 | `JSON_MAX_BYTES` | `6mb` | largest JSON body on an ordinary route |
 | `IMPORT_MAX_BYTES` | `512mb` | largest body on `/api/import-fhir` and `/api/snomed/hierarchy/load` |
+| `VR_TERMINOLOGY_DIR` | `./terminology-files` | Folder for real terminology files (SNOMED CT, ICD-10, LOINC, RxNorm). Loaders may only read files inside it. Not in git. |
+| `TERMINOLOGY_MAX_BYTES` | 2 GB | Largest file the Pattern Builder upload accepts. |
 
 No CORS headers are sent: the pages come from this app.
 

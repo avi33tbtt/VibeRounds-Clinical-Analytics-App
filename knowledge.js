@@ -375,6 +375,7 @@ const module = { exports: {} };
 const fs = require('fs');
 const readline = require('readline');
 const POPK = require('./population');
+const TF = require('./terminology-files');   // P2d: server paths for loaders must lie inside the terminology folder
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Domains: which table, which column holds the code, and where the display text sits in the stored FHIR JSON.
@@ -995,25 +996,28 @@ function register(app, pool, opts = {}) {
   }
 
   // ---- hierarchy loading -----------------------------------------------------------------------------------------
-  async function* linesOf(src) {
+  // Lines of a pasted text or of a file. A server path must resolve inside the terminology folder (terminology-files.js): the same
+  // fixed message for every refusal, so nothing is said about files elsewhere. .gz and zip members are read as streams.
+  // extra (from the background job, never from the request body): counts (progress object), signal (cancel), member (zip), resolved (path already checked).
+  async function* linesOf(src, extra = {}) {
+    const tick = n => { if (extra.counts) extra.counts.lines = n; if (extra.signal && extra.signal.aborted) throw Object.assign(httpError(499, 'Load cancelled.'), { cancelled: true }); };
+    let n = 0;
     if (src.path) {
-      const p = String(src.path);
-      let st; try { st = fs.statSync(p); } catch (e) { throw httpError(400, `File not found on the server: ${p}`); }
-      if (!st.isFile()) throw httpError(400, `Not a file: ${p}`);
-      const rl = readline.createInterface({ input: fs.createReadStream(p, { encoding: 'utf8' }), crlfDelay: Infinity });
-      for await (const l of rl) yield l;
+      const file = extra.resolved || TF.resolveInside(String(src.path));
+      for await (const l of TF.linesFromFile(file, { member: extra.member, signal: extra.signal })) { if (++n % 5000 === 0) tick(n); yield l; }
     } else {
-      for (const l of String(src.text || '').split(/\r?\n/)) yield l;
+      for (const l of String(src.text || '').split(/\r?\n/)) { if (++n % 5000 === 0) tick(n); yield l; }
     }
+    tick(n);
   }
   const bumpVersion = c => c.query('UPDATE snomed_hier_meta SET version = version + 1, updated_at = NOW() WHERE id = 1');
 
-  async function loadHierarchy(body) {
+  async function loadHierarchy(body, extra = {}) {
     const format = String(body.format || '');
     if (!['demo', 'csv', 'rf2-relationships', 'rf2-descriptions'].includes(format)) throw httpError(400, 'format must be demo, csv, rf2-relationships or rf2-descriptions.');
     if (format !== 'demo' && !body.text && !body.path) throw httpError(400, 'Provide a file or a server path.');
     const client = await pool.connect();
-    const counts = { links: 0, names: 0, skipped: 0 };
+    const counts = Object.assign(extra.counts || {}, { links: 0, names: 0, skipped: 0 });
     const source = format === 'demo' ? 'demo' : format === 'csv' ? 'csv' : 'rf2';
     try {
       await client.query('BEGIN');
@@ -1032,19 +1036,19 @@ function register(app, pool, opts = {}) {
         for (const [c, d] of Object.entries(DEMO_NAMES)) await name(c, d);
       } else if (format === 'csv') {
         let first = true;
-        for await (const line of linesOf(body)) {
+        for await (const line of linesOf(body, extra)) {
           if (!line.trim()) continue;
           const f = parseCsvLine(line);
           if (first) { first = false; if (/child|parent|source|destination/i.test(f[0] + f[1])) continue; }
           await edge(f[0], f[1]); await name(f[0], f[2]); await name(f[1], f[3]);
         }
       } else if (format === 'rf2-relationships') {
-        for await (const line of linesOf(body)) {            // id effectiveTime active moduleId sourceId destinationId group typeId ...
+        for await (const line of linesOf(body, extra)) {            // id effectiveTime active moduleId sourceId destinationId group typeId ...
           const f = line.split('\t'); if (f.length < 8 || f[0] === 'id') continue;
           if (f[2] === '1' && f[7] === '116680003') await edge(f[4], f[5]); else counts.skipped++;
         }
       } else {
-        for await (const line of linesOf(body)) {            // id effectiveTime active moduleId conceptId lang typeId term ...  (only the fully specified name)
+        for await (const line of linesOf(body, extra)) {            // id effectiveTime active moduleId conceptId lang typeId term ...  (only the fully specified name)
           const f = line.split('\t'); if (f.length < 8 || f[0] === 'id') continue;
           if (f[2] === '1' && f[6] === '900000000000003001') await name(f[4], f[7].replace(/\s+\([^()]*\)$/, '')); else counts.skipped++;
         }
@@ -1058,12 +1062,12 @@ function register(app, pool, opts = {}) {
   }
 
   // ---- code dictionary loading (ICD-10, LOINC, RxNorm, other) ----------------------------------------------------------
-  async function loadCodeDict(body) {
+  async function loadCodeDict(body, extra = {}) {
     const sys = String(body.sys || ''), format = String(body.format || '');
     if (!SYS_LABEL[sys]) throw httpError(400, 'Unknown code system.');
     if (!DICT_FORMATS[format] || !DICT_FORMATS[format].systems.includes(sys)) throw httpError(400, `The format "${format}" cannot be loaded for ${SYS_LABEL[sys] || sys}.`);
     if (!body.text && !body.path) throw httpError(400, 'Provide a file or a server path.');
-    const client = await pool.connect(), counts = { codes: 0, links: 0, skipped: 0 }, ctx = {}, source = format;
+    const client = await pool.connect(), counts = Object.assign(extra.counts || {}, { codes: 0, links: 0, skipped: 0 }), ctx = {}, source = format;
     try {
       await client.query('BEGIN');
       if (body.replace) {
@@ -1076,11 +1080,11 @@ function register(app, pool, opts = {}) {
           ON CONFLICT (sys, code) DO UPDATE SET display = EXCLUDED.display, rank = EXCLUDED.rank, source = EXCLUDED.source, loaded_at = NOW() WHERE EXCLUDED.rank <= code_dict.rank`, [nc, nd, nr, sys, source]); nc = []; nd = []; nr = []; };
       const flushEdges = async () => { if (!ec.length) return;
         await client.query(`INSERT INTO code_dict_isa (sys, child_code, parent_code) SELECT $3, c, p FROM unnest($1::text[], $2::text[]) t(c, p) ON CONFLICT DO NOTHING`, [ec, ep, sys]); ec = []; ep = []; };
-      for await (const line of linesOf(body)) {
+      for await (const line of linesOf(body, extra)) {
         const x = parseDictRow(format, line, ctx);
         if (!x) { counts.skipped++; continue; }
         if (x.child) { ec.push(x.child); ep.push(x.parent); counts.links++; if (ec.length >= 5000) await flushEdges(); continue; }
-        nc.push(x.code); nd.push(x.display); nr.push(x.rank || 0); counts.codes++;
+        nc.push(x.code); nd.push(x.display); nr.push(x.rank || 0); counts.codes++; if (extra.counts) extra.counts.names = counts.codes;
         if (x.parent) { ec.push(x.code); ep.push(x.parent); counts.links++; }
         if (nc.length >= 5000) { await flushNames(); await flushEdges(); }
       }
@@ -1117,6 +1121,7 @@ function register(app, pool, opts = {}) {
     return {};
   }
 
+  if (app.locals) app.locals.terminologyLoaders = { ensure, loadHierarchy, loadCodeDict };   // used by terminology-files.js (background jobs)
   app.get('/api/snomed/status', wrap(() => status()));
   app.post('/api/snomed/dictionary/build', wrap(req => buildDictionary(req.body || {})));
   app.get('/api/snomed/search', wrap(req => search(req.query || {})));

@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: P2c (see LOG)
-- Next task: P2d
+- Last task delivered: P2d (see LOG)
+- Next task: P3
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -21,7 +21,7 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 - ICD-10 is **WHO ICD-10** (not ICD-10-CM). Load it through the generic CSV format (`code,name,parent`); the NLM online server only knows ICD-10-CM, so it does not apply to ICD-10 lookups here. Block catalog and ICD-10-CM loader notes must say so.
 - Synthetic insurance: **US-like payer scheme, USD** (medicare, medicaid, commercial, self_pay, other_public). Keep it changeable.
-- `yauzl`: only if truly needed. Default: avoid it; use system `unzip` or `.gz` streaming, and ask the person to unzip on the server if neither works. Decide in P2d and log it.
+- `yauzl`: only if truly needed. Default: avoid it; use system `unzip` or `.gz` streaming, and ask the person to unzip on the server if neither works. Decided in P2d: system `unzip`, no `yauzl` (see LOG).
 - **Create cohort**: the new cohort becomes **active at once** (what `POST /api/cohorts` does today); the button says so.
 - Older defaults still in force: real terminology files wanted (P2d); LOINC grouping and cross-walk wanted (P5d, P5e); same online test servers as the query builder with the on/off switch (default off) plus server master switch; English box uses the tab's mode.
 - P0b choices (owner did not answer, safe defaults): keep `vibe-rounds-project-patterns-approach.html` as design history; keep the `reviewer` role and `patterns:review` permission; write `drop-pattern-tables.sql` but never run it; old tables are NOT dropped.
@@ -38,7 +38,7 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [x] | P2 | Build / refresh dictionary | PHASE0-1 |
 | [x] | P2b | Terminology setup panel | PHASE0-1 |
 | [x] | P2c | Enrichment codes in dictionary | PHASE0-1 |
-| [ ] | P2d | Safe real terminology file loader | PHASE0-1 |
+| [x] | P2d | Safe real terminology file loader | PHASE0-1 |
 | [ ] | P3 | Modes V1-V5 with enrichment | PHASE0-1 |
 | [ ] | I0-I6 | Insurance and cost data end to end | PHASE-I-INSURANCE |
 | [ ] | P4a, P4b | Data discovery, block catalog | PHASE2-BLOCKS |

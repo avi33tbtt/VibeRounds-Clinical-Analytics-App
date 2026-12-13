@@ -2099,7 +2099,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
 // Import password lock: POSTs that write data to the database need the import password. It is asked once per browser tab
 // (kept in sessionStorage, never in the page or the server logs) and sent in the X-Import-Password header.
 (function () {
-    const GATED = ['/api/import-fhir', '/api/init-schema', '/api/ehr/fetch', '/api/snomed/hierarchy/load', '/api/codedict/load'];
+    const GATED = ['/api/import-fhir', '/api/init-schema', '/api/ehr/fetch', '/api/snomed/hierarchy/load', '/api/codedict/load', '/api/terminology/upload', '/api/terminology/load', '/api/terminology/cancel'];
     const KEY = 'vrImportPw', realFetch = window.fetch.bind(window);
     const gated = (url, opts) => { try { return String((opts && opts.method) || 'GET').toUpperCase() === 'POST' && GATED.includes(new URL(typeof url === 'string' ? url : url.url, location.href).pathname); } catch (e) { return false; } };
     const get = () => { try { return sessionStorage.getItem(KEY) || ''; } catch (e) { return ''; } };
