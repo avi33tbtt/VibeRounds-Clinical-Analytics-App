@@ -25,6 +25,7 @@
     "test:market-copy": "node --test market-copy.test.js",
     "test:specs": "node --test spec-check.test.js spec-count.test.js",
     "test:spec-cohort": "node --test spec-cohort.test.js",
+    "test:picker": "node --test code-picker-ui.test.js",
     "test:cohort-specs": "node --test cohort-specs-routes.test.js cohort-specs-ui.test.js"
   },
   "engines": {

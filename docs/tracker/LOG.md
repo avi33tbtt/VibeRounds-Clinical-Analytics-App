@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 P5a STAGE 1. code-picker-ui.js: VRCodePicker.mount (systems, debounced search, hits with roll-up and hierarchy badges, chips, match type off with reason when no hierarchy, status, lab value and unit, expansion). 6 jsdom tests (npm run test:picker; skipped without jsdom). Modal NOT switched yet (no browser). npm test: market pack checksum test already failed before.
+
 - 2026-12-13 P4b DONE. pattern-blocks.js: 19 blocks (all P4b rows) with view, systems, hierarchy (SNOMED only), modes, needs, bounded params; validateCatalog, describeCatalog(facts) resolves availability from counted rows. Discharge uses plain HL7 text codes. Selftest in npm test. Not: UI, DB.
 
 - 2026-12-13 P4a DONE. Read-only discovery of Encounter data (importer, synthetic, fixtures). Available: class, period, death. Derivable: readmission, ICU (ACUTE child). Needs inpatient option or real feed: disposition, coded reason. Needs data: serviceType, Location. P4b table has a verdict per block. Not: DB queried.

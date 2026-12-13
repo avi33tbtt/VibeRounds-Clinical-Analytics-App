@@ -1,5 +1,9 @@
 # Changes
 
+## 2026-12-13: shared code picker, stage 1 (P5a)
+
+- New `code-picker-ui.js` (served at `/code-picker-ui.js`) and `code-picker-ui.test.js`. The Build Code Query modal is unchanged; it still uses its own copy until stage 2.
+
 ## 2026-12-13: block catalog (P4b)
 
 - New `pattern-blocks.js`: pure catalog of 19 pattern blocks with a validator and `describeCatalog(facts)`; `node pattern-blocks.js --selftest` is part of `npm test`. No UI or route yet.
