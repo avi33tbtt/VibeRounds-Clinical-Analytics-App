@@ -1,0 +1,75 @@
+# Phases 3 to 5: logic, run, English to query, polish
+
+Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
+
+
+### Phase 3: Logic and query
+
+- [ ] **P6. Logic blocks and the query model**
+  - Files: `pattern-query.js` (validator, normalizer), UI canvas.
+  - Do: implement the model in 3.2: AND, OR, NOT groups (drag blocks into groups, or a nested indented list on small screens), comparison editors per block, count (at least N), time relation block (within N days of, before, after) with anchor picker. Enforce depth and node limits and the mode rules (no time relation in V1/V2/V3; no date-less domain in a time relation). Undo / clear.
+  - Done when: invalid trees are rejected with a message that names the node; the validator selftest covers each rule.
+  - Test: `node pattern-query.js --selftest`.
+
+- [ ] **P7. Create query (compile and show SQL)**
+  - Do: `POST /api/pbuilder/compile { model }` returns `{ sql, params (display only), explain }`. `explain` is a plain English paragraph generated from the model by fixed templates (no LLM), for example "Patients with type 2 diabetes (SNOMED 44054006 and its 38 descendants) who have no metformin fill and whose last HbA1c is at least 8.0%". The tab has a **Create query** button; the SQL is shown read-only in a collapsible box with a copy button. Add a **Plan check** (reuse the Readiness idea): warn when a chosen domain has few coded records in this mode.
+  - Done when: the compiled SQL for each block type runs on PGlite and returns the planted patients.
+  - Test: `pattern-query.js --selftest` (golden SQL strings) and `pattern-builder-check.js` (planted patients: A has dx and drug, B has dx only, C has neither).
+
+- [ ] **P7b. Second compile target: cohort criteria**
+  - Why: a cohort is only a WHERE expression on the `fhir_*` tables (see gap 5), so a query meant to become a cohort must compile to that form and not to the `dx` / `ob` views.
+  - Files: `pattern-query.js` (`compile(model, { target: 'criteria' })`), tests.
+  - Do: compile the same model into one boolean expression for the cohort's patient table: each block becomes `EXISTS (SELECT 1 FROM fhir_diagnosis d WHERE d.patient_id = fhir_patient.patient_id AND d.code IN (...))` with the same code lists the run uses (hierarchy expansion done **now** and written as literal lists, so the cohort does not depend on the hierarchy tables); AND, OR, NOT map to AND, OR, NOT; counts use `(SELECT count(*) ...) >= N`; time relations and windows use the date columns; coverage and claims use `fhir_coverage` and `fhir_eob`. Rules the criteria guard enforces and the compiler must respect: at most 20000 characters (when a code list is too long, shorten it: ICD-10 code families as `code LIKE 'E11%'`, collapse a SNOMED list to its top concepts only if the result is identical on the data, otherwise stop with a message that names the block), no comments, no `;`, none of the forbidden words (`security.js` `FORBIDDEN`), only plain tables named `fhir_<type>` so the per-batch suffix swap works (`TABLE_REF` after I1).
+  - Modes: V1 (text match), V2 and V4 compile fully. **V3 and V5**: the enrichment join is not available to a cohort expression by default; decide in this task, with a test, whether the approved `code_enrichment` text keys can be expressed in plain SQL inside `EXISTS` (the criteria guard does not forbid the table). If yes, V3 and V5 compile; if no, V3 and V5 cohorts are created as a **snapshot** (patient id list, small cohorts only, because of the 20000 character limit) and are labelled "snapshot, does not update", or the button is disabled with the reason. Log the decision.
+  - Done when: for planted data, `count(run on views)` equals `count(patients matched by the criteria on the tables)` for V1, V2 and V4, for every block type including the insurance blocks and NOT groups.
+  - Test: `pattern-query.js --selftest` (golden criteria strings, guard accepts them via `sqlGuard.prepareCriteria`) and `pattern-builder-check.js` (counts equal).
+
+- [ ] **P8. Run**
+  - Do: `POST /api/pbuilder/run { model }` compiles, runs on the read-only pool restricted to the active cohort (`resolveScope`), with timeout and row cap, small-cell hiding, and returns: total patients, percent of cohort, a table of patient ids (paged), per-block counts (how many patients each block alone matched, so the person sees where patients drop out, a simple funnel), and the SQL used. Link each patient id to the patient explorer (existing). Show elapsed time and which mode and enrich domains were used. Re-check the active cohort at run time and refuse with a clear message if it changed since the query was created.
+  - Done when: AND, OR and NOT results match hand-computed sets on the planted data; V3/V5 results change as expected when an enrichment row is approved.
+  - Test: `pattern-builder-check.js`; add `npm run check:pbuilder`.
+
+### Phase 4: English to query
+
+- [ ] **P8b. Create cohort from the result (owner request)**
+  - Files: `pattern-builder.js`, `pattern-builder-ui.js`, `server.js` (one column), tests.
+  - Do: after a run, a **Create cohort** button with: name, description (pre-filled with the plain English explanation from P7), scope choice **Narrow the selected cohort** (default: new criteria = selected cohort criteria AND pattern criteria, same population) or **Whole population** (pattern criteria only, same population), and a preview line "N patients (same as the run)". The route `POST /api/pbuilder/cohort { model, name, description, scope }` recompiles with `target: 'criteria'` (never trusts SQL from the browser), checks it with `sqlGuard.prepareCriteria`, refuses when the count differs from a fresh run, then calls the same code path as `POST /api/cohorts` (so the cohort binds to the population, takes the cohort lock and passes `assertCriteria`). Warn before saving that the new cohort **becomes the active cohort** (that is what `POST /api/cohorts` does today) and offer "keep the current one active" as an option if the route is extended. Store where it came from: `ALTER TABLE cohorts ADD COLUMN IF NOT EXISTS source_query JSONB` (added at startup the way `population_scope` is) holding the model JSON, mode and enrich list, so the Cohorts list can show "Created from Pattern Builder" and a button **Open in Pattern Builder** that loads the model back.
+  - Behaviours to state in the UI: a cohort is live (patients are matched again whenever it is used) except a V3 / V5 snapshot; the mode used when creating does not follow the Analytics tab mode (the cohort is just a patient set); deleting the source population orphans it like any other cohort.
+  - Done when: the new cohort shows in Cohorts, activating it gives the same patient count in the Analytics tab and in the patient explorer, `GET /api/cohorts/:id/specs` works, and Open in Pattern Builder restores the same blocks.
+  - Test: `pattern-builder-check.js` end to end (run, create, resolve through `resolveScope`, counts equal), `node --test cohort-specs-routes.test.js`.
+
+- [ ] **P9. English to query model (LLM)**
+  - Files: `pattern-builder.js`, `pattern-query.js` (schema), maybe a small `pattern-llm.js`.
+  - Do: `POST /api/pbuilder/ask { question, mode, enrich }`:
+    1. Clean the question (length and character limits, same helper as `cleanQuestion`).
+    2. Look up candidate codes for terms in the question in the built dictionary (server side), and pass **only** code and display to the model.
+    3. Call `askModel` with `getConfig` (key never leaves the server) with a prompt containing the block catalog, the query-model schema, the mode rules, and the candidate codes. Ask for JSON only.
+    4. Parse, validate with the P6 validator, drop unknown codes and report them, one repair attempt on failure.
+    5. Return `{ model, notes: ["Used SNOMED 44054006 for 'type 2 diabetes'", ...], unmatched: [...], explain }`. The UI loads it into the builder and does **not** run it.
+  - Done when: with a mocked model reply, the route returns a valid model, and rejects replies with unknown block ids, unsafe fields, or too many nodes; with no key saved it gives the same "save a key in AI settings" message as the other tabs.
+  - Test: `node pattern-builder.js --selftest` (mock `fetchImpl`, as `analytics.js` does).
+
+- [ ] **P10. English box in the tab**
+  - Do: text box "Describe the patients you want" with example chips (for example "Diabetic patients with HbA1c over 8 who were readmitted within 30 days", "Heart failure on an ACE inhibitor but no beta blocker"), button **Build from English**, a notes panel showing which codes were chosen and which terms were not matched, and an editable result on the canvas. Optional secondary button "Show SQL the model would write" is out of scope unless asked.
+  - Done when: an English sentence produces blocks the person can change, Run works, and **Create cohort** (P8b) works on that result.
+  - Test: UI smoke through `pattern-builder-check.js` HTML hooks, plus manual.
+
+### Phase 5: Polish
+
+- [ ] **P11. Save, load and export queries**
+  - Do: new table `pattern_queries` (id, name, model JSON, mode, enrich, cohort id, created by, created at) created lazily (`CREATE TABLE IF NOT EXISTS`), routes to list, save, load, delete; export and import as JSON (re-validated on import). Show "cohort changed since saved" on load.
+  - Test: `pattern-builder-check.js`.
+
+- [ ] **P12. Compare modes**
+  - Do: "Run in V2 and V3" or "V4 and V5" buttons that show the two counts side by side and the difference ("enrichment added N patients"), like the compare buttons on the Analytics tab.
+  - Test: planted enrichment rows.
+
+- [ ] **P13. Security, audit, limits**
+  - Do: audit actions `pbuilder.compile`, `pbuilder.run`, `pbuilder.ask` in `security.js` (details: counts and ids only, never the question text or patient rows); permissions as `app:access`; body size limits in `http-limits.js` for `/api/pbuilder/ask`; confirm the read-only lock still applies. Add selftest rows to `security.js`.
+  - Test: `node security.js --selftest`.
+
+- [ ] **P14. Docs and cleanup**
+  - Do: README section "Pattern Builder", ARCHITECTURE and about page text, CHANGES entry, add `npm run check:pbuilder` and the new selftests to the `test` script, update this tracker's snapshot.
+  - Test: `npm test`.
+
+---
