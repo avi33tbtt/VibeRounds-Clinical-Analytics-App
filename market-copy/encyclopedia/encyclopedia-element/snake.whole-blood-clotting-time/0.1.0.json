@@ -1,0 +1,33 @@
+{
+  "format": "vibe-encyclopedia-element/1",
+  "type": "encyclopedia-element",
+  "id": "snake.whole-blood-clotting-time",
+  "version": "0.1.0",
+  "name": "Whole blood clotting time",
+  "definition": "The recorded time in minutes for a bedside whole blood sample to clot (the 20-minute whole blood clotting test). A recorded number only; it is not interpreted here. Synthetic, not reviewed.",
+  "kind": "observation",
+  "status": "draft",
+  "value": {
+    "valueType": "quantity",
+    "unit": "min",
+    "plausibleRange": {
+      "low": 0,
+      "high": 120
+    }
+  },
+  "anchor": {
+    "fhirResource": "Observation",
+    "fhirPath": "Observation.valueQuantity",
+    "codes": [
+      {
+        "system": "http://loinc.org",
+        "code": "3184-9",
+        "version": "demo-1"
+      }
+    ]
+  },
+  "governance": {
+    "provenance": "Authored by S12.13b, synthetic, not reviewed. Code written from memory and not checked against a LOINC release (S0.10). Descriptive only: no treatment, product or dose.",
+    "license": "Code reference only; no terminology content copied."
+  }
+}

@@ -2,7 +2,7 @@
   "format": "market-copy-provenance/1",
   "note": "Byte-identical copies, never edited here. A change is made in the Marketplace and copied again (node market-copy-sync.js <clone>). Draft and synthetic content; codes are demo codes, not checked against a release (S0.10).",
   "source": "https://github.com/avi33tbtt/Vibe-Rounds---Marketplace",
-  "commit": "39c4fe3",
+  "commit": "e3473b5",
   "files": [
     {
       "upstream": "scripts/analytics-spec-reader.js",
@@ -175,6 +175,16 @@
       "sha256": "dfda2415434bbb738615cc4f97e4142d16caca15d88f5a96f56999bc37fadfec"
     },
     {
+      "upstream": "encyclopedia/encyclopedia-element/snake.bite/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/snake.bite/0.1.0.json",
+      "sha256": "6e05c3829fd5906478bf4b19630a0374250c4cd9e67dee449aa350a0e3821b2e"
+    },
+    {
+      "upstream": "encyclopedia/encyclopedia-element/snake.whole-blood-clotting-time/0.1.0.json",
+      "local": "market-copy/encyclopedia/encyclopedia-element/snake.whole-blood-clotting-time/0.1.0.json",
+      "sha256": "3710c99518680329af751b65a06ddfb6f150ea844151ca498c900ad457c25abc"
+    },
+    {
       "upstream": "encyclopedia/analytics-spec/dm.hba1c-recency/0.1.0.json",
       "local": "market-copy/encyclopedia/analytics-spec/dm.hba1c-recency/0.1.0.json",
       "sha256": "858676f49e9dee7cfa908218a3775cebf6bafdc2796d66825e9fa34b1ab5e21b"
@@ -182,7 +192,7 @@
     {
       "upstream": "shared/dm2-htn.rules.json",
       "local": "market-copy/shared/dm2-htn.rules.json",
-      "sha256": "73ef1c1fb70521fea34e0d69dc2cbbd8e1ab426ccce13cbcbf32f2f5dfb5637a"
+      "sha256": "8dfab341621d5184a4659030bfc47ce06c2a8de6791591d8d3601d388bb7b8d5"
     }
   ]
 }
