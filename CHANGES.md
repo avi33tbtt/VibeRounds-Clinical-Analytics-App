@@ -1,5 +1,9 @@
 # Changes
 
+## 2026-12-13: block catalog (P4b)
+
+- New `pattern-blocks.js`: pure catalog of 19 pattern blocks with a validator and `describeCatalog(facts)`; `node pattern-blocks.js --selftest` is part of `npm test`. No UI or route yet.
+
 ## 2026-12-13: hospital data discovery (P4a)
 
 - Docs only. `docs/tracker/PHASE2-BLOCKS.md` now records which Encounter elements exist (class, period, status, reasonCode, disposition, serviceType, Location, ICU) and an availability verdict for every planned block. No code changed.

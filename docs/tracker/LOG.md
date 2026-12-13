@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 P4b DONE. pattern-blocks.js: 19 blocks (all P4b rows) with view, systems, hierarchy (SNOMED only), modes, needs, bounded params; validateCatalog, describeCatalog(facts) resolves availability from counted rows. Discharge uses plain HL7 text codes. Selftest in npm test. Not: UI, DB.
+
 - 2026-12-13 P4a DONE. Read-only discovery of Encounter data (importer, synthetic, fixtures). Available: class, period, death. Derivable: readmission, ICU (ACUTE child). Needs inpatient option or real feed: disposition, coded reason. Needs data: serviceType, Location. P4b table has a verdict per block. Not: DB queried.
 
 - 2026-12-13 U1 DONE. pickCondition(): data-driven conditions + typed `dxcodes` in 8 analytics; no silent diabetes fallback. treatment_patterns / medication_sequence keep the map dropdown for drugs, codes only replace diagnoses (U2). comorbidity condition now V4/V5 only (V2 ignored it). 32 built-in results unchanged on Postgres. Not: browser.

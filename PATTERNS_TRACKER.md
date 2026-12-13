@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: P4a (see LOG)
-- Next task: P4b, U2 or U3
+- Last task delivered: P4b (see LOG)
+- Next task: P5a, U2 or U3
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -42,7 +42,7 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [x] | P3 | Modes V1-V5 with enrichment | PHASE0-1 |
 | [x] | I0-I6 | Insurance and cost data end to end | PHASE-I-INSURANCE |
 | [x] | P4a | Data discovery for hospital measures | PHASE2-BLOCKS |
-| [ ] | P4b | Block catalog (`pattern-blocks.js`) | PHASE2-BLOCKS |
+| [x] | P4b | Block catalog (`pattern-blocks.js`) | PHASE2-BLOCKS |
 | [ ] | P5a-P5e | Code picker, labs, LOINC groups, cross-walk | PHASE2-BLOCKS |
 | [ ] | P6, P7, P7b, P8 | Query model, compile, criteria target, run | PHASE3-5 |
 | [ ] | P8b | Create cohort from result | PHASE3-5 |

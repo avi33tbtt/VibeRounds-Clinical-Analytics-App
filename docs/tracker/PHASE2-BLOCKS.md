@@ -25,7 +25,7 @@
   - Rule for "inpatient option": synthetic data made without it has no disposition, admit source, coded reason or ICU stays, so those blocks must show "needs data" (count the rows first, as the trajectory scope section does).
   - Real EMR feeds: any of these fields may exist or not. Every `needs` value must be checked against the cohort at build time, not assumed from this table.
 
-- [ ] **P4b. Block catalog (`pattern-blocks.js`)**
+- [x] **P4b. Block catalog (`pattern-blocks.js`)**
   - Do: pure data and validators, no DB. Blocks (first cut; trim after P4a):
 
 | Group | Block | FHIR element | View | Terminology | Params | Availability (P4a) |
