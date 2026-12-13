@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-13: your own vaccine in Vaccination coverage (U4)
+
+- Vaccination coverage has a "Custom vaccine (by code)" choice (V2 to V5): pick a vaccine found in the data (CVX code) or type code(s) (at most 50), then set eligible sex, minimum and maximum age (whole years) and an optional condition.
+- A check section counts the records with your code(s); an unknown code says "No results for this code" and never falls back to another vaccine. Groups under the minimum cell size are not shown. The COVID-19 series stays with the built-in vaccine only.
+- The three built-in vaccines and their numbers are unchanged. Check: `npm run check:vaccine` (needs `npm install --no-save @electric-sql/pglite`). Not tested in a browser or on a real Postgres. Demo values, not clinical advice.
+
 ## 2026-12-13: your own measure in Guideline adherence (U3)
 
 - Guideline adherence can add one measure of your own (LOINC test, unit, goal, optional poor threshold, optional condition) under the three built-in ones, whose numbers are unchanged. New `guideline-custom-sql-check.js` (`npm run check:guideline`, PGlite).

@@ -1886,14 +1886,46 @@ module.exports = function extend(k) {
   // The codes that count as a vaccine: its CVX code and its draft SNOMED CT codes (S3.06b3: unverified placeholders, see knowledge.js).
   const vaxCodes = (a, q) => Object.entries(T.IMMUNIZATIONS).filter(([key]) => !Object.hasOwn(T.IMMUNIZATIONS, a.vaccine) || key === a.vaccine)
     .flatMap(([key, d]) => [d.code, ...(d.snomedDraft || [])].map(code => `(${q.add(key, 'text')}, ${q.add(code, 'text')})`)).join(', ');
+  // U4: \"Custom vaccine\": your own CVX (or other immunization) code(s), who is eligible (sex, age, condition). The built-in vaccines are untouched.
+  // Only server-defined strings reach the SQL; the name, codes, sex, ages and condition go through q.add(). Groups under the minimum cell size are left out.
+  const VAX_MODES = ['v2', 'v3', 'v4', 'v5'];   // no V1: a code needs coded data
+  const vOnly = { modes: VAX_MODES, showWhen: { vaccine: 'custom' } };
+  const vaxCustomParams = [
+    { name: 'vname', label: 'Name of the vaccine', type: 'text', ...vOnly },
+    { name: 'vxitem', label: 'Vaccine in the data (CVX code)', type: 'select', fromData: 'vax', ...vOnly },
+    { name: 'vxcodes', label: 'or typed code(s), comma separated', type: 'text', ...vOnly },
+    { name: 'vsex', label: 'Eligible sex', type: 'select', default: '', options: [{ value: '', label: 'Any' }, { value: 'female', label: 'Female' }, { value: 'male', label: 'Male' }], ...vOnly },
+    { name: 'vminAge', label: 'Minimum age (years)', type: 'number', default: 0, ...vOnly },
+    { name: 'vmaxAge', label: 'Maximum age (years)', type: 'number', default: 120, ...vOnly },
+    { name: 'vcondition', label: 'Only patients with condition', type: 'select', fromData: 'dx', ...vOnly }
+  ];
+  const vaxPlan = a => {
+    const typed = parseCodeList(a.vxcodes, 'vaccine'), codes = typed.length ? typed : parseCodeList(a.vxitem, 'vaccine');
+    if (!codes.length) throw bad400('Choose the vaccine from the list, or type its code(s)');
+    const sex = blank(a.vsex) ? null : String(a.vsex);
+    if (sex && sex !== 'female' && sex !== 'male') throw bad400('Sex must be female, male or any');
+    const age = (v, d) => { const n = blank(v) ? d : Number(v); if (!Number.isInteger(n) || n < 0 || n > 120) throw bad400('Age must be a whole number from 0 to 120'); return n; };
+    const minAge = age(a.vminAge, 0), maxAge = age(a.vmaxAge, 120);
+    if (minAge > maxAge) throw bad400('Minimum age must not be above maximum age');
+    const cond = blank(a.vcondition) ? null : String(a.vcondition);
+    if (cond && (cond.length > 100 || /[\u0000-\u001f\u007f]/.test(cond))) throw bad400('Condition must be a short text value');
+    const name = String(a.vname || '').replace(/[\u0000-\u001f\u007f<>\"'`&]/g, '').trim().slice(0, 80) || `Vaccine ${codes.join(', ')}`;
+    return { codes, sex, minAge, maxAge, name, condition: cond && (Object.hasOwn(T.CONDITIONS, cond) ? T.CONDITIONS[cond].code : cond) };
+  };
+  const vaxCheck = (c, m) => S('check', 'Immunization records with the chosen code(s)', q => `${c.with}
+    SELECT count(*)::int AS records, count(DISTINCT patient_id)::int AS patients_with_record, CASE WHEN count(*) = 0 THEN 'No results for this code' ELSE '' END AS note
+    FROM im WHERE code = ANY(${q.add(m.codes, 'text[]')})`);
   // Shared frame: pp = one row per patient with age and group; vx = vaccines; vc = codes per vaccine; cnt = doses per patient and vaccine (optionally date-limited).
   const vaxFrame = (a, c, q, doseWhere) => {
     const by = Object.hasOwn(VAX_GROUP, a.by) ? a.by : 'none';
-    return { by, sql: `${c.with},
+    const m = a.vaccine === 'custom' ? vaxPlan(a) : null;
+    const keep = m ? ` WHERE floor(age) BETWEEN ${q.add(m.minAge, 'int')} AND ${q.add(m.maxAge, 'int')}${m.sex ? ` AND gender = ${q.add(m.sex, 'text')}` : ''}${m.condition ? ` AND patient_id IN (SELECT patient_id FROM dx WHERE code = ${q.add(m.condition, 'text')})` : ''}` : '';
+    const nm = m ? q.add(m.name, 'text') : '';
+    return { by, custom: !!m, sql: `${c.with},
       pa AS (SELECT p.*, ((SELECT d FROM ref) - p.birth_date) / 365.25 AS age FROM p),
-      pp AS (SELECT patient_id, age, ${VAX_GROUP[by]} AS grp FROM pa),
-      vx(vaccine, code, min_age) AS (VALUES ${vaxList(a, q)}),
-      vc(vaccine, code) AS (VALUES ${vaxCodes(a, q)}),
+      pp AS (SELECT patient_id, age, ${VAX_GROUP[by]} AS grp FROM pa${keep}),
+      vx(vaccine, code, min_age) AS (VALUES ${m ? `(${nm}, ${q.add(m.codes[0], 'text')}, 0::numeric)` : vaxList(a, q)}),
+      vc(vaccine, code) AS (${m ? `SELECT ${nm}, unnest(${q.add(m.codes, 'text[]')})` : `VALUES ${vaxCodes(a, q)}`}),
       cnt AS (SELECT im.patient_id, vc.vaccine, count(*)::int AS doses FROM im JOIN vc ON vc.code = im.code ${doseWhere} GROUP BY 1, 2),
       e AS (SELECT vx.vaccine, pp.grp, pp.age, COALESCE(cnt.doses, 0) AS doses
             FROM vx JOIN pp ON pp.age >= vx.min_age LEFT JOIN cnt ON cnt.patient_id = pp.patient_id AND cnt.vaccine = vx.vaccine)` };
@@ -1905,22 +1937,24 @@ module.exports = function extend(k) {
         ${pct('count(*) FILTER (WHERE doses > 0)', 'count(*)')} AS coverage_pct,
         round(avg(doses) FILTER (WHERE doses > 0), 1)::float8 AS avg_doses_if_vaccinated,
         CASE WHEN count(*) < 30 THEN 'small group - unstable' END AS note
-      FROM e GROUP BY vaccine, grp ORDER BY vaccine, ${f.by === 'age' ? 'min(age)' : 'grp'}`;
+      FROM e GROUP BY vaccine, grp${f.custom ? ` HAVING count(*) >= ${U2_MIN()}` : ''} ORDER BY vaccine, ${f.by === 'age' ? 'min(age)' : 'grp'}`;
   };
   const vaxParams = [
-    { name: 'vaccine', label: 'Vaccine', type: 'select', default: 'all', options: [{ value: 'all', label: 'All vaccines' }, ...Object.entries(T.IMMUNIZATIONS).map(([key, d]) => ({ value: key, label: d.terms[0] }))] },
+    { name: 'vaccine', label: 'Vaccine', type: 'select', default: 'all', options: [{ value: 'all', label: 'All vaccines' }, ...Object.entries(T.IMMUNIZATIONS).map(([key, d]) => ({ value: key, label: d.terms[0] })), { value: 'custom', label: 'Custom vaccine (by code)' }] },
     { name: 'by', label: 'Group by', type: 'select', default: 'none', options: [{ value: 'none', label: 'No grouping' }, { value: 'age', label: 'Age band' }, { value: 'gender', label: 'Gender' }, { value: 'payer', label: 'Payer' }, { value: 'income', label: 'Income band' }] },
-    { name: 'months', label: 'Recent window (months)', type: 'number', default: 12, modes: ['v4', 'v5'] }
+    { name: 'months', label: 'Recent window (months)', type: 'number', default: 12, modes: ['v4', 'v5'] },
+    ...vaxCustomParams
   ];
 
   def({
     id: 'vaccination_coverage', category: 'Prevention', title: 'Vaccination coverage',
-    description: 'Share of eligible patients vaccinated, per vaccine, optionally by age band, gender, payer or income (payer and income are demo data). Eligible = age at the as-of date at least 6 months (influenza), 5 years (COVID-19) or 11 years (Tdap); patients with no birth date are excluded. V2: ever vaccinated (codes only, no dates). V4: vaccinated within the recent window (default 12 months before the as-of date), plus COVID-19 series completion (started, 2 or more doses = primary series complete, 3 or more = with booster). Groups under 30 are flagged as unstable. Batches without immunization data show 0%.',
+    description: 'Share of eligible patients vaccinated, per vaccine, optionally by age band, gender, payer or income (payer and income are demo data). Eligible = age at the as-of date at least 6 months (influenza), 5 years (COVID-19) or 11 years (Tdap); patients with no birth date are excluded. V2: ever vaccinated (codes only, no dates). V4: vaccinated within the recent window (default 12 months before the as-of date), plus COVID-19 series completion (started, 2 or more doses = primary series complete, 3 or more = with booster). Groups under 30 are flagged as unstable. Batches without immunization data show 0%. Custom vaccine (V2-V5): your own CVX code(s), sex, age range and condition; the COVID-19 series section is left out; groups under the minimum cell size are not shown; an unknown code says "No results for this code". Your settings are not clinical advice.',
     params: vaxParams,
-    v3: (a, c) => [S('coverage', 'Ever vaccinated (by CVX code or draft SNOMED CT code)', q => vaxCoverage(a, c, q, ''))],
+    v3: (a, c) => { const cu = a.vaccine === 'custom' ? [vaxCheck(c, vaxPlan(a))] : []; return [...cu, S('coverage', a.vaccine === 'custom' ? 'Ever vaccinated (by your code(s))' : 'Ever vaccinated (by CVX code or draft SNOMED CT code)', q => vaxCoverage(a, c, q, ''))]; },
     v4: (a, c) => {
       const m = Math.min(Math.max(Math.round(num(a.months, 12)), 1), 120);
       const upTo = `occurrence_date::date <= (SELECT d FROM ref)`;
+      if (a.vaccine === 'custom') return [vaxCheck(c, vaxPlan(a)), S('recent', `Vaccinated in the last ${m} months (by your code(s))`, q => vaxCoverage(a, c, q, `WHERE ${upTo} AND occurrence_date::date > (SELECT d FROM ref) - interval '${m} months'`))];
       return [
         S('recent', `Vaccinated in the last ${m} months`, q => vaxCoverage(a, c, q, `WHERE ${upTo} AND occurrence_date::date > (SELECT d FROM ref) - interval '${m} months'`)),
         S('series', 'COVID-19 series completion (doses on or before the as-of date)', q => {
@@ -3787,6 +3821,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     const optsFor = async p => {
       if (p.fromData === 'ob') return [{ value: '', label: '(type codes below)' }, ...await testOptions(scopeOpts)];
       if (p.fromData === 'rx') return [{ value: '', label: '(type codes below)' }, ...await drugOptions(scopeOpts)];
+      if (p.fromData === 'vax') return [{ value: '', label: '(type codes below)' }, ...await vaxOptions(scopeOpts)];
       if (p.fromData === 'screen') return [{ value: '', label: '(type codes below)' }, ...await screenOptions(scopeOpts)];
       if (p.fromData === 'cond') {
         if (!dx) dx = await conceptOptions(scopeOpts).catch(() => dictOptions());
@@ -3872,6 +3907,19 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
       const ctx = await resolveScope(scopeOpts);
       const r = await pool.query(`${ctx.with} SELECT code, mode() WITHIN GROUP (ORDER BY j->'medicationCodeableConcept'->'coding'->0->>'display') AS display, count(DISTINCT patient_id)::int AS patients
         FROM rx WHERE code IS NOT NULL GROUP BY 1 ORDER BY patients DESC, 1 LIMIT 500`);
+      const list = r.rows.map(x => ({ value: x.code, label: `${x.display || x.code} (${x.code}) (${x.patients} patients)` }));
+      if (list.length) conceptCache.set(key, list);
+      return list;
+    } catch (e) { return []; }
+  }
+  // U4: immunizations in the scope, one option per code (the code is the value). No data or any error = an empty list.
+  async function vaxOptions(scopeOpts = {}) {
+    const key = 'vax:' + scopeKey(scopeOpts);
+    if (conceptCache.has(key)) return conceptCache.get(key);
+    try {
+      const ctx = await resolveScope(scopeOpts);
+      const r = await pool.query(`${ctx.with} SELECT code, mode() WITHIN GROUP (ORDER BY j->'vaccineCode'->'coding'->0->>'display') AS display, count(DISTINCT patient_id)::int AS patients
+        FROM im WHERE code IS NOT NULL GROUP BY 1 ORDER BY patients DESC, 1 LIMIT 500`);
       const list = r.rows.map(x => ({ value: x.code, label: `${x.display || x.code} (${x.code}) (${x.patients} patients)` }));
       if (list.length) conceptCache.set(key, list);
       return list;
@@ -4165,6 +4213,14 @@ async function modeDispatchSelftest() {
       assert.throws(() => ps.v4({ ...ok, ...bad }, ctx), e => e.status === 400, JSON.stringify(bad).slice(0, 80));
     assert.throws(() => ps.v1(ok, ctx), e => e.status === 400);
     assert.strictEqual(ps.v4({ screen: 'mammogram' }, ctx).length, 2, 'built-in unchanged'); }
+  // U4: custom vaccine
+  { const vc = CATALOG.find(a => a.id === 'vaccination_coverage'), ctx = { with: 'WITH p AS (SELECT 1)' };
+    const ok = { vaccine: 'custom', vxitem: '140', vsex: 'female', vminAge: '18', vmaxAge: '64', vname: 'Flu, adults' };
+    for (const fn of ['v3', 'v4']) for (const sec of vc[fn](ok, ctx)) { const q = new Q(), sql = sec.sql(q); for (let i = 1; i <= q.params.length; i++) assert.ok(sql.includes('$' + i), `vaccine ${fn} ${sec.name}: $${i}`); assert.ok(!sql.includes("'140'") && !sql.includes('Flu, adults'), 'bound, not inlined'); }
+    assert.deepStrictEqual(vc.v4(ok, ctx).map(x => x.name), ['check', 'recent']); assert.deepStrictEqual(vc.v3(ok, ctx).map(x => x.name), ['check', 'coverage']);
+    for (const bad of [{ vxitem: '' }, { vxcodes: "1'; --" }, { vsex: 'x' }, { vminAge: '80' }, { vmaxAge: '121' }, { vminAge: '1.5' }, { vxcodes: Array.from({ length: 51 }, (_, i) => i).join(',') }])
+      assert.throws(() => vc.v3({ ...ok, ...bad }, ctx), e => e.status === 400, JSON.stringify(bad).slice(0, 80));
+    assert.strictEqual(vc.v3({ vaccine: 'influenza' }, ctx).length, 1, 'built-in unchanged'); assert.strictEqual(vc.v4({}, ctx).length, 2, 'built-in unchanged'); }
   // C1: custom LOINC measure
   { const cc = CATALOG.find(a => a.id === 'chronic_control'), ctx = { with: 'WITH p AS (SELECT 1)' };
     const ok = { measure: 'custom', test: '4548-4|%', op: 'lt', goal: '7', poor: '9' };
