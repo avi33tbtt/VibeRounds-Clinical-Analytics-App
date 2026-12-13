@@ -66,5 +66,5 @@ Payer categories: a small coded list in `knowledge.js` terminology (demo values,
   - Do: `insurance-sql-check.js` (PGlite, same harness style as `disease-sql-check.js`) with about 8 planted patients whose payers, gaps and claims are known; assert each analytic's numbers by hand. Add `npm run check:insurance`.
   - Done when: all assertions pass.
 
-- [ ] **I6. Docs, and (optional) patient explorer**
+- [x] **I6. Docs, and (optional) patient explorer**
   - Do: README section "Insurance and cost data", CHANGES entry, `docs/` page on the data shape and on how to import real Coverage and ExplanationOfBenefit; optional: show coverage periods and claims in the patient explorer.

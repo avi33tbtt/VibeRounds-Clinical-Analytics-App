@@ -1,5 +1,12 @@
 # Changes
 
+## 2026-12-13: insurance and cost data (Patterns tracker I1-I6)
+
+- FHIR `Coverage`, `ExplanationOfBenefit` and `Claim` import into new per-batch tables; cohort criteria can use `fhir_coverage` and `fhir_eob`.
+- Generator option for synthetic coverage and claims (off by default).
+- Views `cv` and `cl`, and eight analytics in "Insurance & cost" (V2 and V4).
+- Checks: `npm run test:insurance`, `npm run check:insurance`. Docs: `docs/INSURANCE_DATA.md`.
+
 ## 2026-12-12: an installed disease brings its generator (S13.05)
 
 - The data generator's disease checkboxes now come from the loaded disease modules that have a `generator` block (`GET /api/synthetic/diseases`), not from a fixed list. Install a module from the Marketplace (after a restart, as for any module) and its checkbox appears; switch it off or remove it and it is gone.

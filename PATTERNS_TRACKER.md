@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: I5 (see LOG)
-- Next task: I6 (insurance docs), P4a, C1 or S1
+- Last task delivered: I6 (see LOG)
+- Next task: P4a, C1 or S1
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -40,7 +40,7 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [x] | P2c | Enrichment codes in dictionary | PHASE0-1 |
 | [x] | P2d | Safe real terminology file loader | PHASE0-1 |
 | [x] | P3 | Modes V1-V5 with enrichment | PHASE0-1 |
-| [ ] | I6 (I0-I5 done) | Insurance and cost data end to end | PHASE-I-INSURANCE |
+| [x] | I0-I6 | Insurance and cost data end to end | PHASE-I-INSURANCE |
 | [ ] | P4a, P4b | Data discovery, block catalog | PHASE2-BLOCKS |
 | [ ] | P5a-P5e | Code picker, labs, LOINC groups, cross-walk | PHASE2-BLOCKS |
 | [ ] | P6, P7, P7b, P8 | Query model, compile, criteria target, run | PHASE3-5 |

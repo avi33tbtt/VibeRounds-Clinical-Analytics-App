@@ -31,6 +31,9 @@ One README for the whole project (it replaces README_FEATURES.md, README_ANALYTI
 
 Shortcuts: `npm test` runs the self-tests of `population.js` and of every section in `security.js`, `knowledge.js`, `analytics.js` and `evidence.js` (each file also runs alone: `node security.js --selftest`); `npm run smoke` runs the smoke test (server must be running, data imported).
 
+## Insurance and cost data
+FHIR `Coverage`, `ExplanationOfBenefit` and `Claim` resources are imported into `fhir_coverage_<batch>` and `fhir_eob_<batch>`, and the data generator can add synthetic ones (off by default). Payer types are a US-like demo scheme: `medicare`, `medicaid`, `commercial`, `self_pay`, `other_public`. Real payer codes are not translated, so map them before import. Data shape, import rules and limits: [`docs/INSURANCE_DATA.md`](docs/INSURANCE_DATA.md). The analytics are listed under *Insurance & cost analytics* below. Not for billing, pricing or reimbursement decisions.
+
 ## Disease modules
 Prototype with **demo thresholds** (clinician review needed); not for clinical use.
 
