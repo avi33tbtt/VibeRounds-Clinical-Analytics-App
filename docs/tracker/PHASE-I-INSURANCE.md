@@ -62,7 +62,7 @@ Payer categories: a small coded list in `knowledge.js` terminology (demo values,
   - Done when: after generating data with insurance on, each analytic returns rows in V2 and V4, and on data without insurance each says "no coverage / claims data" instead of failing.
   - Test: `node analytics.js --selftest` (each analytic's SQL builds, V1 / V3 / V5 are `na`).
 
-- [ ] **I5. Insurance check on a real SQL engine**
+- [x] **I5. Insurance check on a real SQL engine**
   - Do: `insurance-sql-check.js` (PGlite, same harness style as `disease-sql-check.js`) with about 8 planted patients whose payers, gaps and claims are known; assert each analytic's numbers by hand. Add `npm run check:insurance`.
   - Done when: all assertions pass.
 

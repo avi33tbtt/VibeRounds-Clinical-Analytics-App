@@ -3767,6 +3767,7 @@ module.exports.firstLineMap = firstLineMap;
 module.exports.labLimitList = labLimitList;
 module.exports.EXT = EXT;
 module.exports.Q = Q;
+module.exports.CATALOG = CATALOG;   // read by the SQL checks (insurance-sql-check.js)
 
 // Sections that have their own tests are reachable here too.
 module.exports.sections = { customAnalytic, readiness, analyticsExt };
