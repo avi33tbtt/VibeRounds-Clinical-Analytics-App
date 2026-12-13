@@ -49,7 +49,7 @@ function setup(o) {
   };
   global.localStorage = dom.window.localStorage;   // the picker reads the saved system choice from its global
   const picker = require('./code-picker-ui.js'), ui = require('./pattern-block-ui.js');
-  const api = ui.mount(dom.window.document.getElementById('pbBlocks'), { fetchFn, picker });
+  const api = ui.mount(dom.window.document.getElementById('pbBlocks'), { fetchFn, picker, query: require('./pattern-query') });
   return { dom, doc: dom.window.document, calls, api, state };
 }
 const addAndWait = async (t, id) => { t.doc.querySelector('[data-block="' + id + '"]').click(); await wait(30); return t.doc.querySelector('[data-block-card="' + id + '"]'); };
@@ -189,4 +189,60 @@ test('the picker accepts the real status shape (systems as objects) and a plain 
     assert.deepStrictEqual([...host.querySelectorAll('.vrcp-systems input')].map(x => x.value + ':' + x.checked), ['snomed:true', 'icd10:false']);
     p.destroy();
   }
+});
+
+const fire = (t, el, type) => el.dispatchEvent(new t.dom.window.Event(type || 'change', { bubbles: true }));
+const setMode = (t, v) => { const r = t.doc.querySelector('input[name=pbMode][value=' + v + ']'); r.checked = true; fire(t, r); };
+const pickFirst = async card => { card.querySelector('[data-f=q]').dispatchEvent(new (card.ownerDocument.defaultView.Event)('focus')); await wait(60); card.querySelector('[data-act=pick]').click(); await wait(250); };
+
+test('P6 canvas: groups, NOT, move, undo, clear; the model and the messages follow', { skip: !JSDOM }, async () => {
+  assert.ok(server.includes("'/pattern-query.js'") && index.includes('<script src="/pattern-query.js"></script>'));
+  const t = setup(); await t.api.load();
+  const msg = () => t.doc.querySelector('[data-pb=model-check]').textContent;
+  await pickFirst(await addAndWait(t, 'condition'));
+  assert.match(msg(), /query is complete/);
+  const g = t.api.addGroup(); assert.match(msg(), /Group 2 is empty/);
+  const drug = await addAndWait(t, 'medication');
+  assert.ok(t.doc.querySelector('[data-group="' + g + '"]').contains(drug), 'new blocks go to the new group');
+  assert.match(msg(), /Block 2\.1 Medication: choose at least one code/);
+  await pickFirst(drug);
+  const not = t.doc.querySelector('[data-block-card=medication] [data-act=not]'); not.checked = true; fire(t, not);
+  const op = t.doc.querySelector('[data-group="' + g + '"] [data-act=op]'); op.value = 'or'; fire(t, op); await wait(200);
+  let m = t.api.validate(); assert.deepStrictEqual(m.errors, []);
+  assert.deepStrictEqual([m.model.root.op, m.model.root.children[1].op, m.model.root.children[1].children[0].op], ['and', 'or', 'not']);
+  assert.deepStrictEqual(m.model.root.children[1].children[0].children[0].codes.map(c => c.code), ['860975']);
+  // move the drug up to the top group, then undo: codes survive both
+  const mv = t.doc.querySelector('[data-block-card=medication] [data-act=move]'); mv.value = '0'; fire(t, mv);
+  assert.match(msg(), /Group 2 is empty/);
+  t.api.undo(); assert.match(msg(), /query is complete/);
+  assert.deepStrictEqual(t.api.getBlocks().map(b => b.picked.concepts.length), [1, 1]);
+  t.api.clear(); assert.match(t.doc.querySelector('[data-pb=blocks]').textContent, /No blocks yet/);
+  t.api.undo(); assert.strictEqual(t.api.getBlocks().length, 2);
+  t.api.destroy();
+});
+
+test('P6 canvas: between, at least N, and a time relation that is greyed out before V4', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  const u = await addAndWait(t, 'utilization');
+  const op = u.querySelector('[data-param=count_op]'), upper = u.querySelector('[data-param=count2]');
+  assert.strictEqual(upper.parentNode.style.display, 'none');
+  op.value = 'between'; fire(t, op); assert.strictEqual(upper.parentNode.style.display, 'flex');
+  const lo = u.querySelector('[data-param=count]'); lo.value = '1'; fire(t, lo, 'input'); upper.value = '3'; fire(t, upper, 'input');
+  assert.deepStrictEqual(t.api.validate().model.root.children[0].count, { op: 'between', value: [1, 3] });
+  const c = await addAndWait(t, 'condition'); await pickFirst(c);
+  const n = c.querySelector('[data-param=at_least]'); n.value = '2'; fire(t, n, 'input');
+  assert.strictEqual(t.api.validate().model.root.children[1].at_least, 2);
+  assert.ok(c.querySelector('[data-time=rel]').disabled && /need dates: V4 or V5/.test(c.textContent), 'greyed out in V2');
+  await pickFirst(await addAndWait(t, 'medication'));
+  setMode(t, 'v4'); await wait(250);
+  const rx = () => t.doc.querySelector('[data-block-card=medication]');
+  const rel = rx().querySelector('[data-time=rel]'); assert.ok(!rel.disabled); rel.value = 'within_days'; fire(t, rel); await wait(250);
+  assert.match(t.doc.querySelector('[data-pb=model-check]').textContent, /number of days/);
+  const d = rx().querySelector('[data-time=days]'); d.value = '30'; fire(t, d, 'input');
+  const an = rx().querySelector('[data-time=anchor]'); an.value = an.options[an.options.length - 1].value; fire(t, an);
+  const r = t.api.validate(); assert.deepStrictEqual(r.errors, []);
+  assert.deepStrictEqual(r.model.root.children[2].time, { rel: 'within_days', anchor: r.model.root.children[1].id, days: 30 });
+  setMode(t, 'v2'); await wait(250);
+  assert.ok(!('time' in t.api.getModel().root.children[2]), 'left out of the model where there are no dates');
+  t.api.destroy();
 });

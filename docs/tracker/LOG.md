@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 P6 DONE. pattern-query.js (model validator, both sides); nested AND/OR/NOT canvas, move/drag, undo, clear, between, at least N, time relation (V4/V5). Selftest, jsdom, Chromium on Postgres 16. No compile or run yet (P7).
+
 - 2026-12-13 P5c DONE. Lab block: POST /api/snomed/lab-check (reuses parseValueFilter, unit counts), unit required, "N results in another unit not compared", never-tested note, pick and abnormal options. HbA1c >= 8 % ignores mmol/mol (PGlite). Abnormal count itself is compiled in P7. Not: browser.
 
 - 2026-12-13 P5b DONE. Patterns tab block palette (pattern-block-ui.js, GET /api/pbuilder/blocks): grouped blocks, "needs data" counted in the cohort, coded blocks mount VRCodePicker with their systems/defaults, "Build dictionary first". Fixed picker for real status shape. Not: real browser run.

@@ -3,12 +3,16 @@
 // A coded block (condition, lab, medication, procedure, allergy, immunization) mounts the shared VRCodePicker for its domain with that block's
 // systems and default systems (the person's saved choice per domain wins). Blocks with no data say "needs data". A coded block whose dictionary is
 // not built or is stale says "Build dictionary first" with a button that runs the same build as the Dictionary panel (POST /api/snomed/dictionary/build).
-// The blocks live in memory here (getBlocks()); saving and running are P6 to P8.
+// P6: blocks sit in nested AND / OR groups, any block or group can be NOT, moved (drag, or the "Move to" list) and undone. getModel() gives the query
+// model and VRQuery (pattern-query.js) checks it on every change. The query lives in memory here; compiling and running are P7 and P8.
 (function (root) {
   'use strict';
   const CODED = ['condition', 'lab', 'medication', 'procedure', 'allergy', 'immunization'];
   // what the picker already owns, so the parameter form does not repeat it (pick and abnormal are block parameters, P5c)
   const PICKER_PARAMS = new Set(['codes', 'match', 'active_only', 'value_op', 'value', 'unit']);
+  const PICKER_OPS = { '>': 'gt', '>=': 'gte', '<': 'lt', '<=': 'lte', '=': 'eq', between: 'between' };
+  const RELS = [['', 'No time relation'], ['within_days', 'Within N days of'], ['before', 'Before'], ['after', 'After']];
+  const group = uid => ({ uid, group: true, op: 'and', neg: false, children: [] });
   const ONLINE_KEY = 'vr.sq.online';   // the same stored setting as the query builder modal and the Dictionary panel
   const modeOf = doc => { const r = doc.querySelector('input[name="pbMode"]:checked') || doc.querySelector('input[name="analyticsMode"]:checked'); return r ? r.value : 'v1'; };
 
@@ -17,7 +21,8 @@
     const doc = el.ownerDocument, win = doc.defaultView || root;
     const f = opts.fetchFn || (typeof fetch === 'function' ? fetch.bind(root) : null);
     const Picker = opts.picker || root.VRCodePicker;
-    const S = { cat: null, dict: null, status: null, blocks: [], uid: 0, error: '', busy: '', note: '', token: 0 };
+    const Q = opts.query || root.VRQuery;
+    const S = { cat: null, dict: null, status: null, root: group(0), target: 0, undo: [], uid: 0, error: '', busy: '', note: '', token: 0 };
     const node = (tag, text, css) => { const n = doc.createElement(tag); if (text !== undefined && text !== null) n.textContent = text; if (css) n.style.cssText = css; return n; };
     const http = async (method, url, body) => {
       if (!f) throw new Error('fetch is not available');
@@ -32,6 +37,75 @@
     const def = id => catalog().find(b => b.id === id) || null;
     const domRow = b => (S.dict && S.dict.domains || []).find(d => d.key === b.view) || null;
     const scope = () => (S.dict && S.dict.build) || {};
+    // ---- the tree -----------------------------------------------------------------------------------------------
+    // every node with its number (1, 2.1 ...), in page order; the numbers are the ones the validator uses in its messages
+    function all(g, path, out) { g = g || S.root; path = path || []; out = out || [{ node: S.root, path: [], parent: null }]; g.children.forEach((c, i) => { const p = path.concat(i + 1); out.push({ node: c, path: p, parent: g }); if (c.group) all(c, p, out); }); return out; }
+    const leaves = () => all().filter(x => !x.node.group);
+    const find = uid => all().find(x => x.node.uid === uid) || null;
+    const inside = (node, uid) => node.uid === uid || (!!node.group && node.children.some(c => inside(c, uid)));
+    const levels = node => (node.group ? 1 + Math.max(0, ...node.children.map(levels)) : 1) + (node.neg ? 1 : 0);
+    const depthOf = uid => { let d = 0; for (let x = find(uid); x; x = x.parent ? find(x.parent.uid) : null) d += x.node.neg ? 2 : 1; return d; };
+    // undo keeps the shape (where each node sits, AND / OR, NOT); the block objects themselves stay, so their codes and values survive
+    const shape = () => all().map(x => ({ node: x.node, op: x.node.op, neg: x.node.neg, children: x.node.children && x.node.children.slice() }));
+    const remember = () => { S.undo.push(shape()); if (S.undo.length > 50) S.undo.shift(); };
+    function undo() {
+      const s = S.undo.pop(); if (!s) return;
+      for (const x of s) { x.node.neg = x.neg; if (x.node.group) { x.node.op = x.op; x.node.children = x.children.slice(); } }
+      if (!find(S.target)) S.target = 0;
+      paintBlocks();
+    }
+    function clearAll() { if (!S.root.children.length) return; remember(); S.root.children = []; S.root.op = 'and'; S.root.neg = false; S.target = 0; paintBlocks(); }
+    function move(uid, to) {
+      const x = find(uid), g = find(to);
+      if (!x || !x.parent || !g || !g.node.group || x.parent === g.node || inside(x.node, to)) return;
+      if (depthOf(to) + levels(x.node) > (Q ? Q.LIMITS.depth : 6)) { say('That would nest too deeply.', true); return; }
+      remember(); x.parent.children = x.parent.children.filter(c => c !== x.node); g.node.children.push(x.node); say(''); paintBlocks();
+    }
+    function addGroup(parentUid) {
+      const x = find(parentUid === undefined ? S.target : parentUid); if (!x || !x.node.group) return null;
+      if (depthOf(x.node.uid) + 1 >= (Q ? Q.LIMITS.depth : 6)) { say('That would nest too deeply.', true); return null; }
+      remember(); const g = group(++S.uid); x.node.children.push(g); S.target = g.uid; paintBlocks(); return g.uid;
+    }
+
+    // ---- the query model ------------------------------------------------------------------------------------------
+    function blockNode(inst, mode) {
+      const b = def(inst.id) || { params: [] }, v = inst.values, n = { id: 'n' + inst.uid, block: inst.id };
+      const st = inst.picked, has = k => v[k] !== undefined && v[k] !== '' && !(Array.isArray(v[k]) && !v[k].length);
+      const inMode = p => !p.modes || p.modes.includes(mode);
+      if (CODED.includes(inst.id)) {
+        n.codes = ((st && st.concepts) || []).map(c => { const sys = c.sys || (st && st.sys) || ''; return { sys: sys === 'other' && inst.id === 'immunization' ? 'cvx' : sys, code: c.code, display: c.display }; });
+        if (st && st.mode && st.mode !== 'exact') n.match = st.mode;
+        if (st && st.status === 'active') n.status = 'active';
+        const w = st && st.value;
+        if (inst.id === 'lab' && w && w.op) n.value = { op: PICKER_OPS[w.op], value: w.op === 'between' ? [w.v, w.v2] : w.v, unit: w.unit };
+        if (has('at_least')) n.at_least = v.at_least;
+      }
+      const cmps = Q ? Q.comparisons(b) : [], paired = new Set(cmps.flatMap(c => [c.op.name, c.num.name]));
+      for (const c of cmps) {
+        if (CODED.includes(inst.id) || !has(c.num.name)) continue;
+        const op = v[c.op.name] || c.op.default;
+        n[c.num.name] = { op, value: op === 'between' ? [v[c.num.name], v[c.num.name + '2']] : v[c.num.name] };
+      }
+      // a setting hidden in this method is left out of the model (it comes back when the method does)
+      for (const p of b.params) if (!paired.has(p.name) && !(CODED.includes(inst.id) && PICKER_PARAMS.has(p.name)) && inMode(p) && has(p.name)) n[p.name] = v[p.name];
+      if (inst.time && inst.time.rel && Q && Q.DATED.includes(mode)) n.time = Object.assign({ rel: inst.time.rel, anchor: inst.time.anchor ? 'n' + inst.time.anchor : '' }, inst.time.days === '' || inst.time.days === undefined ? {} : { days: inst.time.days });
+      return n;
+    }
+    function getModel() {
+      const mode = modeOf(doc);
+      const walk = x => { const n = x.group ? { id: x.uid ? 'n' + x.uid : 'root', op: x.op, children: x.children.map(walk) } : blockNode(x, mode); return x.neg ? { id: 'not' + x.uid, op: 'not', children: [n] } : n; };
+      return { version: 1, mode, enrich: [...doc.querySelectorAll('input.pbEnrichDom:checked')].map(x => x.value), output: 'patients', root: walk(S.root) };
+    }
+    const validate = () => (Q ? Q.validate(getModel(), { blocks: catalog() }) : null);
+    function check() {
+      checkEl.textContent = '';
+      if (!S.cat || !S.root.children.length) return;
+      const r = validate();
+      if (!r) { checkEl.append(node('div', 'The query checker did not load.', 'color:#b00020;')); return; }
+      if (r.ok) { checkEl.append(node('div', 'The query is complete. Running it is not built yet.', 'color:#2e7d32;')); return; }
+      checkEl.append(node('div', 'The query is not ready:', 'color:#b45309;font-weight:600;'));
+      for (const e of r.errors) checkEl.append(node('div', e.message, 'color:#b45309;'));
+    }
 
     const head = node('div', undefined, 'display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;');
     head.append(node('strong', 'Blocks'), node('span', 'Pick a block, then choose its codes. Counts are patients in the selected cohort.', 'color:#666;font-size:12px;'));
@@ -39,7 +113,13 @@
     const palette = node('div', undefined, 'margin:8px 0;'); palette.setAttribute('data-pb', 'palette');
     const list = node('div'); list.setAttribute('data-pb', 'blocks');
     const box = node('div', undefined, 'border:1px solid #ddd;border-radius:8px;padding:10px 14px;margin:10px 0;');
-    box.append(head, msg, palette, list); el.appendChild(box);
+    const tools = node('div', undefined, 'display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;');
+    const tool = (act, label, fn) => { const t = node('button', label, 'padding:4px 10px;cursor:pointer;'); t.type = 'button'; t.setAttribute('data-act', act); t.addEventListener('click', fn); tools.append(t); return t; };
+    tool('add-group', 'Add group', () => addGroup());
+    const undoBtn = tool('undo', 'Undo', undo), clearBtn = tool('clear', 'Clear', clearAll);
+    const checkEl = node('div', undefined, 'font-size:13px;margin-top:8px;'); checkEl.setAttribute('data-pb', 'model-check'); checkEl.setAttribute('aria-live', 'polite');
+    list.addEventListener('input', () => check()); list.addEventListener('change', () => check());
+    box.append(head, msg, palette, tools, list, checkEl); el.appendChild(box);
 
     function say(t, bad) { msg.textContent = t || ''; msg.style.color = bad ? '#b00020' : ''; }
 
@@ -68,12 +148,17 @@
     // ---- block cards ----------------------------------------------------------------------------------------------
     function addBlock(id) {
       const b = def(id); if (!b) return;
-      S.blocks.push({ uid: ++S.uid, id, values: {}, picked: null, picker: null });
+      const t = find(S.target), g = t && t.node.group ? t.node : S.root;
+      remember(); g.children.push({ uid: ++S.uid, id, neg: false, values: {}, time: {}, picked: null, picker: null });
       paintBlocks();
     }
     function removeBlock(uid) {
-      const x = S.blocks.find(y => y.uid === uid); if (x) { clearTimeout(x.ct); if (x.picker) x.picker.destroy(); }
-      S.blocks = S.blocks.filter(y => y.uid !== uid); paintBlocks();
+      const x = find(uid); if (!x || !x.parent) return;
+      remember();
+      (function stop(n) { if (n.group) n.children.forEach(stop); else { clearTimeout(n.ct); if (n.picker) n.picker.destroy(); n.picker = null; } })(x.node);
+      x.parent.children = x.parent.children.filter(c => c !== x.node);
+      if (!find(S.target)) S.target = 0;
+      paintBlocks();
     }
     function paramInput(inst, p) {
       const wrap = node('label', undefined, 'display:flex;flex-direction:column;gap:2px;font-size:12px;');
@@ -98,6 +183,13 @@
         i.addEventListener('input', () => { inst.values[p.name] = i.value; });
       }
       i.setAttribute('data-param', p.name); i.setAttribute('aria-label', p.label); wrap.append(i); return wrap;
+    }
+    // "between" takes a second number beside the first
+    function upperBound(inst, b, c, row) {
+      const two = paramInput(inst, Object.assign({}, c.num, { name: c.num.name + '2', label: 'and', default: undefined }));
+      const sync = () => { two.style.display = (inst.values[c.op.name] || c.op.default) === 'between' ? 'flex' : 'none'; };
+      row.querySelector('[data-param="' + c.op.name + '"]').addEventListener('change', sync);
+      row.querySelector('[data-param="' + c.num.name + '"]').parentNode.after(two); sync();
     }
     // P5c: what the value rule does with the units in the cohort (POST /api/snomed/lab-check, which reuses parseValueFilter and the unit counts).
     // A value needs a unit; results in another unit are never compared, and the block says how many there are.
@@ -126,6 +218,7 @@
       if (!ps.length) return null;
       const row = node('div', undefined, 'display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;');
       for (const p of ps) row.append(paramInput(inst, p));
+      for (const c of (Q ? Q.comparisons(b) : [])) if (ps.includes(c.op) && ps.includes(c.num)) upperBound(inst, b, c, row);
       if (b.id === 'lab' && ps.some(p => p.name === 'abnormal')) row.append(node('div', 'Abnormal flag uses the ranges on the Reference ranges tab (reviewer limit, reference range, result flag); results with no range are not judged. No new thresholds are set here.', 'flex-basis:100%;font-size:12px;color:#666;'));
       return row;
     }
@@ -140,40 +233,103 @@
       if (S.dict && !S.dict.canBuild) row.append(node('div', S.dict.blockedReason, 'color:#b45309;font-size:12px;margin-top:4px;'));
       return row;
     }
-    function paintBlocks() {
-      for (const x of S.blocks) if (x.picker) { x.picker.destroy(); x.picker = null; }
-      list.textContent = '';
-      const mode = modeOf(doc);
-      if (!S.blocks.length) { list.append(node('div', 'No blocks yet. Click one above to add it.', 'color:#777;font-size:13px;')); return; }
-      for (const inst of S.blocks) {
-        const b = def(inst.id); if (!b) continue;
-        const card = node('div', undefined, 'border:1px solid #ccc;border-radius:8px;padding:10px 12px;margin:8px 0;background:#fff;');
-        card.setAttribute('data-block-card', b.id);
-        const top = node('div', undefined, 'display:flex;justify-content:space-between;align-items:baseline;gap:8px;');
-        const title = node('div'); title.append(node('strong', b.label), node('span', '  ' + b.group + ' · ' + b.fhir, 'font-size:12px;color:#666;'));
-        const rm = node('button', 'Remove'); rm.type = 'button'; rm.setAttribute('data-act', 'remove'); rm.style.cssText = 'padding:2px 8px;cursor:pointer;'; rm.addEventListener('click', () => removeBlock(inst.uid));
-        top.append(title, rm); card.append(top);
-        if (!b.available) card.append(node('div', 'Needs data: ' + b.needsText + '. This cohort has none, so the block cannot be used.', 'margin-top:8px;color:#b45309;font-size:13px;'));
-        else if (!b.modes.includes(mode)) card.append(node('div', 'Not available in ' + mode.toUpperCase() + '. Switch the method above.', 'margin-top:8px;color:#b45309;font-size:13px;'));
-        else if (CODED.includes(b.id)) {
-          const d = domRow(b);
-          if (!d || !d.built) card.append(buildDictionaryBox(b, 'The ' + (d ? d.label.toLowerCase() : b.view) + ' dictionary has not been built for this population.'));
-          else if (d.stale) card.append(buildDictionaryBox(b, 'The ' + d.label.toLowerCase() + ' dictionary is stale: ' + d.staleReason + '.'));
-          else {
-            const host = node('div'); card.append(host);
-            if (Picker) inst.picker = Picker.mount(host, {
-              domain: b.view, status: S.status, scope, systems: b.systems, defaultOn: b.defaultSystems, storageKey: 'vr.pb.sys.' + b.view, online: getOnline, fetchFn: f,
-              initial: inst.picked ? { sys: inst.picked.sys, mode: inst.picked.mode, status: inst.picked.status, concepts: inst.picked.concepts, value: inst.picked.value } : undefined,
-              onChange: st => { inst.picked = st; if (b.id === 'lab') labCheck(inst); }
-            });
-            else card.append(node('div', 'The code picker did not load.', 'color:#b00020;font-size:13px;'));
-            if (b.id === 'lab') { inst.checkEl = node('div', undefined, 'margin-top:8px;font-size:13px;'); inst.checkEl.setAttribute('data-pb', 'lab-check'); card.append(inst.checkEl); labCheck(inst); }
-          }
-        }
-        const form = b.available && b.modes.includes(mode) ? paramForm(inst, b, mode) : null;
-        if (form) card.append(form);
-        list.append(card);
+    // "Occurs at least N times" and the time relation to another block
+    function relations(inst, b, mode) {
+      const row = node('div', undefined, 'display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:10px;font-size:12px;');
+      if (Q && Q.COUNTABLE.includes(b.id)) row.append(paramInput(inst, { name: 'at_least', label: 'Occurs at least N times', type: 'number', min: 1, max: 1000 }));
+      if (!Q || !Q.EVENTS.includes(b.id)) return row.childNodes.length ? row : null;
+      const dated = Q.DATED.includes(mode), t = inst.time;
+      const field = (label, el2, key) => { const w = node('label', undefined, 'display:flex;flex-direction:column;gap:2px;'); el2.setAttribute('data-time', key); el2.setAttribute('aria-label', label); el2.disabled = !dated; w.append(node('span', label), el2); row.append(w); };
+      const rel = node('select'); for (const r of RELS) { const o = node('option', r[1]); o.value = r[0]; if (r[0] === (t.rel || '')) o.selected = true; rel.append(o); }
+      rel.addEventListener('change', () => { t.rel = rel.value; paintBlocks(); });
+      field('Time relation', rel, 'rel');
+      if (!dated) row.append(node('span', 'Time relations need dates: V4 or V5.', 'color:#777;'));
+      else if (t.rel) {
+        const d = node('input'); d.type = 'number'; d.min = 0; d.max = Q.LIMITS.windowDays; d.style.width = '110px'; d.value = t.days === undefined ? '' : t.days;
+        d.addEventListener('input', () => { t.days = d.value; });
+        field(t.rel === 'within_days' ? 'Days' : 'At most days (optional)', d, 'days');
+        const an = node('select'), o0 = node('option', 'Choose a block'); o0.value = ''; an.append(o0);
+        for (const x of leaves()) { if (x.node === inst || !Q.EVENTS.includes(x.node.id)) continue; const o = node('option', x.path.join('.') + ' ' + ((def(x.node.id) || {}).label || x.node.id)); o.value = String(x.node.uid); if (x.node.uid === t.anchor) o.selected = true; an.append(o); }
+        an.addEventListener('change', () => { t.anchor = an.value ? Number(an.value) : undefined; });
+        field('Anchor block', an, 'anchor');
       }
+      return row;
+    }
+    // the controls every block and group has: NOT, move to another group, remove
+    function controls(x) {
+      const n = x.node, bar = node('div', undefined, 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;');
+      const lab = node('label', undefined, 'display:flex;gap:4px;align-items:center;'), c = node('input'); c.type = 'checkbox'; c.checked = n.neg; c.setAttribute('data-act', 'not');
+      c.addEventListener('change', () => { remember(); n.neg = c.checked; paintBlocks(); });
+      lab.append(c, node('span', 'NOT')); bar.append(lab);
+      if (!x.parent) return bar;
+      const to = all().filter(y => y.node.group && y.node !== x.parent && !inside(n, y.node.uid));
+      if (to.length) {
+        const sel = node('select'); sel.setAttribute('data-act', 'move'); sel.setAttribute('aria-label', 'Move to group');
+        const o0 = node('option', 'Move to…'); o0.value = ''; sel.append(o0);
+        for (const y of to) { const o = node('option', y.path.length ? 'Group ' + y.path.join('.') : 'Top group'); o.value = String(y.node.uid); sel.append(o); }
+        sel.addEventListener('change', () => { if (sel.value !== '') move(n.uid, Number(sel.value)); });
+        bar.append(sel);
+      }
+      const rm = node('button', 'Remove', 'padding:2px 8px;cursor:pointer;'); rm.type = 'button'; rm.setAttribute('data-act', 'remove'); rm.addEventListener('click', () => removeBlock(n.uid)); bar.append(rm);
+      return bar;
+    }
+    // the header is the drag handle (not the whole card, so text in its inputs can still be selected)
+    function draggable(top, uid) { top.draggable = true; top.style.cursor = 'move'; top.addEventListener('dragstart', e => { if (e.dataTransfer) e.dataTransfer.setData('text/plain', String(uid)); S.drag = uid; e.stopPropagation(); }); }
+
+    function groupCard(x) {
+      const g = x.node, card = node('div', undefined, 'border:1px dashed ' + (g.uid === S.target ? '#2e7d32' : '#999') + ';border-radius:8px;padding:8px 10px;margin:8px 0;');
+      card.setAttribute('data-group', String(g.uid));
+      const top = node('div', undefined, 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between;');
+      const left = node('div', undefined, 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;');
+      const op = node('select'); op.setAttribute('data-act', 'op'); op.setAttribute('aria-label', 'Combine with');
+      for (const [v, t] of [['and', 'ALL of these (AND)'], ['or', 'ANY of these (OR)']]) { const o = node('option', t); o.value = v; if (v === g.op) o.selected = true; op.append(o); }
+      op.addEventListener('change', () => { remember(); g.op = op.value; paintBlocks(); });
+      const here = node('button', g.uid === S.target ? 'New blocks go here' : 'Add new blocks here', 'padding:2px 8px;cursor:pointer;'); here.type = 'button'; here.setAttribute('data-act', 'target'); here.disabled = g.uid === S.target;
+      here.addEventListener('click', () => { S.target = g.uid; paintBlocks(); });
+      left.append(node('strong', x.path.length ? 'Group ' + x.path.join('.') : 'Top group'), op, here);
+      top.append(left, controls(x)); card.append(top);
+      if (x.parent) draggable(top, g.uid);
+      card.addEventListener('dragover', e => { e.preventDefault(); });
+      card.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); if (S.drag !== undefined) { const d = S.drag; S.drag = undefined; move(d, g.uid); } });
+      if (!g.children.length) card.append(node('div', 'Empty group. Click a block above, or move one here.', 'color:#777;font-size:13px;margin-top:6px;'));
+      g.children.forEach((c, i) => { const y = { node: c, path: x.path.concat(i + 1), parent: g }; card.append(c.group ? groupCard(y) : blockCard(y)); });
+      return card;
+    }
+    function blockCard(x) {
+      const inst = x.node, b = def(inst.id), mode = modeOf(doc);
+      const card = node('div', undefined, 'border:1px solid #ccc;border-radius:8px;padding:10px 12px;margin:8px 0;background:#fff;');
+      if (!b) return card;
+      card.setAttribute('data-block-card', b.id); card.setAttribute('data-uid', String(inst.uid));
+      const top = node('div', undefined, 'display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;');
+      const title = node('div'); title.append(node('strong', x.path.join('.') + ' ' + (inst.neg ? 'NOT ' : '') + b.label), node('span', '  ' + b.group + ' · ' + b.fhir, 'font-size:12px;color:#666;'));
+      top.append(title, controls(x)); card.append(top); draggable(top, inst.uid);
+      if (!b.available) card.append(node('div', 'Needs data: ' + b.needsText + '. This cohort has none, so the block cannot be used.', 'margin-top:8px;color:#b45309;font-size:13px;'));
+      else if (!b.modes.includes(mode)) card.append(node('div', 'Not available in ' + mode.toUpperCase() + '. Switch the method above.', 'margin-top:8px;color:#b45309;font-size:13px;'));
+      else if (CODED.includes(b.id)) {
+        const d = domRow(b);
+        if (!d || !d.built) card.append(buildDictionaryBox(b, 'The ' + (d ? d.label.toLowerCase() : b.view) + ' dictionary has not been built for this population.'));
+        else if (d.stale) card.append(buildDictionaryBox(b, 'The ' + d.label.toLowerCase() + ' dictionary is stale: ' + d.staleReason + '.'));
+        else {
+          const host = node('div'); card.append(host);
+          if (Picker) inst.picker = Picker.mount(host, {
+            domain: b.view, status: S.status, scope, systems: b.systems, defaultOn: b.defaultSystems, storageKey: 'vr.pb.sys.' + b.view, online: getOnline, fetchFn: f,
+            initial: inst.picked ? { sys: inst.picked.sys, mode: inst.picked.mode, status: inst.picked.status, concepts: inst.picked.concepts, value: inst.picked.value } : undefined,
+            onChange: st => { inst.picked = st; if (b.id === 'lab') labCheck(inst); check(); }
+          });
+          else card.append(node('div', 'The code picker did not load.', 'color:#b00020;font-size:13px;'));
+          if (b.id === 'lab') { inst.checkEl = node('div', undefined, 'margin-top:8px;font-size:13px;'); inst.checkEl.setAttribute('data-pb', 'lab-check'); card.append(inst.checkEl); labCheck(inst); }
+        }
+      }
+      if (b.available && b.modes.includes(mode)) { const form = paramForm(inst, b, mode); if (form) card.append(form); const rel = relations(inst, b, mode); if (rel) card.append(rel); }
+      return card;
+    }
+    function paintBlocks() {
+      for (const x of leaves()) if (x.node.picker) { x.node.picker.destroy(); x.node.picker = null; }
+      list.textContent = '';
+      undoBtn.disabled = !S.undo.length; clearBtn.disabled = !S.root.children.length;
+      if (!S.root.children.length) list.append(node('div', 'No blocks yet. Click one above to add it.', 'color:#777;font-size:13px;'));
+      else list.append(groupCard({ node: S.root, path: [], parent: null }));
+      check();
     }
 
     async function buildDictionary(domain) {
@@ -198,13 +354,18 @@
       paintPalette(); paintBlocks();
     }
     // the method (V1 to V5) decides which blocks and parameters apply
-    const onMode = e => { if (e.target && e.target.matches && e.target.matches('input[name="pbMode"], input[name="analyticsMode"]')) { paintPalette(); paintBlocks(); } };
+    const onMode = e => {
+      if (!e.target || !e.target.matches) return;
+      if (e.target.matches('input[name="pbMode"], input[name="analyticsMode"]')) { paintPalette(); paintBlocks(); }
+      else if (e.target.matches('input.pbEnrichDom')) check();
+    };
     doc.addEventListener('change', onMode);
     paintBlocks();
 
     return {
-      load, getBlocks: () => S.blocks.map(x => ({ id: x.id, values: Object.assign({}, x.values), picked: x.picked })),
-      addBlock, removeBlock, destroy() { doc.removeEventListener('change', onMode); for (const x of S.blocks) if (x.picker) x.picker.destroy(); if (box.parentNode) box.parentNode.removeChild(box); }
+      load, getBlocks: () => leaves().map(x => ({ id: x.node.id, values: Object.assign({}, x.node.values), picked: x.node.picked })),
+      addBlock, removeBlock, addGroup, move, undo, clear: clearAll, getModel, validate,
+      destroy() { doc.removeEventListener('change', onMode); for (const x of leaves()) if (x.node.picker) x.node.picker.destroy(); if (box.parentNode) box.parentNode.removeChild(box); }
     };
   }
 

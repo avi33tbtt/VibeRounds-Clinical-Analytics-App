@@ -5,11 +5,14 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
 
 ### Phase 3: Logic and query
 
-- [ ] **P6. Logic blocks and the query model**
+- [x] **P6. Logic blocks and the query model** (DONE 2026-12-13, see Result below)
   - Files: `pattern-query.js` (validator, normalizer), UI canvas.
   - Do: implement the model in 3.2: AND, OR, NOT groups (drag blocks into groups, or a nested indented list on small screens), comparison editors per block, count (at least N), time relation block (within N days of, before, after) with anchor picker. Enforce depth and node limits and the mode rules (no time relation in V1/V2/V3; no date-less domain in a time relation). Undo / clear.
   - Done when: invalid trees are rejected with a message that names the node; the validator selftest covers each rule.
   - Test: `node pattern-query.js --selftest`.
+  - **Result (2026-12-13).** `pattern-query.js` (`validate(model, { blocks })` returns `{ ok, errors: [{ id, message }], model }`) runs in Node and, served at `/pattern-query.js`, in the page (`window.VRQuery`). Limits: depth 6 (NOT counts as a level), 40 nodes, 200 codes per block. `window.VRBlocks.getModel()` / `validate()` give P7 its input.
+  - Decisions for P7: a time relation is a field on a dated block, `time: { rel, days?, anchor }`, not a separate node. The anchor is another dated block, not under NOT, with no time relation of its own. "Index date" anchors and `same_encounter` are not built (no index date is defined). "At least N" is `at_least` on coded event blocks. Comparisons are `{ op, value }` with `value: [lo, hi]` for between (catalog ops are now lt lte gt gte eq ne between). The test picker still has no "not equal"; the model accepts `ne`.
+  - Not done here: compiling and running (P7, P8); the hierarchy check stays at run time.
 
 - [ ] **P7. Create query (compile and show SQL)**
   - Do: `POST /api/pbuilder/compile { model }` returns `{ sql, params (display only), explain }`. `explain` is a plain English paragraph generated from the model by fixed templates (no LLM), for example "Patients with type 2 diabetes (SNOMED 44054006 and its 38 descendants) who have no metformin fill and whose last HbA1c is at least 8.0%". The tab has a **Create query** button; the SQL is shown read-only in a collapsible box with a copy button. Add a **Plan check** (reuse the Readiness idea): warn when a chosen domain has few coded records in this mode.

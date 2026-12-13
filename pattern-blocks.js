@@ -26,7 +26,7 @@ const P = {
   window: { name: 'window_days', label: 'Within the last N days', type: 'number', min: 1, max: 3650, modes: DATED },
   num: (name, label, min, max, extra) => Object.assign({ name, label, type: 'number', min, max }, extra || {})
 };
-const OP = (n, l) => ({ name: n, label: l, type: 'select', options: ['lt', 'le', 'eq', 'ge', 'gt'], default: 'ge' });
+const OP = (n, l) => ({ name: n, label: l, type: 'select', options: ['lt', 'lte', 'gt', 'gte', 'eq', 'ne', 'between'], default: 'gte' });
 const clsOpt = { name: 'cls', label: 'Encounter class', type: 'select', options: ['IMP', 'EMER', 'AMB'], default: 'IMP' };
 const payerOpt = { name: 'payer_types', label: 'Payer types', type: 'select', options: ['medicare', 'medicaid', 'commercial', 'self_pay', 'other_public'], multiple: true };
 const amountKind = { name: 'amount_kind', label: 'Amount', type: 'select', options: ['billed', 'allowed', 'paid', 'patient'], default: 'paid' };
