@@ -30,6 +30,33 @@ const badMode = m => !MODES.includes(m) ? `mode must be one of ${MODES.filter(x 
 
 const __s = {};   // sections of this file, by name (so a section can reach another one without any local name hiding it)
 
+// ---- U1: shared condition choice -------------------------------------------------------------
+// `dxcodes` (typed) wins over `concept` (a dictionary key, or a diagnosis code picked from the data). Never falls back to another condition:
+// only an ABSENT concept takes the default. Returns { key (dictionary key or null), codes, display }. Codes reach SQL only through q.add().
+function pickCondition(a, dflt = 'diabetes') {
+  const dict = require('./knowledge').terminology.CONDITIONS;
+  const fail = m => Object.assign(new Error(m), { status: 400 });
+  const typed = String(a.dxcodes === undefined || a.dxcodes === null ? '' : a.dxcodes).split(',').map(x => x.trim()).filter(Boolean);
+  const v = typed.length ? null : String(a.concept === undefined || a.concept === null ? dflt : a.concept);
+  if (v !== null) {
+    if (!v) throw fail('Pick a condition from the list or type diagnosis code(s)');
+    const key = Object.hasOwn(dict, v) ? v : Object.keys(dict).find(k => dict[k].code === v);
+    if (key) return { key, codes: [dict[key].code], display: dict[key].display };
+  }
+  const codes = [...new Set(v === null ? typed : [v])];
+  if (codes.length > 50) throw fail('At most 50 codes');
+  if (codes.some(c => !/^[A-Za-z0-9.\-]{1,30}$/.test(c))) throw fail('Pick a condition from the list: a diagnosis code may hold letters, digits, dots and hyphens only');
+  return { key: null, codes, display: `diagnosis code ${codes.join(', ')}` };
+}
+// A section saying how many records carry codes that are not from the built-in list (nothing for a built-in condition).
+function conditionCheck(c, pick) {
+  if (pick.key) return [];
+  return [{ name: 'check', title: 'Diagnosis code(s) chosen', sql: q => `${c.with}
+    SELECT count(*)::int AS records, count(DISTINCT patient_id)::int AS patients_with_record, CASE WHEN count(*) = 0 THEN 'No results for this code' ELSE '' END AS note
+    FROM dx WHERE code = ANY(${q.add(pick.codes, 'text[]')})` }];
+}
+const DXCODES_PARAM = { name: 'dxcodes', label: 'or diagnosis code(s), comma separated', type: 'text' };
+
 // ======================================================================
 // SECTION: Custom analytic in plain English  (was custom-analytic.js)
 // ======================================================================
@@ -1722,21 +1749,20 @@ module.exports = function extend(k) {
   });
 
   // cost_by_condition: patients with the chosen condition (diagnosis code) versus everyone else in the cohort
-  const costByCondition = v4 => (a, c) => [S('compare', v4 ? 'Cost per patient, last 12 months: with the condition vs the rest' : 'Cost per patient: with the condition vs the rest', q => {
-    const k = T.CONDITIONS[a.concept] || T.CONDITIONS.diabetes;
+  const costByCondition = v4 => (a, c) => { const k = pickCondition(a); return [...conditionCheck(c, k), S('compare', v4 ? 'Cost per patient, last 12 months: with the condition vs the rest' : 'Cost per patient: with the condition vs the rest', q => {
     return `${c.with},
-    g AS (SELECT p.patient_id, EXISTS (SELECT 1 FROM dx WHERE dx.patient_id = p.patient_id AND dx.code = ${q.add(k.code, 'text')}) AS has FROM p),
+    g AS (SELECT p.patient_id, EXISTS (SELECT 1 FROM dx WHERE dx.patient_id = p.patient_id AND dx.code = ANY(${q.add(k.codes, 'text[]')})) AS has FROM p),
     f AS (SELECT g.patient_id, g.has, count(cl.patient_id) AS claims, COALESCE(sum(cl.billed_amount), 0) AS billed, COALESCE(sum(cl.allowed_amount), 0) AS allowed, COALESCE(sum(cl.paid_amount), 0) AS paid, COALESCE(sum(cl.patient_amount), 0) AS pat
       FROM g LEFT JOIN cl ON cl.patient_id = g.patient_id ${v4 ? `AND ${insWindow('cl.service_start')}` : ''} GROUP BY g.patient_id, g.has)
-    SELECT CASE WHEN has THEN ${q.add('With ' + (k.display || a.concept), 'text')} ELSE 'Everyone else in the cohort' END AS grp, count(*)::int AS patients,
+    SELECT CASE WHEN has THEN ${q.add('With ' + k.display, 'text')} ELSE 'Everyone else in the cohort' END AS grp, count(*)::int AS patients,
       count(*) FILTER (WHERE claims > 0)::int AS patients_with_claims, round(avg(claims), 2)::float8 AS claims_per_patient,
       round(avg(billed), 2)::float8 AS billed_per_patient, round(avg(allowed), 2)::float8 AS allowed_per_patient, round(avg(paid), 2)::float8 AS paid_per_patient, round(avg(pat), 2)::float8 AS patient_share_per_patient
     FROM f GROUP BY has HAVING count(*) >= ${INS_MIN} ORDER BY has DESC`;
-  })];
+  })]; };
   insDef({
     id: 'cost_by_condition', uses: 'cl', category: 'Insurance & cost', title: 'Cost by condition', insurance: true, only: ['v2', 'v4'],
     description: 'V2: claims, billed, allowed, paid and patient share per patient (patients without claims count as 0) for patients with the chosen condition (diagnosis code) versus the rest of the cohort, all time. V4: only claims in the 12 months before the as-of date. Unadjusted: age, sex and case mix are not accounted for.' + INS_NOTE,
-    params: [{ name: 'concept', label: 'Condition', type: 'select', default: 'diabetes', options: () => Object.entries(T.CONDITIONS).map(([k, v]) => ({ value: k, label: v.display })) }],
+    params: [{ name: 'concept', label: 'Condition', type: 'select', default: 'diabetes', fromData: 'cond' }, DXCODES_PARAM],
     v3: costByCondition(false), v4: costByCondition(true)
   });
 
@@ -2045,9 +2071,7 @@ module.exports = function extend(k) {
   };
   const PICO_OUT = { ed: 'EMER', imp: 'IMP' }; // outcome -> encounter class (server-defined, never user text)
   const picoParse = (a, peco) => {
-    const concept = a.concept === undefined ? 'diabetes' : String(a.concept); // undefined = default (smoke test); '' = the user picked nothing
-    if (!Object.hasOwn(T.CONDITIONS, concept)) throw new Error('Pick a condition from the list');
-    const cond = T.CONDITIONS[concept];
+    const cond = pickCondition(a), concept = cond.key; // absent = default (smoke test); '' = the user picked nothing
     const etype = peco ? (a.etype === undefined || a.etype === '' ? 'drug' : String(a.etype)) : 'drug';
     if (etype !== 'drug' && etype !== 'dx') throw new Error('Exposure type must be drug or diagnosis');
     const what = peco ? 'Exposure' : 'Intervention';
@@ -2055,7 +2079,7 @@ module.exports = function extend(k) {
     if (!iv.length) throw new Error(`Enter at least one ${peco ? 'exposure' : 'intervention RxNorm'} code`);
     const cmpList = picoCodes(a.cmp, 'Comparison code(s)'), cmp = cmpList.length ? cmpList : null;
     if (cmp && cmp.some(x => iv.includes(x))) throw new Error(`A code cannot be in both the ${what.toLowerCase()} and the comparison list`);
-    if (etype === 'dx' && [...iv, ...(cmp || [])].includes(cond.code)) throw new Error('The exposure or comparison code cannot be the index condition itself');
+    if (etype === 'dx' && [...iv, ...(cmp || [])].some(x => cond.codes.includes(x))) throw new Error('The exposure or comparison code cannot be the index condition itself');
     const days = Math.round(Math.min(Math.max(num(a.days, 365), 30), 1825));
     const outcome = a.outcome === undefined || a.outcome === '' ? (peco ? 'dx' : 'ed') : String(a.outcome);
     if (!(Object.hasOwn(PICO_OUT, outcome) || (peco && outcome === 'dx'))) throw new Error(peco ? 'Outcome must be ED visit, inpatient admission or new diagnosis' : 'Outcome must be ED visit or Inpatient admission');
@@ -2063,13 +2087,13 @@ module.exports = function extend(k) {
     if (outcome === 'dx') {
       ocode = picoCodes(a.ocode === undefined ? '709044004' : a.ocode, 'Outcome diagnosis code(s)');
       if (!ocode.length) throw new Error('Enter at least one outcome diagnosis code');
-      if (ocode.includes(cond.code)) throw new Error('The outcome code cannot be the index condition itself');
+      if (ocode.some(x => cond.codes.includes(x))) throw new Error('The outcome code cannot be the index condition itself');
     }
     return { peco: !!peco, concept, cond, etype, iv, cmp, days, outcome, cls: PICO_OUT[outcome] || null, ocode, word: peco ? 'exposure' : 'intervention' };
   };
   // Returns "<scope CTEs>, pu, el, fl, arms" (no SELECT). arms.arm: I, C, N (neither) or P (prior exposure, excluded).
   const picoArms = (pp, c, q) => {
-    const dxP = q.add([pp.cond.code], 'text[]'), ivP = q.add(pp.iv, 'text[]'), cmpP = pp.cmp ? q.add(pp.cmp, 'text[]') : null;
+    const dxP = q.add(pp.cond.codes, 'text[]'), ivP = q.add(pp.iv, 'text[]'), cmpP = pp.cmp ? q.add(pp.cmp, 'text[]') : null;
     const tbl = pp.etype === 'dx' ? 'dx' : 'rx', dt = pp.etype === 'dx' ? 'x.onset_date' : 'x.prescribed_date::date';
     const has = (P, inWin) => `EXISTS (SELECT 1 FROM ${tbl} x WHERE x.patient_id = el.patient_id AND x.code = ANY(${P}) AND ${dt} ${inWin ? 'BETWEEN el.idx AND el.idx + 90' : '< el.idx'})`;
     return `${c.with},
@@ -2148,20 +2172,21 @@ module.exports = function extend(k) {
     S('counts', `Outcome counts: ${OUT_LABEL[pp.outcome]} in days 91-${90 + pp.days}`, q => picoCounts(pp, c, q)),
     S('effect', `Effect estimate (${pp.word} vs comparison, unadjusted)`, q => picoEffect(pp, c, q))
   ];
-  const CONDITION_PARAM = { name: 'concept', label: 'Condition', type: 'select', default: 'diabetes', modes: ['v4', 'v5'], options: () => Object.entries(T.CONDITIONS).map(([k, v]) => ({ value: k, label: v.display })) };
+  const CONDITION_PARAM = { name: 'concept', label: 'Condition', type: 'select', default: 'diabetes', modes: ['v4', 'v5'], fromData: 'cond' };
+  const CONDITION_CODES = { ...DXCODES_PARAM, modes: ['v4', 'v5'] };
   const DAYS_PARAM = { name: 'days', label: 'Follow-up days after day 90 (30-1825)', type: 'number', default: 365, modes: ['v4', 'v5'] };
 
   def({
     id: 'pico_study', category: 'Evidence (PICO/PECO)', title: 'PICO study: intervention vs comparison',
     description: 'V4 only. In patients with the chosen condition (index = first dated diagnosis), compares people who started the intervention drug within 90 days of the index date (new users only) with a comparison group, using a landmark design: exposure is fixed in days 0-90 and outcomes are counted from day 91 (patients who already had the outcome by day 90 are removed). Returns the attrition table, outcome counts per arm, and the risk ratio and odds ratio with 95% intervals, absolute risk difference and NNT/NNH. Observational and unadjusted, so for hypotheses only.',
     params: [
-      CONDITION_PARAM,
+      CONDITION_PARAM, CONDITION_CODES,
       { name: 'iv', label: 'Intervention RxNorm code(s), comma separated', type: 'text', default: '861007', modes: ['v4', 'v5'] },
       { name: 'cmp', label: 'Comparison code(s) (blank = not on the intervention)', type: 'text', modes: ['v4', 'v5'] },
       { name: 'outcome', label: 'Outcome', type: 'select', default: 'ed', modes: ['v4', 'v5'], options: [{ value: 'ed', label: 'ED visit' }, { value: 'imp', label: 'Inpatient admission' }] },
       DAYS_PARAM
     ],
-    v4: (a, c) => picoSections(picoParse(a, false), c)
+    v4: (a, c) => { const pp = picoParse(a, false); return [...conditionCheck(c, pp.cond), ...picoSections(pp, c)]; }
   });
 
   // ---- Step 4.2: PECO variant. Same engine; the exposure can be a drug or a diagnosis, and the outcome can be a new diagnosis. ----
@@ -2169,7 +2194,7 @@ module.exports = function extend(k) {
     id: 'peco_study', category: 'Evidence (PICO/PECO)', title: 'PECO study: exposure vs comparison',
     description: 'V4 only. Same landmark design as the PICO study, but the exposure can be a drug (RxNorm) or another diagnosis (SNOMED CT) recorded within 90 days of the index diagnosis (new exposure only), and the outcome can also be a new diagnosis code first recorded in days 91 onward (anyone with that diagnosis by day 90 is removed). Returns attrition, outcome counts and unadjusted risk and odds ratios. Observational; confounding is likely, so for hypotheses only.',
     params: [
-      CONDITION_PARAM,
+      CONDITION_PARAM, CONDITION_CODES,
       { name: 'etype', label: 'Exposure type', type: 'select', default: 'drug', modes: ['v4', 'v5'], options: [{ value: 'drug', label: 'Drug (RxNorm code)' }, { value: 'dx', label: 'Diagnosis (SNOMED CT code)' }] },
       { name: 'iv', label: 'Exposure code(s), comma separated', type: 'text', default: '861007', modes: ['v4', 'v5'] },
       { name: 'cmp', label: 'Comparison code(s) (blank = not exposed)', type: 'text', modes: ['v4', 'v5'] },
@@ -2177,7 +2202,7 @@ module.exports = function extend(k) {
       { name: 'ocode', label: 'Outcome diagnosis code(s) (when outcome = new diagnosis)', type: 'text', default: '709044004', modes: ['v4', 'v5'] },
       DAYS_PARAM
     ],
-    v4: (a, c) => picoSections(picoParse(a, true), c)
+    v4: (a, c) => { const pp = picoParse(a, true); return [...conditionCheck(c, pp.cond), ...picoSections(pp, c)]; }
   });
   // ---- Step 5.2a: Pathway frequencies (V4). Chain per patient: step 1 -> step 2 -> step 3 (escalation / outcome). ----
   // Only the fixed kind strings below go into SQL; the pathway key is checked with Object.hasOwn; window is a clamped number.
@@ -2259,10 +2284,9 @@ module.exports = function extend(k) {
   // ---- Step 5.3: Checkpoint timing bands (V4). Days from first diagnosis to first ED visit or admission. ----
   // Escalation = first ED/inpatient event strictly after the index date (same rule as Step 5.2). Only server-defined strings go into SQL.
   const checkpointSql = (c, a, q) => {
-    if (!Object.hasOwn(T.CONDITIONS, a.concept)) throw new Error('Pick a condition from the list');
-    const W = clampInt(a.window, 90, 7, 1825), dxP = q.add(T.CONDITIONS[a.concept].code, 'text');
+    const W = clampInt(a.window, 90, 7, 1825), dxP = q.add(pickCondition(a).codes, 'text[]');
     const base = `${c.with}, ${eventStreamCte(q)},
-      idx AS (SELECT patient_id, min(d) AS idx FROM ev WHERE kind = 'dx' AND code = ${dxP} GROUP BY patient_id),
+      idx AS (SELECT patient_id, min(d) AS idx FROM ev WHERE kind = 'dx' AND code = ANY(${dxP}) GROUP BY patient_id),
       esc AS (SELECT e.patient_id, min(e.d) AS d FROM ev e JOIN idx i ON i.patient_id = e.patient_id
               WHERE e.kind IN ('ed', 'imp') AND e.d > i.idx AND e.d <= i.idx + ${W} GROUP BY e.patient_id),
       t AS (SELECT i.patient_id, (x.d - i.idx) AS lag FROM idx i LEFT JOIN esc x ON x.patient_id = i.patient_id WHERE i.idx + ${W} <= (SELECT d FROM ref))`;
@@ -2273,10 +2297,10 @@ module.exports = function extend(k) {
     id: 'checkpoint_timing', category: 'Pathways', title: 'Checkpoint timing (days from diagnosis to first escalation)',
     description: 'V4 only. For patients with the chosen condition (index = first dated diagnosis), counts how soon the first ED visit or inpatient admission follows: early (1-3 days), mid (4-9 days), late (10 days or more, up to the window) or never within the window. Same-day events do not count. Only patients with a full window of follow-up before the as-of date are included (the rest are counted as excluded, because a short follow-up would inflate "never"). Counts only, no patient ids.',
     params: [
-      CONDITION_PARAM,
+      CONDITION_PARAM, CONDITION_CODES,
       { name: 'window', label: 'Days to look for escalation (7-1825)', type: 'number', default: 90, modes: ['v4', 'v5'] }
     ],
-    v4: (a, c) => [
+    v4: (a, c) => [...conditionCheck(c, pickCondition(a)),
       S('scope', 'Patients and follow-up', q => `${checkpointSql(c, a, q).base}
         SELECT (SELECT count(*) FROM idx)::int AS patients_with_condition,
           ((SELECT count(*) FROM idx) - count(*))::int AS excluded_short_followup, count(*)::int AS eligible,
@@ -2294,11 +2318,11 @@ module.exports = function extend(k) {
   // Only fixed strings and clamped numbers go into SQL; the condition key is checked with Object.hasOwn.
   const KM_EVENTS = ['death', 'readmission'];
   const kmParse = (a) => {
-    if (!Object.hasOwn(T.CONDITIONS, a.concept)) throw new Error('Pick a condition from the list');
+    const pick = pickCondition(a);
     const event = a.event === undefined || a.event === null || a.event === '' ? 'death' : String(a.event);
     if (!KM_EVENTS.includes(event)) throw new Error('Event must be death or readmission');
     const b = Math.round(num(a.bucket, 7));
-    return { concept: a.concept, event, maxDays: clampInt(a.maxDays, 365, 30, 1825), bucket: [1, 7, 30].includes(b) ? b : 7 };
+    return { concept: pick.key, pick, event, maxDays: clampInt(a.maxDays, 365, 30, 1825), bucket: [1, 7, 30].includes(b) ? b : 7 };
   };
   // Returns the CTE list (no WITH, no leading comma). km(patient_id, t, ev) is the frame every KM section reads.
   //   death:       origin = first dated diagnosis (not after the as-of date); event = death date on or after the origin and inside the limit.
@@ -2307,7 +2331,7 @@ module.exports = function extend(k) {
   //   limit = min(origin + maxDays, as-of date); anyone without the event is censored at the limit (or at death for readmission).
   //   Patients who died before their origin are left out.
   const kmCtes = (kp, q) => {
-    const first = `idx AS (SELECT patient_id, min(onset_date) AS o FROM dx WHERE code = ${q.add(T.CONDITIONS[kp.concept].code, 'text')} AND onset_date IS NOT NULL GROUP BY patient_id),
+    const first = `idx AS (SELECT patient_id, min(onset_date) AS o FROM dx WHERE code = ANY(${q.add(kp.pick.codes, 'text[]')}) AND onset_date IS NOT NULL GROUP BY patient_id),
       dd AS (SELECT patient_id, CASE WHEN pj->>'deceasedDateTime' ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])' THEN left(pj->>'deceasedDateTime', 10)::date END AS dd FROM p)`;
     const lim = (src) => `lim AS (SELECT i.patient_id, i.o, d.dd, LEAST(i.o + ${kp.maxDays}, (SELECT d FROM ref)) AS lim FROM ${src} i JOIN dd d ON d.patient_id = i.patient_id
               WHERE i.o <= (SELECT d FROM ref) AND (d.dd IS NULL OR d.dd >= i.o))`;
@@ -2368,14 +2392,14 @@ module.exports = function extend(k) {
     id: 'kaplan_meier', category: 'Survival', title: 'Kaplan-Meier survival (time to event)',
     description: 'V4 only. Time to death (from the first dated diagnosis of the chosen condition; uses the death date on the Patient record, Step 3.1, so on data without death dates every patient is censored) or to first inpatient readmission (from the first inpatient discharge on or after that diagnosis; the next admission starting after the discharge date; a death before readmission censors the patient). Patients are censored at the as-of date or after the chosen number of days, whichever comes first; patients who died before their first diagnosis are left out. Unadjusted, one origin per patient. Counts only, no patient ids. In synthetic data deaths follow the generator\'s assumptions, not real mortality.',
     params: [
-      CONDITION_PARAM,
+      CONDITION_PARAM, CONDITION_CODES,
       { name: 'event', label: 'Event', type: 'select', default: 'death', modes: ['v4', 'v5'], options: [{ value: 'death', label: 'Death' }, { value: 'readmission', label: 'First readmission after discharge' }] },
       { name: 'maxDays', label: 'Follow-up horizon, days (30-1825)', type: 'number', default: 365, modes: ['v4', 'v5'] },
       { name: 'bucket', label: 'Days per table row', type: 'select', default: '7', modes: ['v4', 'v5'], options: [{ value: '1', label: '1 day' }, { value: '7', label: '7 days' }, { value: '30', label: '30 days' }] }
     ],
     v4: (a, c) => {
       const kp = kmParse(a);
-      return [
+      return [...conditionCheck(c, kp.pick),
         S('scope', 'Patients, events and censoring', q => `${c.with}, ${kmCtes(kp, q)}
           SELECT (SELECT count(*) FROM idx)::int AS patients_with_condition, count(*)::int AS in_analysis,
             count(*) FILTER (WHERE ev = 1)::int AS events, count(*) FILTER (WHERE ev = 0)::int AS censored,
@@ -2404,7 +2428,12 @@ module.exports = function extend(k) {
     return out;
   };
   const sequenceSql = (c, a, q) => {
-    const only = a.concept === undefined || a.concept === null || a.concept === '' || a.concept === 'all' ? null : String(a.concept);
+    let only = a.concept === undefined || a.concept === null || a.concept === '' || a.concept === 'all' ? null : String(a.concept);
+    let typed = null;
+    if (String(a.dxcodes || '').trim()) {
+      if (!only) throw new Error('Choose the condition whose drugs to follow, then type your diagnosis code(s)');
+      typed = pickCondition({ dxcodes: a.dxcodes }).codes;
+    }
     const fl = (c && c.firstLine) || T.TREATMENT_MAP;
     if (only && !Object.hasOwn(fl, only)) throw new Error('Pick a condition from the list');
     const pairs = seqPairs(only, fl);
@@ -2412,7 +2441,7 @@ module.exports = function extend(k) {
     return `${c.with},
       pairs(o, cond, a, b, cond_label, a_label, b_label) AS (VALUES ${pairs.map(x => `(${x.o}, ${q.add(x.cond.code, 'text')}, ${q.add(x.a.code, 'text')}, ${q.add(x.b.code, 'text')}, ${q.add(x.cond.display, 'text')}, ${q.add(x.a.display, 'text')}, ${q.add(x.b.display, 'text')})`).join(', ')}),
       fa AS (SELECT patient_id, code, min(prescribed_date::date) AS d FROM rx WHERE prescribed_date IS NOT NULL AND code IS NOT NULL GROUP BY patient_id, code),
-      cd AS (SELECT DISTINCT patient_id, code FROM dx),
+      cd AS (${typed ? `SELECT DISTINCT patient_id, ${q.add(T.CONDITIONS[only].code, 'text')} AS code FROM dx WHERE code = ANY(${q.add(typed, 'text[]')})` : 'SELECT DISTINCT patient_id, code FROM dx'}),
       j AS (SELECT pr.*, c2.patient_id, x.d AS da, y.d AS db FROM pairs pr JOIN cd c2 ON c2.code = pr.cond
             LEFT JOIN fa x ON x.patient_id = c2.patient_id AND x.code = pr.a LEFT JOIN fa y ON y.patient_id = c2.patient_id AND y.code = pr.b)
       SELECT cond_label AS condition, a_label AS earlier_line_drug, b_label AS later_line_drug, count(*)::int AS patients_with_condition,
@@ -2431,9 +2460,10 @@ module.exports = function extend(k) {
     id: 'medication_sequence', category: 'Pathways', title: 'Medication sequence (earlier-line to later-line drug)',
     description: 'V4 only. Uses the order of drugs in the treatment map (first-line first). For each condition and each pair of its drugs, among patients with the condition who had the earlier-line drug, shows how many started the later-line drug strictly after it, how many on the same day and how many had the later-line drug first, with the median gap in days between the two first fills. First fill per drug only; the table cannot tell a switch from an add-on. Counts only, no patient ids. In synthetic data prescribing follows the generator\'s rules.',
     params: [
-      { name: 'concept', label: 'Condition', type: 'select', default: 'all', modes: ['v4', 'v5'], options: () => [{ value: 'all', label: 'All conditions in the treatment map' }].concat(Object.keys(T.TREATMENT_MAP).filter(k => seqPairs(k).length).map(k => ({ value: k, label: T.CONDITIONS[k].display }))) }
+      { name: 'concept', label: 'Condition', type: 'select', default: 'all', modes: ['v4', 'v5'], options: () => [{ value: 'all', label: 'All conditions in the treatment map' }].concat(Object.keys(T.TREATMENT_MAP).filter(k => seqPairs(k).length).map(k => ({ value: k, label: T.CONDITIONS[k].display }))) },
+      { name: 'dxcodes', label: 'Your diagnosis code(s) for that condition (optional)', type: 'text', modes: ['v4', 'v5'] }
     ],
-    v4: (a, c) => [S('sequence', 'Earlier-line to later-line drug', q => sequenceSql(c, a, q))]
+    v4: (a, c) => [...(String(a.dxcodes || '').trim() ? conditionCheck(c, pickCondition({ dxcodes: a.dxcodes })) : []), S('sequence', 'Earlier-line to later-line drug', q => sequenceSql(c, a, q))]
   });
 
   // ---- Step T.2: Inpatient trajectory, episode frame and scope check (V4) ---------------------
@@ -2941,7 +2971,7 @@ def({
 def({
   id: 'comorbidity', category: 'Conditions', title: 'Comorbidity patterns',
   description: 'V1/V2: which condition pairs occur together (lift > 1 = more than chance). V4: ordered pairs, i.e. condition B diagnosed within N days after condition A, with median gap.',
-  params: [P.concept, { name: 'windowDays', label: 'Window (days, V4/V5)', type: 'number', default: 365, modes: ['v4', 'v5'] }, P.topN],
+  params: [{ ...P.concept, label: 'First condition (V4/V5)', fromData: 'dx', modes: ['v4', 'v5'] }, { ...DXCODES_PARAM, modes: ['v4', 'v5'] }, { name: 'windowDays', label: 'Window (days, V4/V5)', type: 'number', default: 365, modes: ['v4', 'v5'] }, P.topN],
   v1: (a, c) => [S('pairs', 'Condition pairs co-mentioned in text', (q) => `${c.with}, ${conceptCte(q, entriesOf(T.CONDITIONS))},
       pc AS (SELECT DISTINCT patient_id, key, label FROM (${hitsSql(['dx', 'en'])}) h),
       cnt AS (SELECT key, count(*) AS c FROM pc GROUP BY key)
@@ -2951,25 +2981,26 @@ def({
       pc AS (SELECT patient_id, code AS key, COALESCE(max(${DISPLAY}), code) AS label FROM dx WHERE code IN (SELECT code FROM top) GROUP BY patient_id, code),
       cnt AS (SELECT key, count(*) AS c FROM pc GROUP BY key)
       ${pairSql('pc', '(SELECT count(*) FROM p)')}`)],
-  v4: (a, c) => [S('ordered_pairs', `B diagnosed within ${num(a.windowDays, 365)} days after A`, () => `${c.with},
+  v4: (a, c) => { const pick = a.concept || String(a.dxcodes || '').trim() ? pickCondition(a) : null;   // nothing chosen = all pairs
+    return [...(pick ? conditionCheck(c, pick) : []), S('ordered_pairs', `B diagnosed within ${num(a.windowDays, 365)} days after A`, q => { const chosen = pick ? q.add(pick.codes, 'text[]') : null; return `${c.with},
       top AS (SELECT code FROM dx GROUP BY code ORDER BY count(DISTINCT patient_id) DESC LIMIT ${num(a.topN, 10)}),
-      fo AS (SELECT patient_id, code, min(onset_date) AS d, COALESCE(max(${DISPLAY}), code) AS label FROM dx WHERE onset_date IS NOT NULL AND code IN (SELECT code FROM top) GROUP BY patient_id, code),
+      fo AS (SELECT patient_id, code, min(onset_date) AS d, COALESCE(max(${DISPLAY}), code) AS label FROM dx WHERE onset_date IS NOT NULL AND (code IN (SELECT code FROM top)${chosen ? ` OR code = ANY(${chosen})` : ''}) GROUP BY patient_id, code),
       cnt AS (SELECT code, count(*) AS c FROM fo GROUP BY code)
       SELECT a.label AS first_condition, b.label AS then_condition, count(*)::int AS patients, ca.c::int AS patients_with_first,
         ${pct('count(*)', 'ca.c')} AS pct_of_first, percentile_cont(0.5) WITHIN GROUP (ORDER BY (b.d - a.d)::float8)::float8 AS median_days_gap
       FROM fo a JOIN fo b ON a.patient_id = b.patient_id AND a.code <> b.code AND b.d > a.d AND b.d <= a.d + ${num(a.windowDays, 365)}
-      JOIN cnt ca ON ca.code = a.code ${cond(a) ? `WHERE a.code = '${cond(a).code}'` : ''}
-      GROUP BY a.label, b.label, ca.c ORDER BY patients DESC LIMIT 25`)]
+      JOIN cnt ca ON ca.code = a.code ${chosen ? `WHERE a.code = ANY(${chosen})` : ''}
+      GROUP BY a.label, b.label, ca.c ORDER BY patients DESC LIMIT 25`; })]; }
 });
 
 // ---- 6. Treatment patterns ----------------------------------------------------
-const tm = (a, c) => { const fl = (c && c.firstLine) || T.TREATMENT_MAP; const k = Object.hasOwn(fl, a.concept) ? a.concept : 'diabetes'; if (!fl[k] || !fl[k].length) { const e = new Error(`No first-line drug is left for ${T.CONDITIONS[k].display} (all were rejected in the review table)`); e.status = 400; throw e; } return { key: k, c: T.CONDITIONS[k], meds: fl[k].map(m => ({ key: m, ...T.MEDICATIONS[m] })) }; };
+const tm = (a, c) => { const fl = (c && c.firstLine) || T.TREATMENT_MAP; const k = a.concept === undefined || a.concept === null || a.concept === '' ? 'diabetes' : a.concept; if (!Object.hasOwn(fl, k)) { const e = new Error('Pick a condition from the list'); e.status = 400; throw e; } if (!fl[k] || !fl[k].length) { const e = new Error(`No first-line drug is left for ${T.CONDITIONS[k].display} (all were rejected in the review table)`); e.status = 400; throw e; } return { key: k, c: T.CONDITIONS[k], codes: String(a.dxcodes || '').trim() ? pickCondition({ dxcodes: a.dxcodes }).codes : [T.CONDITIONS[k].code], meds: fl[k].map(m => ({ key: m, ...T.MEDICATIONS[m] })) }; };
 const medValues = (q, meds) => `mv(code,label) AS (VALUES ${meds.map(m => `(${q.add(m.code, 'text')},${q.add(m.display, 'text')})`).join(',')})`;
 def({
   id: 'treatment_patterns', category: 'Medications', title: 'Treatment patterns (condition to first-line drugs)',
   description: 'Share of patients with a condition who receive the expected first-line drugs. V4 adds time from diagnosis to first prescription and flags drugs started before the diagnosis.',
-  params: [{ name: 'concept', label: 'Condition', type: 'select', options: () => Object.keys(T.TREATMENT_MAP).map(k => ({ value: k, label: T.CONDITIONS[k].display })), default: 'diabetes' }],
-  v1: (a, c) => { const t = tm(a, c);
+  params: [{ name: 'concept', label: 'Condition', type: 'select', options: () => Object.keys(T.TREATMENT_MAP).map(k => ({ value: k, label: T.CONDITIONS[k].display })), default: 'diabetes' }, { name: 'dxcodes', label: 'Your diagnosis code(s) for that condition (optional)', type: 'text', modes: ['v2', 'v3', 'v4', 'v5'] }],
+  v1: (a, c) => { if (String(a.dxcodes || '').trim()) throw Object.assign(new Error('Typed codes need V2 to V5'), { status: 400 }); const t = tm(a, c);
     const pre = (q) => `${c.with}, ${conceptCte(q, [{ key: t.key, label: t.c.display, terms: t.c.terms }])},
       cp AS (SELECT DISTINCT patient_id FROM (${hitsSql(['dx', 'en'])}) h),
       concepts2 AS (SELECT * FROM (VALUES ${t.meds.map(m => `(${q.add(m.key, 'text')},${q.add(m.display, 'text')},${q.add(POS(m.terms), 'text')},${q.add(NEG(m.terms), 'text')})`).join(',')}) v(key,label,pos,neg)),
@@ -2980,19 +3011,19 @@ def({
       { keys: ['drug'], sql: (q) => `${pre(q)}
       SELECT label AS drug, ${DD_AGG()} FROM rp GROUP BY label
       UNION ALL SELECT 'ANY first-line drug', ${DD_AGG()} FROM rp` })]; },
-  v3: (a, c) => { const t = tm(a, c);
+  v3: (a, c) => { const t = tm(a, c), check = String(a.dxcodes || '').trim() ? conditionCheck(c, pickCondition({ dxcodes: a.dxcodes })) : [];
     const pre = (q) => `${c.with}, ${medValues(q, t.meds)},
-      cp AS (SELECT DISTINCT patient_id FROM dx WHERE code = ${q.add(t.c.code, 'text')}),
+      cp AS (SELECT DISTINCT patient_id FROM dx WHERE code = ANY(${q.add(t.codes, 'text[]')})),
       rp AS (SELECT DISTINCT patient_id, code FROM rx WHERE code IN (SELECT code FROM mv) AND patient_id IN (SELECT patient_id FROM cp))`;
-    return [S('by_drug', `${t.c.display}: patients with first-line drug codes`, (q) => `${pre(q)}
+    return [...check, S('by_drug', `${t.c.display}: patients with first-line drug codes`, (q) => `${pre(q)}
       SELECT mv.label AS drug, count(rp.patient_id)::int AS patients_on_drug, (SELECT count(*) FROM cp)::int AS patients_with_condition, ${pct('count(rp.patient_id)', '(SELECT count(*) FROM cp)')} AS pct FROM mv LEFT JOIN rp ON rp.code = mv.code GROUP BY mv.label
       UNION ALL SELECT 'ANY first-line drug', count(DISTINCT patient_id)::int, (SELECT count(*) FROM cp)::int, ${pct('count(DISTINCT patient_id)', '(SELECT count(*) FROM cp)')} FROM rp ORDER BY patients_on_drug DESC`,
       { keys: ['drug'], sql: (q) => `${pre(q)}
       SELECT mv.label AS drug, ${DD_AGG('rp.patient_id')} FROM mv LEFT JOIN rp ON rp.code = mv.code GROUP BY mv.label
       UNION ALL SELECT 'ANY first-line drug', ${DD_AGG()} FROM rp` })]; },
-  v4: (a, c) => { const t = tm(a, c); return [
+  v4: (a, c) => { const t = tm(a, c); return [...(String(a.dxcodes || '').trim() ? conditionCheck(c, pickCondition({ dxcodes: a.dxcodes })) : []),
     S('time_to_treatment', `${t.c.display}: time from first diagnosis to first first-line prescription`, (q) => `${c.with}, ${medValues(q, t.meds)},
-      fd AS (SELECT patient_id, min(onset_date) AS d FROM dx WHERE code = ${q.add(t.c.code, 'text')} AND onset_date IS NOT NULL GROUP BY patient_id),
+      fd AS (SELECT patient_id, min(onset_date) AS d FROM dx WHERE code = ANY(${q.add(t.codes, 'text[]')}) AND onset_date IS NOT NULL GROUP BY patient_id),
       fr AS (SELECT patient_id, min(prescribed_date::date) AS d FROM rx WHERE code IN (SELECT code FROM mv) AND prescribed_date IS NOT NULL GROUP BY patient_id),
       j AS (SELECT fd.patient_id, (fr.d - fd.d) AS lag FROM fd LEFT JOIN fr ON fr.patient_id = fd.patient_id)
       SELECT count(*)::int AS patients_with_condition, count(lag)::int AS ever_treated, ${pct('count(lag)', 'count(*)')} AS pct_treated,
@@ -3002,12 +3033,12 @@ def({
         percentile_cont(0.25) WITHIN GROUP (ORDER BY lag) FILTER (WHERE lag >= 0)::float8 AS p25_days, percentile_cont(0.75) WITHIN GROUP (ORDER BY lag) FILTER (WHERE lag >= 0)::float8 AS p75_days
       FROM j`),
     S('by_drug', 'Time to first prescription by drug', (q) => `${c.with}, ${medValues(q, t.meds)},
-      fd AS (SELECT patient_id, min(onset_date) AS d FROM dx WHERE code = ${q.add(t.c.code, 'text')} AND onset_date IS NOT NULL GROUP BY patient_id)
+      fd AS (SELECT patient_id, min(onset_date) AS d FROM dx WHERE code = ANY(${q.add(t.codes, 'text[]')}) AND onset_date IS NOT NULL GROUP BY patient_id)
       SELECT mv.label AS drug, count(*)::int AS patients, percentile_cont(0.5) WITHIN GROUP (ORDER BY (f.d - fd.d)::float8)::float8 AS median_days_from_diagnosis
       FROM (SELECT patient_id, code, min(prescribed_date::date) AS d FROM rx WHERE prescribed_date IS NOT NULL GROUP BY 1,2) f
       JOIN fd ON fd.patient_id = f.patient_id JOIN mv ON mv.code = f.code GROUP BY mv.label ORDER BY patients DESC`,
       { keys: ['drug'], sql: (q) => `${c.with}, ${medValues(q, t.meds)},
-      fd AS (SELECT patient_id, min(onset_date) AS d FROM dx WHERE code = ${q.add(t.c.code, 'text')} AND onset_date IS NOT NULL GROUP BY patient_id)
+      fd AS (SELECT patient_id, min(onset_date) AS d FROM dx WHERE code = ANY(${q.add(t.codes, 'text[]')}) AND onset_date IS NOT NULL GROUP BY patient_id)
       SELECT mv.label AS drug, ${DD_AGG('f.patient_id')}
       FROM (SELECT patient_id, code, min(prescribed_date::date) AS d FROM rx WHERE prescribed_date IS NOT NULL GROUP BY 1,2) f
       JOIN fd ON fd.patient_id = f.patient_id JOIN mv ON mv.code = f.code GROUP BY mv.label` })]; }
@@ -3682,6 +3713,10 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     const optsFor = async p => {
       if (p.fromData === 'ob') return [{ value: '', label: '(type codes below)' }, ...await testOptions(scopeOpts)];
       if (p.fromData === 'screen') return [{ value: '', label: '(type codes below)' }, ...await screenOptions(scopeOpts)];
+      if (p.fromData === 'cond') {
+        if (!dx) dx = await conceptOptions(scopeOpts).catch(() => dictOptions());
+        return [...dx, ...dictOptions().filter(o => !dx.some(x => x.value === o.value))];
+      }
       if (p.fromData !== 'dx') return typeof p.options === 'function' ? p.options() : p.options;
       if (!dx) dx = await conceptOptions(scopeOpts).catch(() => Object.entries(T.CONDITIONS).map(([k, v]) => ({ value: k, label: v.display || v.label })));
       return [{ value: '', label: '(all)' }, ...dx];
@@ -4007,6 +4042,17 @@ async function modeDispatchSelftest() {
     }
   }
   assert.ok(CATALOG.some(a => mo(a).includes('v2')) && CATALOG.some(a => mo(a).includes('v4')) && CATALOG.some(a => mo(a).includes('v1')));
+  // U1: shared condition choice
+  { assert.deepStrictEqual(pickCondition({}).key, 'diabetes');
+    assert.deepStrictEqual(pickCondition({ concept: '44054006' }).key, 'diabetes');
+    assert.deepStrictEqual(pickCondition({ concept: 'diabetes', dxcodes: 'E11, E11.9' }).codes, ['E11', 'E11.9']);
+    for (const bad of [{ concept: '' }, { concept: "x'; --" }, { dxcodes: 'a b' }]) assert.throws(() => pickCondition(bad), e => e.status === 400);
+    const ctx = { with: 'WITH p AS (SELECT 1)' };
+    for (const id of ['cost_by_condition', 'checkpoint_timing', 'kaplan_meier', 'pico_study', 'peco_study', 'comorbidity', 'treatment_patterns', 'medication_sequence']) {
+      const an = CATALOG.find(x => x.id === id); assert.ok(an.params.some(p => p.name === 'dxcodes'), id);
+      const secs = an.v4({ concept: id === 'medication_sequence' ? 'diabetes' : undefined, dxcodes: 'E11' }, ctx);
+      assert.ok(secs.some(x => x.name === 'check'), id);
+      for (const sec of secs.filter(x => x.name !== 'data')) { const q = new Q(), sql = sec.sql(q); assert.ok(!sql.includes("'E11'"), id); assert.ok(q.params.some(v => Array.isArray(v) && v.includes('E11')), `${id} ${sec.name} binds the code`); } } }
   // S1: custom screening
   { const ps = CATALOG.find(a => a.id === 'preventive_screening'), ctx = { with: 'WITH p AS (SELECT 1)' };
     const ok = { screen: 'custom', item: 'pr|71651007', sex: 'female', minAge: '50', maxAge: '74', interval: '2' };

@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-13: choose the condition by code (U1)
+
+- Cost by condition, checkpoint timing, survival, PICO, PECO and comorbidity list conditions found in the data and accept typed diagnosis codes.
+- Treatment patterns and medication sequence accept typed diagnosis codes for the chosen condition; their drug lists are unchanged.
+- An unknown condition is now refused or reported as "No results for this code", never replaced by diabetes. Comorbidity's condition box shows in V4/V5 only, where it works.
+
 ## 2026-12-13: custom preventive screening (S1)
 
 - Screening "Custom screening": pick from the data or type procedure, LOINC or vaccine codes; set sex, age, condition and years between screenings. V2 to V5, with a "due within 90 days" count.

@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 U1 DONE. pickCondition(): data-driven conditions + typed `dxcodes` in 8 analytics; no silent diabetes fallback. treatment_patterns / medication_sequence keep the map dropdown for drugs, codes only replace diagnoses (U2). comorbidity condition now V4/V5 only (V2 ignored it). 32 built-in results unchanged on Postgres. Not: browser.
+
 - 2026-12-13 S1 DONE. preventive_screening "Custom screening": procedure / lab / vaccine codes, sex, age, condition, interval, due in 90 days. Matches both built-ins on Postgres 16 (400 synthetic); custom hides groups under 5. Immunization path only run with an unknown code.
 
 - 2026-12-13 C1 DONE. chronic_control "Custom (LOINC test)": test from data or typed codes, unit, goal, condition. Matches built-in diabetes and BP on Postgres 16 (400 synthetic); custom hides groups under 5, so small years drop. Form checked in headless browser.

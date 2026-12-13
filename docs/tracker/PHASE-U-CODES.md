@@ -15,7 +15,7 @@ Owner request (2026-12-13): the Run analytics analytics should do what C1 (contr
 
 ## Tasks (audit of the CATALOG parameters, 2026-12-13)
 
-- [ ] **U1. Shared condition picker** for `treatment_patterns`, `cost_by_condition`, `checkpoint_timing`, `kaplan_meier`, `medication_sequence`, `pico_study`, `peco_study`, `comorbidity`. Today the list comes from the dictionary (`T.CONDITIONS`, or `TREATMENT_MAP`), and several fall back to diabetes. Add data-driven options and custom diagnosis codes. Do this first: U2 and U6 use it.
+- [x] **U1. Shared condition picker** for `treatment_patterns`, `cost_by_condition`, `checkpoint_timing`, `kaplan_meier`, `medication_sequence`, `pico_study`, `peco_study`, `comorbidity`. Today the list comes from the dictionary (`T.CONDITIONS`, or `TREATMENT_MAP`), and several fall back to diabetes. Add data-driven options and custom diagnosis codes. Do this first: U2 and U6 use it.
 - [ ] **U2. Custom drugs (RxNorm)** for `treatment_patterns` and `medication_sequence` (today only `TREATMENT_MAP`: user gives the first-line and later-line codes) and `medication_adherence` (today a fixed drug list).
 - [ ] **U3. `guideline_adherence`**: takes no parameters and uses the fixed `CONTROL_MEASURES`. Add a user-defined LOINC measure row. Needs C1; reuse its parameters and SQL.
 - [ ] **U4. `vaccination_coverage`**: three fixed vaccines. Add vaccines seen in the data and custom CVX codes. Eligibility by age and sex as in S1.
