@@ -1,5 +1,10 @@
 # Changes
 
+## 2026-12-13: custom preventive screening (S1)
+
+- Screening "Custom screening": pick from the data or type procedure, LOINC or vaccine codes; set sex, age, condition and years between screenings. V2 to V5, with a "due within 90 days" count.
+- Groups under the minimum cell size are not shown. Your settings are not clinical advice.
+
 ## 2026-12-13: custom measure for Chronic disease control (C1)
 
 - Measure "Custom (LOINC test)": pick a test found in the data or type LOINC codes, with unit, goal, optional poor-control threshold and condition. V2 to V5.

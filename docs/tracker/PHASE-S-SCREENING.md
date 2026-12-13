@@ -4,7 +4,7 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md`.
 
 Why: the Analytics tab analytic `preventive_screening` offers only the two programs fixed in `knowledge.js` `SCREENINGS` (mammography women 50-74 every 2 years, colonoscopy age 45-75 every 10 years). Eligibility (`elig()` in `analytics.js`) is age and sex only, and the screening can only be a procedure code. The owner wants to define any screening the way Chronic disease control gets a custom measure (task C1): choose the code, who is eligible, and how often. The two built-in programs stay as they are.
 
-- [ ] **S1. Custom screening program: code, eligibility, interval**
+- [x] **S1. Custom screening program: code, eligibility, interval**
   - Files: `analytics.js` (`sc`, `screenParams`, `elig`, the four functions of `preventive_screening`), `knowledge.js` (shared code picker, optional new built-ins), `index.html` (parameter form), selftest, a check in the style of `disease-sql-check.js`.
   - Do: the "Screening" select gets a last entry "Custom screening". Extra parameters, shown only for it:
     - **What counts as screened**: a *kind* (Procedure, Lab / test, Immunization) and one or more codes (procedure code, LOINC, vaccine code) from the same picker as the query builder. A patient is screened when any dated or undated record with those codes exists.

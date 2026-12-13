@@ -3177,18 +3177,77 @@ def({
 // ---- 9. Preventive screening --------------------------------------------------
 const sc = a => T.SCREENINGS[a.screen] || T.SCREENINGS.mammogram;
 function elig(q, a) { const s = sc(a); return `elig AS (SELECT patient_id FROM p WHERE birth_date IS NOT NULL ${s.gender ? `AND gender = ${q.add(s.gender, 'text')}` : ''} AND EXTRACT(YEAR FROM age((SELECT d FROM ref), birth_date)) BETWEEN ${s.minAge} AND ${s.maxAge})`; }
-const screenParams = [{ name: 'screen', label: 'Screening', type: 'select', options: () => Object.entries(T.SCREENINGS).map(([k, v]) => ({ value: k, label: v.label })), default: 'mammogram' }];
+// S1: "Custom screening": your own code(s), who is eligible and how often. The two built-in programs are untouched.
+// Only server-defined strings reach the SQL; codes, sex, ages, condition and interval go through q.add().
+const KINDS = { pr: ['pr', 'performed_date'], ob: ['ob', 'effective_date'], im: ['im', 'occurrence_date'] };   // [scoped view, date column]
+const sOnly = { modes: C1_MODES, showWhen: { screen: 'custom' } };
+const screenParams = [
+  { name: 'screen', label: 'Screening', type: 'select', options: () => [...Object.entries(T.SCREENINGS).map(([k, v]) => ({ value: k, label: v.label })), { value: 'custom', label: 'Custom screening' }], default: 'mammogram' },
+  { name: 'name', label: 'Name of the program', type: 'text', ...sOnly },
+  { name: 'item', label: 'Counts as screened (from the data)', type: 'select', fromData: 'screen', ...sOnly },
+  { name: 'kind', label: 'or kind of typed code(s)', type: 'select', default: 'pr', options: [{ value: 'pr', label: 'Procedure' }, { value: 'ob', label: 'Lab / test (LOINC)' }, { value: 'im', label: 'Immunization' }], ...sOnly },
+  { name: 'codes', label: 'Typed code(s), comma separated', type: 'text', ...sOnly },
+  { name: 'sex', label: 'Eligible sex', type: 'select', default: '', options: [{ value: '', label: 'Any' }, { value: 'female', label: 'Female' }, { value: 'male', label: 'Male' }], ...sOnly },
+  { name: 'minAge', label: 'Minimum age', type: 'number', default: 0, ...sOnly },
+  { name: 'maxAge', label: 'Maximum age', type: 'number', default: 120, ...sOnly },
+  { name: 'condition', label: 'Only patients with condition', type: 'select', fromData: 'dx', ...sOnly },
+  { name: 'interval', label: 'Years between screenings (V4/V5)', type: 'number', modes: ['v4', 'v5'], showWhen: { screen: 'custom' } }
+];
+function screenPlan(a, timed) {
+  const typed = !blank(a.codes), [pickKind = '', pickCode = ''] = blank(a.item) ? [] : String(a.item).split('|');
+  const kind = typed ? (blank(a.kind) ? 'pr' : String(a.kind)) : pickKind;
+  const codes = [...new Set((typed ? String(a.codes) : pickCode).split(',').map(x => x.trim()).filter(Boolean))];
+  if (!codes.length) throw bad400('Choose what counts as screened from the list, or type code(s)');
+  if (!Object.hasOwn(KINDS, kind)) throw bad400('Unknown kind of code');
+  if (codes.length > MAX_CODES) throw bad400(`At most ${MAX_CODES} codes`);
+  if (codes.some(c => !/^[A-Za-z0-9.\-]{1,30}$/.test(c))) throw bad400('A code may hold letters, digits, dots and hyphens only');
+  const sex = blank(a.sex) ? null : String(a.sex);
+  if (sex && sex !== 'female' && sex !== 'male') throw bad400('Sex must be female, male or any');
+  const age = (v, d) => { const n = blank(v) ? d : Number(v); if (!Number.isInteger(n) || n < 0 || n > 120) throw bad400('Age must be a whole number from 0 to 120'); return n; };
+  const minAge = age(a.minAge, 0), maxAge = age(a.maxAge, 120);
+  if (minAge > maxAge) throw bad400('Minimum age must not be above maximum age');
+  let years = null;
+  if (timed) { years = blank(a.interval) ? NaN : Number(a.interval); if (!(years >= 0.25 && years <= 30)) throw bad400('Years between screenings must be from 0.25 to 30'); }
+  const cond = blank(a.condition) ? null : String(a.condition);
+  if (cond && (cond.length > 100 || /[\u0000-\u001f\u007f]/.test(cond))) throw bad400('Condition must be a short text value');
+  const name = String(a.name || '').replace(/[\u0000-\u001f\u007f<>"'`&]/g, '').trim().slice(0, 80) || `Screening with ${codes.join(', ')}`;
+  return { kind, codes, sex, minAge, maxAge, years, days: years === null ? null : Math.round(years * 365.25), condition: cond && (Object.hasOwn(T.CONDITIONS, cond) ? T.CONDITIONS[cond].code : cond), name };
+}
+const customElig = (q, m) => `elig AS (SELECT patient_id FROM p WHERE birth_date IS NOT NULL ${m.sex ? `AND gender = ${q.add(m.sex, 'text')}` : ''} AND EXTRACT(YEAR FROM age((SELECT d FROM ref), birth_date)) BETWEEN ${q.add(m.minAge, 'int')} AND ${q.add(m.maxAge, 'int')}${m.condition ? ` AND patient_id IN (SELECT patient_id FROM dx WHERE code = ${q.add(m.condition, 'text')})` : ''}),
+  hits AS (SELECT patient_id, ${KINDS[m.kind][1]}::date AS d FROM ${KINDS[m.kind][0]} WHERE code = ANY(${q.add(m.codes, 'text[]')}))`;
+const screenCheck = (c, m) => S('check', 'Records with the chosen code(s)', q => `${c.with}, ${customElig(q, m)}
+  SELECT count(*)::int AS records, count(DISTINCT patient_id)::int AS patients_with_record, CASE WHEN count(*) = 0 THEN 'No results for this code' ELSE '' END AS note FROM hits`);
+function customScreenV2(c, m) {
+  return [screenCheck(c, m), S('summary', m.name, q => `${c.with}, ${customElig(q, m)},
+    pr1 AS (SELECT DISTINCT patient_id FROM hits)
+    SELECT (SELECT count(*) FROM elig)::int AS eligible, count(*)::int AS ever_screened, ${pct('count(*)', '(SELECT count(*) FROM elig)')} AS pct_screened FROM pr1 WHERE patient_id IN (SELECT patient_id FROM elig)
+    HAVING (SELECT count(*) FROM elig) >= ${MIN()}`)];
+}
+function customScreenV4(c, m) {
+  return [screenCheck(c, m),
+    S('summary', `${m.name}: screened within ${m.years} year(s) of the as-of date`, q => {
+      const base = customElig(q, m), W = q.add(m.days, 'int'), ago = '((SELECT d FROM ref) - l.d)';
+      return `${c.with}, ${base}, lastp AS (SELECT patient_id, max(d) AS d FROM hits WHERE d IS NOT NULL GROUP BY patient_id)
+      SELECT count(*)::int AS eligible, count(*) FILTER (WHERE ${ago} <= ${W})::int AS up_to_date, count(*) FILTER (WHERE ${ago} > ${W})::int AS overdue,
+        count(*) FILTER (WHERE l.d IS NULL)::int AS never_screened, ${pct(`count(*) FILTER (WHERE ${ago} <= ${W})`, 'count(*)')} AS pct_up_to_date,
+        round((percentile_cont(0.5) WITHIN GROUP (ORDER BY ${ago}) / 365.25)::numeric,1)::float8 AS median_years_since_last,
+        count(*) FILTER (WHERE ${ago} <= ${W} AND ${ago} > ${W} - 90)::int AS due_within_90_days
+      FROM elig e LEFT JOIN lastp l ON l.patient_id = e.patient_id HAVING count(*) >= ${MIN()}`; }),
+    S('by_year', 'Eligible patients screened per year', q => `${c.with}, ${customElig(q, m)}
+      SELECT EXTRACT(YEAR FROM d)::int AS year, count(DISTINCT patient_id)::int AS patients_screened FROM hits
+      WHERE d IS NOT NULL AND patient_id IN (SELECT patient_id FROM elig) GROUP BY 1 HAVING count(DISTINCT patient_id) >= ${MIN()} ORDER BY 1`)];
+}
 def({
   id: 'preventive_screening', category: 'Quality measures', title: 'Preventive screening / care gaps',
-  description: 'Eligible patients (by age and sex) who were screened. V1 finds the procedure in text, V2 by code (ever screened), V4 only counts screening inside the recommended interval and lists overdue patients.',
+  description: 'Eligible patients (by age and sex) who were screened. V1 finds the procedure in text, V2 by code (ever screened), V4 only counts screening inside the recommended interval and lists overdue patients. Custom screening (V2-V5): your own procedure, lab or vaccine code(s), sex, age, condition and interval; groups under the minimum cell size are not shown. Your settings are not clinical advice.',
   params: screenParams,
-  v1: (a, c) => { const s = sc(a), pd = T.PROCEDURES[s.proc]; return [S('summary', s.label, (q) => `${c.with}, ${elig(q, a)},
+  v1: (a, c) => { if (a.screen === 'custom') throw bad400('Custom screening needs codes: use V2 to V5'); const s = sc(a), pd = T.PROCEDURES[s.proc]; return [S('summary', s.label, (q) => `${c.with}, ${elig(q, a)},
       pr1 AS (SELECT DISTINCT patient_id FROM (SELECT patient_id, ${TXT.pr} AS txt FROM pr) t WHERE txt ~* ${q.add(POS(pd.terms), 'text')} AND txt !~* ${q.add(NEG(pd.terms), 'text')})
       SELECT (SELECT count(*) FROM elig)::int AS eligible, count(*)::int AS ever_screened, ${pct('count(*)', '(SELECT count(*) FROM elig)')} AS pct_screened FROM pr1 WHERE patient_id IN (SELECT patient_id FROM elig)`)]; },
-  v3: (a, c) => { const s = sc(a); return [S('summary', s.label, (q) => `${c.with}, ${elig(q, a)},
+  v3: (a, c) => { if (a.screen === 'custom') return customScreenV2(c, screenPlan(a, false)); const s = sc(a); return [S('summary', s.label, (q) => `${c.with}, ${elig(q, a)},
       pr1 AS (SELECT DISTINCT patient_id FROM pr WHERE code = ${q.add(T.PROCEDURES[s.proc].code, 'text')})
       SELECT (SELECT count(*) FROM elig)::int AS eligible, count(*)::int AS ever_screened, ${pct('count(*)', '(SELECT count(*) FROM elig)')} AS pct_screened FROM pr1 WHERE patient_id IN (SELECT patient_id FROM elig)`)]; },
-  v4: (a, c) => { const s = sc(a); const last = (q) => `${elig(q, a)}, lastp AS (SELECT patient_id, max(performed_date::date) AS d FROM pr WHERE code = ${q.add(T.PROCEDURES[s.proc].code, 'text')} AND performed_date IS NOT NULL GROUP BY patient_id)`; return [
+  v4: (a, c) => { if (a.screen === 'custom') return customScreenV4(c, screenPlan(a, true)); const s = sc(a); const last = (q) => `${elig(q, a)}, lastp AS (SELECT patient_id, max(performed_date::date) AS d FROM pr WHERE code = ${q.add(T.PROCEDURES[s.proc].code, 'text')} AND performed_date IS NOT NULL GROUP BY patient_id)`; return [
     S('summary', `${s.label}: screened within ${s.windowYears} year(s) of the as-of date`, (q) => `${c.with}, ${last(q)}
       SELECT (SELECT count(*) FROM elig)::int AS eligible,
         count(*) FILTER (WHERE l.d >= (SELECT d FROM ref) - ${Math.round(s.windowYears * 365.25)})::int AS up_to_date,
@@ -3622,6 +3681,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     let dx = null;
     const optsFor = async p => {
       if (p.fromData === 'ob') return [{ value: '', label: '(type codes below)' }, ...await testOptions(scopeOpts)];
+      if (p.fromData === 'screen') return [{ value: '', label: '(type codes below)' }, ...await screenOptions(scopeOpts)];
       if (p.fromData !== 'dx') return typeof p.options === 'function' ? p.options() : p.options;
       if (!dx) dx = await conceptOptions(scopeOpts).catch(() => Object.entries(T.CONDITIONS).map(([k, v]) => ({ value: k, label: v.display || v.label })));
       return [{ value: '', label: '(all)' }, ...dx];
@@ -3690,6 +3750,19 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
       const r = await pool.query(`${ctx.with} SELECT code, btrim(unit) AS unit, mode() WITHIN GROUP (ORDER BY ${DISPLAY}) AS display, count(DISTINCT patient_id)::int AS patients
         FROM ob WHERE value IS NOT NULL AND code IS NOT NULL AND btrim(unit) <> '' GROUP BY 1, 2 ORDER BY patients DESC, 1, 2 LIMIT 500`);
       const list = r.rows.map(x => ({ value: `${x.code}|${x.unit}`, label: `${x.display || x.code} (${x.code}) [${x.unit}] (${x.patients} patients)` }));
+      if (list.length) conceptCache.set(key, list);
+      return list;
+    } catch (e) { return []; }
+  }
+  // S1: procedures, tests and vaccines in the scope, one option per (kind, code). No data or any error = an empty list.
+  async function screenOptions(scopeOpts = {}) {
+    const key = 'screen:' + scopeKey(scopeOpts);
+    if (conceptCache.has(key)) return conceptCache.get(key);
+    try {
+      const ctx = await resolveScope(scopeOpts);
+      const part = (kind, label, disp) => `(SELECT '${kind}' AS kind, '${label}' AS label, code, mode() WITHIN GROUP (ORDER BY ${disp}) AS display, count(DISTINCT patient_id)::int AS patients FROM ${kind} WHERE code IS NOT NULL GROUP BY code ORDER BY patients DESC, code LIMIT 300)`;
+      const r = await pool.query(`${ctx.with} ${part('pr', 'Procedure', DISPLAY)} UNION ALL ${part('ob', 'Lab / test', DISPLAY)} UNION ALL ${part('im', 'Immunization', `j->'vaccineCode'->'coding'->0->>'display'`)}`);
+      const list = r.rows.map(x => ({ value: `${x.kind}|${x.code}`, label: `${x.label}: ${x.display || x.code} (${x.code}) (${x.patients} patients)` }));
       if (list.length) conceptCache.set(key, list);
       return list;
     } catch (e) { return []; }
@@ -3934,6 +4007,14 @@ async function modeDispatchSelftest() {
     }
   }
   assert.ok(CATALOG.some(a => mo(a).includes('v2')) && CATALOG.some(a => mo(a).includes('v4')) && CATALOG.some(a => mo(a).includes('v1')));
+  // S1: custom screening
+  { const ps = CATALOG.find(a => a.id === 'preventive_screening'), ctx = { with: 'WITH p AS (SELECT 1)' };
+    const ok = { screen: 'custom', item: 'pr|71651007', sex: 'female', minAge: '50', maxAge: '74', interval: '2' };
+    for (const fn of ['v3', 'v4']) for (const sec of ps[fn](ok, ctx)) { const q = new Q(), sql = sec.sql(q); for (let i = 1; i <= q.params.length; i++) assert.ok(sql.includes('$' + i), `screening ${fn} ${sec.name}: $${i}`); assert.ok(!sql.includes('71651007')); }
+    for (const bad of [{ item: '' }, { codes: "1'; --" }, { codes: '1', kind: 'xx' }, { sex: 'x' }, { minAge: '80' }, { maxAge: '121' }, { interval: '' }, { interval: '31' }, { codes: Array.from({ length: 51 }, (_, i) => i).join(',') }])
+      assert.throws(() => ps.v4({ ...ok, ...bad }, ctx), e => e.status === 400, JSON.stringify(bad).slice(0, 80));
+    assert.throws(() => ps.v1(ok, ctx), e => e.status === 400);
+    assert.strictEqual(ps.v4({ screen: 'mammogram' }, ctx).length, 2, 'built-in unchanged'); }
   // C1: custom LOINC measure
   { const cc = CATALOG.find(a => a.id === 'chronic_control'), ctx = { with: 'WITH p AS (SELECT 1)' };
     const ok = { measure: 'custom', test: '4548-4|%', op: 'lt', goal: '7', poor: '9' };
