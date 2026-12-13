@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-13: lab values and units in the Lab block (P5c)
+
+- A lab block with a value rule needs a unit. Under the picker it shows how many patients match, how many results are in another unit (named, and not compared or converted), and how many patients never had the test (they would be kept by NOT). Nothing is sent to the server until a unit and a number are chosen.
+- New option "Which result" (any, first, last, mean; V4 / V5) and "Abnormal flag only" (uses the Reference ranges tab; no new thresholds). Both take effect when queries are compiled (P7).
+- New: `POST /api/snomed/lab-check`; `parseValueFilter` is exported. Check: `npm run check:pbuilder`, `npm run test:blocks`. Not tested in a real browser.
+
 ## 2026-12-13: block palette on the Patterns tab (P5b)
 
 - The Patterns tab has a Blocks section: a palette grouped as Disease, Labs, Drugs, Procedures, Safety, Prevention, Demographic, Utilization, Hospital, Insurance and Outcome. Click a block to add it. Blocks the cohort has no data for (for example Insurance without coverage records) are greyed out with "needs data"; blocks that need dates are off in V1 and V2 / V3 as the catalog says.

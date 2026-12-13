@@ -937,6 +937,37 @@ function register(app, pool, opts = {}) {
   }
 
   // Numeric results per unit for these codes. Units are matched without regard to case, the same way the generated SQL does.
+  // P5c: what a lab rule does with the units in the data. One test (LOINC codes), one unit, one value filter: how many patients and results
+  // match, and how many results sit in another unit (or none) and are therefore NOT compared. Uses parseValueFilter (a value needs a unit) and unitCounts.
+  async function labCheck(body) {
+    const sel = pairsOf(body.codes), codes = [...new Set(sel.map(x => x.code))];
+    if (!codes.length) throw httpError(400, 'Pick at least one test.');
+    if (codes.length > 500) throw httpError(400, 'At most 500 codes.');
+    const sc = await requireScope(body);
+    await assertDictScope('ob', sc);
+    let vf; try { vf = parseValueFilter({ op: body.op, value: body.value, value2: body.value2, unit: body.unit }); } catch (e) { throw httpError(400, e.message); }
+    const units = await unitCounts(codes, body);
+    const parts = sc.suffixes.filter(x => sc.names.has(tbl('observation', x))).map(x => `SELECT patient_id, value, unit FROM ${tbl('observation', x)} WHERE code = ANY($1::text[]) AND value IS NOT NULL`);
+    const pats = sc.suffixes.filter(x => sc.names.has(tbl('patient', x))).map(x => `SELECT patient_id FROM ${tbl('patient', x)}`);
+    const out = { units, filter: vf ? valueText(vf) : null, patients: 0, results: 0, inUnit: null, otherUnit: null, matchingPatients: null, matchingResults: null, neverTested: null, warnings: [] };
+    if (parts.length) {
+      const cmp = vf ? valueSql(vf).slice(5) : 'FALSE', u = vf ? vf.unit : '';
+      const r = (await pool.query(`SELECT count(*)::int AS results, count(DISTINCT patient_id)::int AS patients,
+          count(*) FILTER (WHERE lower(COALESCE(unit, '')) = lower($2))::int AS in_unit,
+          count(DISTINCT patient_id) FILTER (WHERE ${cmp})::int AS match_patients, count(*) FILTER (WHERE ${cmp})::int AS match_results
+        FROM (${parts.join(' UNION ALL ')}) u`, [codes, u])).rows[0];
+      out.results = r.results; out.patients = r.patients;
+      if (vf) { out.inUnit = r.in_unit; out.otherUnit = r.results - r.in_unit; out.matchingPatients = r.match_patients; out.matchingResults = r.match_results; }
+    }
+    if (pats.length) out.neverTested = Math.max(0, Number((await pool.query(`SELECT count(DISTINCT patient_id)::int AS n FROM (${pats.join(' UNION ALL ')}) p`)).rows[0].n) - out.patients);
+    if (vf && out.otherUnit > 0) {
+      const names = units.filter(x => String(x.unit || '').toLowerCase() !== vf.unit.toLowerCase()).map(x => x.unit || 'no unit');
+      out.warnings.push(`${out.otherUnit} ${out.otherUnit === 1 ? 'result is' : 'results are'} in another unit (${names.join(', ')}) and ${out.otherUnit === 1 ? 'is' : 'are'} not compared with ${vf.unit}.`);
+    }
+    if (vf) out.warnings.push(`Patients who never had this test (${out.neverTested === null ? 'unknown number' : out.neverTested}) are not counted as matching; under NOT they would be kept.`);
+    return out;
+  }
+
   async function unitCounts(codes, scope) {
     if (!codes.length) return [];
     const sc = await resolveScope(scope);
@@ -1136,6 +1167,7 @@ function register(app, pool, opts = {}) {
   app.post('/api/snomed/dictionary/build', wrap(req => buildDictionary(req.body || {})));
   app.get('/api/snomed/search', wrap(req => search(req.query || {})));
   app.post('/api/snomed/expand', wrap(req => expand(req.body || {})));
+  app.post('/api/snomed/lab-check', wrap(req => labCheck(req.body || {})));
   app.post('/api/snomed/query/build', wrap(req => buildQuery(req.body || {})));
   app.post('/api/snomed/hierarchy/load', wrap(req => loadHierarchy(req.body || {})));
   app.delete('/api/snomed/hierarchy', wrap(() => clearHierarchy()));
@@ -1155,6 +1187,8 @@ function register(app, pool, opts = {}) {
 
 module.exports = register;
 module.exports.DOMAINS = DOMAINS;
+module.exports.parseValueFilter = parseValueFilter;   // P5c: the pattern blocks reuse the value rule (a value needs a unit)
+module.exports.valueText = valueText;
 module.exports.DICT_FORMATS = DICT_FORMATS;
 module.exports.SYS_LABEL = SYS_LABEL;
 module.exports._test = { onlineAllowed, parseValueFilter, valueText, lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS, parseClinicalTables, parseRxNav, parseRxApprox, parseFhirExpand, ONLINE, fetchOnline };

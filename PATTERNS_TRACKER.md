@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: P5b (see LOG; block palette on the Patterns tab, backed by the shared picker)
-- Next task: P5c (value and unit handling for labs), then P5d-P5e, then P6
+- Last task delivered: P5c (see LOG; lab value, unit and pick on the block, unit check route)
+- Next task: P5d (LOINC grouping, needs clinician review of labels) or P6 (query model); P5e can run in parallel
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -43,8 +43,8 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [x] | I0-I6 | Insurance and cost data end to end | PHASE-I-INSURANCE |
 | [x] | P4a | Data discovery for hospital measures | PHASE2-BLOCKS |
 | [x] | P4b | Block catalog (`pattern-blocks.js`) | PHASE2-BLOCKS |
-| [x] | P5a, P5b | Shared code picker; block palette on the page | PHASE2-BLOCKS |
-| [ ] | P5c-P5e | Lab values and units, LOINC groups, cross-walk | PHASE2-BLOCKS |
+| [x] | P5a-P5c | Shared code picker; block palette; lab values and units | PHASE2-BLOCKS |
+| [ ] | P5d, P5e | LOINC groups, cross-walk and drug classes | PHASE2-BLOCKS |
 | [ ] | P6, P7, P7b, P8 | Query model, compile, criteria target, run | PHASE3-5 |
 | [ ] | P8b | Create cohort from result | PHASE3-5 |
 | [ ] | P9, P10 | English to query | PHASE3-5 |

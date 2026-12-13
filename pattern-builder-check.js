@@ -173,6 +173,22 @@ const assert = require('assert');
     const ex = await c3('POST /api/snomed/expand', { domain: 'ob', codes: [{ code: '4548-4', system: 'loinc' }], mode: 'exact', batchId: 'c', units: true });
     assert.deepStrictEqual(ex.units.map(u => [u.unit, u.results]), [['%', 3], ['mmol/mol', 1]]);
     assert.strictEqual(ex.total, 1);
+    // ---- P5c: HbA1c at least 8 % compares only results stored in %, ignores the one in mmol/mol and says so ----
+    const lab = body => c3('POST /api/snomed/lab-check', Object.assign({ codes: [{ code: '4548-4', system: 'loinc' }], batchId: 'c' }, body));
+    let lc = await lab({ op: '>=', value: 8, unit: '%' });
+    assert.ok(lc.success, JSON.stringify(lc));
+    assert.strictEqual(lc.results, 4); assert.strictEqual(lc.patients, 3);
+    assert.strictEqual(lc.matchingPatients, 2, 'p1 (8.1 %) and p2 (9 %); p3 has 64 mmol/mol, which is not compared');
+    assert.strictEqual(lc.matchingResults, 2); assert.strictEqual(lc.inUnit, 3); assert.strictEqual(lc.otherUnit, 1);
+    assert.ok(lc.warnings.some(w => /1 result is in another unit \(mmol\/mol\) and is not compared with %/.test(w)), lc.warnings.join(' | '));
+    assert.strictEqual(lc.neverTested, 1, 'p4 never had the test'); assert.ok(lc.warnings.some(w => /never had this test \(1\)/.test(w)));
+    lc = await lab({ op: '>=', value: 50, unit: 'mmol/mol' });
+    assert.strictEqual(lc.matchingPatients, 1); assert.ok(lc.warnings.some(w => /3 results are in another unit \(%\)/.test(w)));
+    lc = await lab({ op: 'between', value: 7, value2: 8.1, unit: '%' }); assert.strictEqual(lc.matchingPatients, 1, 'p1 only (8.1 and 7.0)'); assert.strictEqual(lc.matchingResults, 2);
+    lc = await lab({}); assert.ok(lc.success && lc.filter === null && lc.matchingPatients === null && lc.units.length === 2, 'no value filter: units only');
+    lc = await lab({ op: '>=', value: 8 }); assert.ok(lc.success === false && /unit/i.test(lc.error), 'a value needs a unit');
+    lc = await lab({ op: '>=', value: 'abc', unit: '%' }); assert.ok(lc.success === false);
+    lc = await lab({ codes: [], op: '>=', value: 8, unit: '%' }); assert.ok(lc.success === false && /Pick at least one test/.test(lc.error));
   }
   console.log('pattern-builder-check.js: all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });

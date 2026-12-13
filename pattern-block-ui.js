@@ -7,8 +7,8 @@
 (function (root) {
   'use strict';
   const CODED = ['condition', 'lab', 'medication', 'procedure', 'allergy', 'immunization'];
-  // what the picker already owns, so the parameter form does not repeat it (P5c adds pick / abnormal for labs)
-  const PICKER_PARAMS = new Set(['codes', 'match', 'active_only', 'value_op', 'value', 'unit', 'pick', 'abnormal']);
+  // what the picker already owns, so the parameter form does not repeat it (pick and abnormal are block parameters, P5c)
+  const PICKER_PARAMS = new Set(['codes', 'match', 'active_only', 'value_op', 'value', 'unit']);
   const ONLINE_KEY = 'vr.sq.online';   // the same stored setting as the query builder modal and the Dictionary panel
   const modeOf = doc => { const r = doc.querySelector('input[name="pbMode"]:checked') || doc.querySelector('input[name="analyticsMode"]:checked'); return r ? r.value : 'v1'; };
 
@@ -72,7 +72,7 @@
       paintBlocks();
     }
     function removeBlock(uid) {
-      const x = S.blocks.find(y => y.uid === uid); if (x && x.picker) x.picker.destroy();
+      const x = S.blocks.find(y => y.uid === uid); if (x) { clearTimeout(x.ct); if (x.picker) x.picker.destroy(); }
       S.blocks = S.blocks.filter(y => y.uid !== uid); paintBlocks();
     }
     function paramInput(inst, p) {
@@ -99,11 +99,34 @@
       }
       i.setAttribute('data-param', p.name); i.setAttribute('aria-label', p.label); wrap.append(i); return wrap;
     }
+    // P5c: what the value rule does with the units in the cohort (POST /api/snomed/lab-check, which reuses parseValueFilter and the unit counts).
+    // A value needs a unit; results in another unit are never compared, and the block says how many there are.
+    function labCheck(inst) {
+      const el2 = inst.checkEl; if (!el2) return;
+      clearTimeout(inst.ct);
+      const st = inst.picked, v = st && st.value;
+      const paint = (t, bad) => { if (inst.checkEl !== el2) return; el2.textContent = t; el2.style.color = bad ? '#b00020' : '#444'; };
+      el2.textContent = '';
+      if (!st || !st.concepts.length || !v || !v.op) { if (st && st.concepts.length) paint('No value rule: any result of this test counts. Pick a comparison to compare values.'); return; }
+      if (!v.unit) { paint('Choose a unit: results are compared only in one unit, never converted.', true); return; }
+      if (v.v === '' || (v.op === 'between' && v.v2 === '')) { paint('Enter the number' + (v.op === 'between' ? 's' : '') + ' to compare with.', true); return; }
+      const my = inst.cseq = (inst.cseq || 0) + 1; paint('Checking the units in the cohort…');
+      inst.ct = setTimeout(async () => {
+        try {
+          const j = await http('POST', '/api/snomed/lab-check', Object.assign({ codes: st.concepts.map(c => ({ code: c.code, system: c.sys || '' })), op: v.op, value: v.v, value2: v.v2, unit: v.unit }, scope()));
+          if (my !== inst.cseq || inst.checkEl !== el2) return;
+          el2.textContent = ''; el2.style.color = '#444';
+          el2.append(node('div', j.matchingPatients + ' of ' + j.patients + ' patients with this test match (' + j.filter + '; ' + j.matchingResults + ' of ' + j.inUnit + ' results in this unit).'));
+          for (const w of j.warnings) el2.append(node('div', w, 'color:#b45309;margin-top:2px;'));
+        } catch (e) { if (my === inst.cseq) paint('Could not check the units: ' + e.message, true); }
+      }, 200);
+    }
     function paramForm(inst, b, mode) {
       const ps = b.params.filter(p => (!p.modes || p.modes.includes(mode)) && !(CODED.includes(b.id) && PICKER_PARAMS.has(p.name)));
       if (!ps.length) return null;
       const row = node('div', undefined, 'display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;');
       for (const p of ps) row.append(paramInput(inst, p));
+      if (b.id === 'lab' && ps.some(p => p.name === 'abnormal')) row.append(node('div', 'Abnormal flag uses the ranges on the Reference ranges tab (reviewer limit, reference range, result flag); results with no range are not judged. No new thresholds are set here.', 'flex-basis:100%;font-size:12px;color:#666;'));
       return row;
     }
     function buildDictionaryBox(b, why) {
@@ -141,9 +164,10 @@
             if (Picker) inst.picker = Picker.mount(host, {
               domain: b.view, status: S.status, scope, systems: b.systems, defaultOn: b.defaultSystems, storageKey: 'vr.pb.sys.' + b.view, online: getOnline, fetchFn: f,
               initial: inst.picked ? { sys: inst.picked.sys, mode: inst.picked.mode, status: inst.picked.status, concepts: inst.picked.concepts, value: inst.picked.value } : undefined,
-              onChange: st => { inst.picked = st; }
+              onChange: st => { inst.picked = st; if (b.id === 'lab') labCheck(inst); }
             });
             else card.append(node('div', 'The code picker did not load.', 'color:#b00020;font-size:13px;'));
+            if (b.id === 'lab') { inst.checkEl = node('div', undefined, 'margin-top:8px;font-size:13px;'); inst.checkEl.setAttribute('data-pb', 'lab-check'); card.append(inst.checkEl); labCheck(inst); }
           }
         }
         const form = b.available && b.modes.includes(mode) ? paramForm(inst, b, mode) : null;

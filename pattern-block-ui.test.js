@@ -42,6 +42,7 @@ function setup(o) {
     else if (url === '/api/snomed/status') out = STATUS;
     else if (url.startsWith('/api/snomed/search')) { const u = new URL(url, 'http://x'); out = { success: true, concepts: ((HITS[u.searchParams.get('domain')] || {})[u.searchParams.get('system')]) || [] }; }
     else if (url === '/api/snomed/expand') out = { success: true, total: 1, extra: 0, codes: [{ code: body.codes[0].code, display: 'x', patients: 7 }], selectedNotInData: [], units: body.units ? [{ unit: '%', results: 20 }, { unit: 'mmol/mol', results: 3 }] : [] };
+    else if (url === '/api/snomed/lab-check') out = body.unit ? { success: true, filter: 'value >= 8 %', patients: 3, results: 3, inUnit: 2, matchingPatients: 1, matchingResults: 1, warnings: ['1 result is in another unit (mmol/mol) and is not compared with %.', 'Patients who never had this test (1) are not counted as matching; under NOT they would be kept.'] } : { success: false, error: 'Choose the unit of the value.' };
     else if (url === '/api/snomed/dictionary/build') { state.dict = dictRows({ pr: { built: true } }); out = { success: true, built: [{ label: 'Procedures', concepts: 5, inData: 2 }] }; }
     else out = { success: false, error: 'unexpected ' + url };
     return { ok: out.success !== false, status: out.success === false ? 404 : 200, json: async () => out };
@@ -111,13 +112,34 @@ test('a lab by LOINC with a value and a unit from the data, and an RxNorm drug',
   unit.value = '%'; unit.dispatchEvent(new t.dom.window.Event('change'));
   assert.match(lab.textContent, /3 results in another or no unit will not be compared/);
   const b = t.api.getBlocks()[0]; assert.deepStrictEqual(b.picked.value, { op: '>=', v: '8', v2: '', unit: '%' });
-  assert.ok(!lab.querySelector('[data-param=pick]') && !lab.querySelector('[data-param=abnormal]'), 'pick and abnormal wait for P5c');
-  assert.ok(!lab.querySelector('[data-param=window_days]'), 'the window needs dates (V4, V5)');
+  assert.ok(!lab.querySelector('[data-param=window_days]') && !lab.querySelector('[data-param=pick]'), 'the window and pick need dates (V4, V5)');
+  assert.ok(lab.querySelector('[data-param=abnormal]'), 'abnormal flag is a block option');
+  assert.match(lab.textContent, /No new thresholds are set here/);
+  await wait(300);
+  assert.match(lab.querySelector('[data-pb=lab-check]').textContent, /1 of 3 patients with this test match \(value >= 8 %; 1 of 2 results in this unit\)\./);
+  assert.match(lab.querySelector('[data-pb=lab-check]').textContent, /1 result is in another unit \(mmol\/mol\) and is not compared with %\./);
+  const lc = t.calls.filter(c => c.url === '/api/snomed/lab-check').pop(); assert.deepStrictEqual([lc.body.op, lc.body.value, lc.body.unit, lc.body.batchId], ['>=', '8', '%', 'b1']);
   const rx = await addAndWait(t, 'medication');
   rx.querySelector('[data-f=q]').dispatchEvent(new t.dom.window.Event('focus')); await wait(60);
   rx.querySelector('[data-act=pick]').click(); await wait(200);
   assert.match(rx.textContent, /Metformin 500 MG/); assert.match(rx.querySelector('.vrcp-match').textContent, /exact only/); assert.match(rx.textContent, /Matches 1 code/);
   assert.ok(rx.querySelector('[data-f=status]'), 'drugs have the active-only status');
+  t.api.destroy();
+});
+
+test('a lab value without a unit is not sent: the block asks for a unit; with V4 the pick option appears', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  const lab = await addAndWait(t, 'lab');
+  lab.querySelector('[data-f=q]').dispatchEvent(new t.dom.window.Event('focus')); await wait(60);
+  lab.querySelector('[data-act=pick]').click(); await wait(250);
+  const op = lab.querySelector('[data-f=vop]'); op.value = '>='; op.dispatchEvent(new t.dom.window.Event('change'));
+  const v = lab.querySelector('[data-f=v]'); v.value = '8'; v.dispatchEvent(new t.dom.window.Event('input')); await wait(300);
+  assert.match(lab.querySelector('[data-pb=lab-check]').textContent, /Choose a unit: results are compared only in one unit, never converted\./);
+  assert.ok(!t.calls.some(c => c.url === '/api/snomed/lab-check'), 'nothing is asked of the server without a unit');
+  const v4 = t.doc.querySelector('input[name=pbMode][value=v4]'); v4.checked = true; v4.dispatchEvent(new t.dom.window.Event('change', { bubbles: true })); await wait(50);
+  const lab4 = t.doc.querySelector('[data-block-card=lab]');
+  assert.deepStrictEqual([...lab4.querySelectorAll('[data-param=pick] option')].map(o => o.value), ['any', 'first', 'last', 'mean']);
+  assert.ok(lab4.querySelector('[data-param=window_days]'));
   t.api.destroy();
 });
 
