@@ -15,7 +15,7 @@ function buildArgs(populationKey) {
 }
 
 // Pure: one row per domain from snomed_dictionary_meta rows. stale says why (or null).
-function dictionaryRows(labels, meta, hierVersion, scopeKey, cohortUpdatedAt) {
+function dictionaryRows(labels, meta, hierVersion, scopeKey, cohortUpdatedAt, enrichVersions) {
   const cu = cohortUpdatedAt ? new Date(cohortUpdatedAt).getTime() : null;
   return DOMAIN_ORDER.filter(k => labels[k]).map(k => {
     const m = (meta || []).find(x => x.domain === k);
@@ -24,6 +24,7 @@ function dictionaryRows(labels, meta, hierVersion, scopeKey, cohortUpdatedAt) {
     if (m) {
       if (scopeKey && m.scope_key !== scopeKey) staleReason = 'built for another population';
       else if (hierVersion != null && m.hier_version != null && Number(m.hier_version) !== Number(hierVersion)) staleReason = 'the hierarchy changed after the build';
+      else if (enrichVersions && enrichVersions[k] !== undefined && (enrichVersions[k] ? new Date(enrichVersions[k]).getTime() : 0) !== (m.enrich_version ? new Date(m.enrich_version).getTime() : 0)) staleReason = 'enrichment decisions changed';
       else if (cu !== null && m.built_at && new Date(m.built_at).getTime() < cu) staleReason = 'the cohort changed after the build';
     }
     return { key: k, label: labels[k], built, concepts: m ? Number(m.concepts) || 0 : 0, inData: m ? Number(m.in_data) || 0 : 0,
@@ -99,14 +100,20 @@ function register(app, pool, engine, { fail }) {
       if (scope.cohort) { const r = (await pool.query('SELECT updated_at FROM cohorts WHERE id = $1', [scope.cohort.id])).rows[0]; cohortUpdated = r && r.updated_at; }
       let meta = [], hier = null, links = 0;
       try {   // the dictionary tables are made on first use of the SNOMED builder: before that, nothing is built (not an error)
-        meta = (await pool.query('SELECT domain, scope, scope_key, concepts, in_data, built_at, hier_version FROM snomed_dictionary_meta')).rows;
+        meta = (await pool.query('SELECT domain, scope, scope_key, concepts, in_data, built_at, hier_version, enrich_version FROM snomed_dictionary_meta')).rows;
         const h = (await pool.query('SELECT version FROM snomed_hier_meta WHERE id = 1')).rows[0]; hier = h ? h.version : null;
         links = Number((await pool.query('SELECT count(*) AS n FROM snomed_isa')).rows[0].n);
       } catch (e) { meta = []; }
+      // approved enrichment decisions per domain (V3 / V5): when they change, the dictionary's enrichment rows are out of date
+      const enrichVersions = {};
+      try { const ok = require('./analytics').enrich.ENRICH_OK;
+        for (const r of (await pool.query(`SELECT domain, max(reviewed_at) AS v FROM code_enrichment WHERE ${ok} GROUP BY 1`)).rows) enrichVersions[r.domain] = r.v ? (r.v instanceof Date ? r.v.toISOString() : String(r.v)) : null;
+        for (const k of DOMAIN_ORDER) if (enrichVersions[k] === undefined) enrichVersions[k] = null;
+      } catch (e) { /* no code_enrichment table: nothing to compare */ }
       const labels = {}; for (const [k, d] of Object.entries(require('./knowledge').snomedQuery.DOMAINS)) labels[k] = d.label;
       res.set('Cache-Control', 'no-store');
       res.json({ success: true, population: scope.population || null, cohort: scope.cohort ? { id: scope.cohort.id, name: scope.cohort.name } : null, hasHierarchy: links > 0, ...ba,
-        domains: dictionaryRows(labels, meta, hier, scope.population ? POPK.toKey(scope.population) : null, cohortUpdated) });
+        domains: dictionaryRows(labels, meta, hier, scope.population ? POPK.toKey(scope.population) : null, cohortUpdated, Object.keys(enrichVersions).length ? enrichVersions : null) });
     } catch (err) {
       if (err && (err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message });
       fail(res, 'Pattern Builder dictionary', err);
@@ -158,6 +165,12 @@ module.exports.selftest = async () => {
   assert.strictEqual(dictionaryRows(L, [m('dx')], 6, 'batch:a', t0)[0].staleReason, 'the hierarchy changed after the build');
   assert.strictEqual(dictionaryRows(L, [m('dx')], 5, 'batch:a', '2026-12-14T00:00:00Z')[0].staleReason, 'the cohort changed after the build');
   assert.strictEqual(dictionaryRows(L, [m('dx')], 5, 'batch:a', null)[0].stale, false);   // no cohort: only population and hierarchy can make it stale
+  // P2c: changed enrichment decisions make a dictionary stale; unchanged (or none, or no table) do not
+  const me = { ...m('dx'), enrich_version: new Date(t1) };
+  assert.ok(!dictionaryRows(L, [me], 5, 'batch:a', t0, { dx: t1 })[0].stale, 'same version');
+  assert.strictEqual(dictionaryRows(L, [me], 5, 'batch:a', t0, { dx: '2026-12-15T00:00:00Z' })[0].staleReason, 'enrichment decisions changed');
+  assert.strictEqual(dictionaryRows(L, [m('dx')], 5, 'batch:a', t0, { dx: t1 })[0].staleReason, 'enrichment decisions changed', 'a decision approved after a build without any');
+  assert.ok(!dictionaryRows(L, [m('dx')], 5, 'batch:a', t0, { dx: null })[0].stale && !dictionaryRows(L, [m('dx')], 5, 'batch:a', t0, null)[0].stale);
   // P2: route with a mock pool (tables present, tables missing)
   const route2 = async (pool, scope) => { Object.keys(routes).forEach(k => delete routes[k]); register(app, pool, { resolveScope: async () => scope }, { fail: (res, w, e) => res.status(500).json({ error: e.message }) });
     let out = {}; await routes['/api/pbuilder/dictionary']({}, { set() {}, status(c) { out.status = c; return this; }, json(b) { out.body = b; return this; } }); return out; };

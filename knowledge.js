@@ -690,6 +690,11 @@ function register(app, pool, opts = {}) {
       domain TEXT NOT NULL, sys TEXT NOT NULL DEFAULT 'other', code TEXT NOT NULL, code_system TEXT, display TEXT,
       patients INT NOT NULL DEFAULT 0, records INT NOT NULL DEFAULT 0, patients_rollup INT NOT NULL DEFAULT 0, in_data BOOLEAN NOT NULL DEFAULT TRUE,
       PRIMARY KEY (domain, sys, code));
+    -- P2c: approved enrichment codes (code_enrichment) are added as rows flagged from_enrichment; enrich_patients = patients whose uncoded record maps to this code.
+    -- V1 / V2 / V4 never see from_enrichment rows (expand and search skip them unless enrich is asked for); V3 / V5 do.
+    ALTER TABLE snomed_dictionary ADD COLUMN IF NOT EXISTS from_enrichment BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE snomed_dictionary ADD COLUMN IF NOT EXISTS enrich_patients INT NOT NULL DEFAULT 0;
+    ALTER TABLE snomed_dictionary_meta ADD COLUMN IF NOT EXISTS enrich_version TIMESTAMPTZ;
     CREATE TABLE IF NOT EXISTS code_dict (sys TEXT NOT NULL, code TEXT NOT NULL, display TEXT, rank SMALLINT NOT NULL DEFAULT 0, source TEXT, loaded_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (sys, code));
     CREATE INDEX IF NOT EXISTS idx_code_dict_name ON code_dict (sys, lower(display));
     CREATE TABLE IF NOT EXISTS code_dict_isa (sys TEXT NOT NULL, child_code TEXT NOT NULL, parent_code TEXT NOT NULL, PRIMARY KEY (sys, child_code, parent_code));
@@ -771,6 +776,33 @@ function register(app, pool, opts = {}) {
     return { onlineAllowed: onlineAllowed(), systems: SYS_LABEL, hierarchySystems: hierSys, dictionaries, dictFormats: DICT_FORMATS, dictDomains: DICT_DOMAINS, online: Object.entries(ONLINE).map(([sys, o]) => ({ sys, label: o.label, url: o.url('x').split('?')[0] })), domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
   }
 
+  // P2c: add the approved enrichment codes of one domain to the dictionary (inside the build's transaction).
+  // A record with no source code whose normalized text has an approved decision counts for that decision's code, exactly like the V3 / V5 join in analytics.js.
+  // Returns { version, rows }. A missing code_enrichment table means no enrichment.
+  async function addEnrichmentRows(client, k, sc) {
+    const d = DOMAINS[k];
+    if (!(await client.query(`SELECT to_regclass('public.code_enrichment') IS NOT NULL AS ok`)).rows[0].ok) return { version: null, rows: 0 };
+    const E = require('./analytics').enrich, ED = E.ENRICH_DOMAINS[k];
+    const ok = E.ENRICH_OK;
+    const v = (await client.query(`SELECT max(reviewed_at) AS v FROM code_enrichment WHERE ${ok} AND domain = $1`, [k])).rows[0];
+    const version = v && v.v ? (v.v instanceof Date ? v.v.toISOString() : String(v.v)) : null;
+    const parts = sc.suffixes.filter(s => sc.names.has(tbl(d.table, s))).map(s =>
+      `SELECT patient_id::text AS patient_id, ${E.normSql(ED.name)} AS tk, ${ED.src} AS src FROM (SELECT patient_id, ${d.code} AS code, json_content AS j${k === 'al' ? ', substance' : ''} FROM ${tbl(d.table, s)}) m`);
+    if (!parts.length) return { version, rows: 0 };
+    const sysE = sysCase(k, 'btrim(e.code)', 'e.system');
+    const r = await client.query(`SELECT ${sysE} AS sys, btrim(e.code) AS code, mode() WITHIN GROUP (ORDER BY e.system) AS code_system, mode() WITHIN GROUP (ORDER BY e.display) AS display, count(DISTINCT u.patient_id)::int AS n
+        FROM (${parts.join(' UNION ALL ')}) u JOIN (SELECT * FROM code_enrichment WHERE ${ok} AND domain = $1) e ON e.text_key = u.tk
+       WHERE u.src IS NULL AND u.tk IS NOT NULL AND u.patient_id IS NOT NULL GROUP BY 1, 2`, [k]);
+    for (const x of r.rows) {
+      await client.query(`INSERT INTO snomed_dictionary (domain, sys, code, code_system, display, patients, records, patients_rollup, in_data, from_enrichment, enrich_patients)
+          VALUES ($1, $2, $3, $4, $5, 0, 0, 0, TRUE, TRUE, $6)
+          ON CONFLICT (domain, sys, code) DO UPDATE SET enrich_patients = EXCLUDED.enrich_patients,
+            from_enrichment = (snomed_dictionary.from_enrichment OR NOT snomed_dictionary.in_data), in_data = TRUE,
+            display = COALESCE(snomed_dictionary.display, EXCLUDED.display)`, [k, x.sys, x.code, x.code_system, x.display, x.n]);
+    }
+    return { version, rows: r.rows.length };
+  }
+
   // ---- 1. prepare dictionary -------------------------------------------------------------------------------------
   async function buildDictionary(body) {
     const keys = [...new Set(Array.isArray(body.domains) ? body.domains : [])];
@@ -813,10 +845,11 @@ function register(app, pool, opts = {}) {
             SELECT $1, 'snomed', r.code, sc.display, 0, 0, r.n, FALSE FROM _sq_roll r LEFT JOIN snomed_concept sc ON sc.code = r.code
             WHERE NOT EXISTS (SELECT 1 FROM _sq_codes c WHERE c.sys = 'snomed' AND c.code = r.code)`, [k]);
         }
-        const cnt = (await client.query(`SELECT count(*)::int AS concepts, count(*) FILTER (WHERE in_data)::int AS in_data FROM snomed_dictionary WHERE domain = $1`, [k])).rows[0];
-        await client.query(`INSERT INTO snomed_dictionary_meta (domain, scope, scope_key, concepts, in_data, built_at, hier_version) VALUES ($1, $2, $6, $3, $4, NOW(), $5)
-          ON CONFLICT (domain) DO UPDATE SET scope = EXCLUDED.scope, scope_key = EXCLUDED.scope_key, concepts = EXCLUDED.concepts, in_data = EXCLUDED.in_data, built_at = NOW(), hier_version = EXCLUDED.hier_version`,
-          [k, sc.label, cnt.concepts, cnt.in_data, ver, sc.key]);
+        const enr = await addEnrichmentRows(client, k, sc);
+        const cnt = (await client.query(`SELECT count(*)::int AS concepts, count(*) FILTER (WHERE in_data AND NOT from_enrichment)::int AS in_data FROM snomed_dictionary WHERE domain = $1`, [k])).rows[0];
+        await client.query(`INSERT INTO snomed_dictionary_meta (domain, scope, scope_key, concepts, in_data, built_at, hier_version, enrich_version) VALUES ($1, $2, $6, $3, $4, NOW(), $5, $7)
+          ON CONFLICT (domain) DO UPDATE SET scope = EXCLUDED.scope, scope_key = EXCLUDED.scope_key, concepts = EXCLUDED.concepts, in_data = EXCLUDED.in_data, built_at = NOW(), hier_version = EXCLUDED.hier_version, enrich_version = EXCLUDED.enrich_version`,
+          [k, sc.label, cnt.concepts, cnt.in_data, ver, sc.key, enr.version]);
         out.push({ domain: k, label: d.label, concepts: cnt.concepts, inData: cnt.in_data, fromHierarchy: cnt.concepts - cnt.in_data });
       }
       await client.query('DROP TABLE IF EXISTS _sq_src, _sq_codes, _sq_cp, _sq_cl, _sq_roll');
@@ -840,12 +873,12 @@ function register(app, pool, opts = {}) {
     const r = await pool.query(`SELECT code, sys, display, code_system, patients, patients_rollup, in_data, from_dict FROM (
         SELECT d.code, d.sys, COALESCE(d.display, cd.display) AS display, d.code_system, d.patients, d.patients_rollup, d.in_data, FALSE AS from_dict
           FROM snomed_dictionary d LEFT JOIN code_dict cd ON cd.sys = d.sys AND cd.code = d.code
-         WHERE d.domain = $1 AND ($2 = '' OR COALESCE(d.display, cd.display) ILIKE $3 OR d.code ILIKE $4) AND (cardinality($6::text[]) = 0 OR d.sys = ANY($6::text[]))
+         WHERE d.domain = $1 AND ($8 OR NOT d.from_enrichment) AND ($2 = '' OR COALESCE(d.display, cd.display) ILIKE $3 OR d.code ILIKE $4) AND (cardinality($6::text[]) = 0 OR d.sys = ANY($6::text[]))
         UNION ALL
         SELECT c.code, c.sys, c.display, NULL, 0, 0, FALSE, TRUE FROM code_dict c
          WHERE c.sys = ANY($7::text[]) AND ($2 = '' OR c.display ILIKE $3 OR c.code ILIKE $4)
            AND NOT EXISTS (SELECT 1 FROM snomed_dictionary d WHERE d.domain = $1 AND d.sys = c.sys AND d.code = c.code)) x
-      ORDER BY (lower(code) = lower($2)) DESC, patients_rollup DESC, display NULLS LAST, sys, code LIMIT $5`, [domain, term, `%${esc}%`, `${esc}%`, lim, sysList, dictSys]);
+      ORDER BY (lower(code) = lower($2)) DESC, patients_rollup DESC, display NULLS LAST, sys, code LIMIT $5`, [domain, term, `%${esc}%`, `${esc}%`, lim, sysList, dictSys, String(q.enrich || '') === '1']);
     const hs = await hierSystems();
     const concepts = r.rows.map(x => ({ code: x.code, sys: x.sys, sysLabel: SYS_LABEL[x.sys] || x.sys, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data, fromDict: x.from_dict, hierarchy: hs.includes(x.sys) }));
     // online=1: add suggestions from the public test servers, after everything local, only for systems that fit this code type
@@ -864,7 +897,7 @@ function register(app, pool, opts = {}) {
   }
 
   // ---- expansion: selected codes -> codes that exist in the data -------------------------------------------------
-  async function expand({ domain, codes, mode, units, batchId, batchGroup }) {
+  async function expand({ domain, codes, mode, units, batchId, batchGroup, enrich }) {
     if (!DOMAINS[domain]) throw httpError(400, 'Unknown domain.');
     if (!MODES.includes(mode)) throw httpError(400, 'Unknown match type.');
     const scopeNow = await requireScope({ batchId, batchGroup });
@@ -873,22 +906,23 @@ function register(app, pool, opts = {}) {
     if (!sel.length) return { domain, mode, selected: [], codes: [], total: 0, extra: 0, selectedNotInData: [], noHierarchy: [] };
     const ss = sel.map(x => x.sys), cc = sel.map(x => x.code);
     // exact part: the picked (system, code) pairs as they sit in the data. SNOMED CT picks also walk the is-a links; other systems stay exact.
+    const noEnr = enrich ? '' : ' AND NOT d.from_enrichment';   // V3 / V5 (enrich) may use enrichment codes; V1 / V2 / V4 never do
     const exactJoin = `EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) s(sys, code) WHERE s.code = d.code AND (s.sys = '' OR s.sys = d.sys))`;
     const hs = await hierSystems();
     const walk = mode === 'descendants'
       ? 'SELECT e.sys, e.child FROM w JOIN code_edges e ON e.sys = w.sys AND e.parent = w.code'
       : 'SELECT e.sys, e.parent FROM w JOIN code_edges e ON e.sys = w.sys AND e.child = w.code';
     const sql = mode === 'exact'
-      ? `SELECT d.code, d.sys, d.display, d.patients FROM snomed_dictionary d WHERE d.domain = $1 AND d.in_data AND ${exactJoin} ORDER BY d.patients DESC, d.sys, d.code`
+      ? `SELECT d.code, d.sys, d.display, d.patients FROM snomed_dictionary d WHERE d.domain = $1 AND d.in_data${noEnr} AND ${exactJoin} ORDER BY d.patients DESC, d.sys, d.code`
       : `WITH RECURSIVE w(sys, code) AS (SELECT COALESCE(NULLIF(s.sys, ''), 'snomed'), s.code FROM unnest($2::text[], $3::text[]) s(sys, code) WHERE COALESCE(NULLIF(s.sys, ''), 'snomed') = ANY($4::text[]) UNION ${walk})
          SELECT d.code, d.sys, d.display, d.patients FROM snomed_dictionary d
-         WHERE d.domain = $1 AND d.in_data AND (EXISTS (SELECT 1 FROM w WHERE w.sys = d.sys AND w.code = d.code) OR ${exactJoin}) ORDER BY d.patients DESC, d.sys, d.code`;
+         WHERE d.domain = $1 AND d.in_data${noEnr} AND (EXISTS (SELECT 1 FROM w WHERE w.sys = d.sys AND w.code = d.code) OR ${exactJoin}) ORDER BY d.patients DESC, d.sys, d.code`;
     const hits = (await pool.query(sql, mode === 'exact' ? [domain, ss, cc] : [domain, ss, cc, hs])).rows.map(x => ({ ...x, sysLabel: SYS_LABEL[x.sys] || x.sys }));
-    const selRows = (await pool.query(`SELECT d.code, d.sys, d.display, d.in_data FROM snomed_dictionary d WHERE d.domain = $1 AND ${exactJoin}`, [domain, ss, cc])).rows;
-    const exactInData = selRows.filter(r => r.in_data).length;
+    const selRows = (await pool.query(`SELECT d.code, d.sys, d.display, d.in_data, d.from_enrichment FROM snomed_dictionary d WHERE d.domain = $1 AND ${exactJoin}`, [domain, ss, cc])).rows;
+    const exactInData = selRows.filter(r => r.in_data && (enrich || !r.from_enrichment)).length;
     // lab / vital rules: the units those results are stored in (within the chosen population), for the value filter
     const unitRows = units && domain === 'ob' ? await unitCounts(hits.map(h => h.code), { batchId, batchGroup }) : undefined;
-    return { domain, mode, units: unitRows, selected: sel.map(x => x.code), codes: hits, total: hits.length, extra: Math.max(0, hits.length - exactInData), selectedNotInData: sel.filter(x => !selRows.some(r => r.in_data && r.code === x.code && (!x.sys || x.sys === r.sys))).map(x => x.code), noHierarchy: mode === 'exact' ? [] : [...new Set(sel.filter(x => x.sys && !hs.includes(x.sys)).map(x => x.sys))].map(k => ({ sys: k, label: SYS_LABEL[k] })) };
+    return { domain, mode, units: unitRows, selected: sel.map(x => x.code), codes: hits, total: hits.length, extra: Math.max(0, hits.length - exactInData), selectedNotInData: sel.filter(x => !selRows.some(r => r.in_data && (enrich || !r.from_enrichment) && r.code === x.code && (!x.sys || x.sys === r.sys))).map(x => x.code), noHierarchy: mode === 'exact' ? [] : [...new Set(sel.filter(x => x.sys && !hs.includes(x.sys)).map(x => x.sys))].map(k => ({ sys: k, label: SYS_LABEL[k] })) };
   }
 
   // Numeric results per unit for these codes. Units are matched without regard to case, the same way the generated SQL does.
@@ -2085,7 +2119,7 @@ async function fromSnomed(pool, domain, sTok) {
   const pats = keys.map(k => `%${likeEsc(k)}%`);
   const r = await pool.query(`
     SELECT * FROM (SELECT code, display, code_system, patients, in_data, 'dictionary' AS src FROM snomed_dictionary
-                   WHERE domain = $2 AND sys IN ('snomed', 'other') AND display ILIKE ANY($1::text[]) ORDER BY patients DESC, length(display) LIMIT 200) a
+                   WHERE domain = $2 AND NOT from_enrichment AND sys IN ('snomed', 'other') AND display ILIKE ANY($1::text[]) ORDER BY patients DESC, length(display) LIMIT 200) a
     UNION ALL
     SELECT * FROM (SELECT code, display, NULL::text, 0, FALSE, 'snomed_concept' FROM snomed_concept
                    WHERE display ILIKE ANY($1::text[]) ORDER BY length(display) LIMIT 200) b`, [pats, domain]);
