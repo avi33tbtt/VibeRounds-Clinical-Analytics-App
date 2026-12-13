@@ -1,5 +1,9 @@
 # Changes
 
+## 2026-12-13: your own measure in Guideline adherence (U3)
+
+- Guideline adherence can add one measure of your own (LOINC test, unit, goal, optional poor threshold, optional condition) under the three built-in ones, whose numbers are unchanged. New `guideline-custom-sql-check.js` (`npm run check:guideline`, PGlite).
+
 ## 2026-12-13: choose drugs by code (U2)
 
 - Treatment patterns and Medication adherence: pick a drug from the data or type RxNorm code(s). Medication sequence: type earlier-line and later-line code(s). Built-in drug lists and their numbers are unchanged. New `drug-codes-sql-check.js` (`npm run check:drugcodes`, PGlite).

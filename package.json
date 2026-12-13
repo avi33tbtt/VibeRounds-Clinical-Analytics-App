@@ -9,6 +9,7 @@
     "check:pbuilder": "node pattern-builder-check.js",
     "check:terminology": "node terminology-files-check.js",
     "smoke": "node evidence.js --smoke",
+    "check:guideline": "node guideline-custom-sql-check.js",
     "check:drugcodes": "node drug-codes-sql-check.js",
     "check:insurance": "node insurance-sql-check.js",
     "check:disease": "node disease-sql-check.js",

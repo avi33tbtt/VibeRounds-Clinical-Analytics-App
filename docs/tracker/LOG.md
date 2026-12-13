@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 U3 DONE. guideline_adherence: optional own LOINC measure (test or codes, unit, goal, poor, condition) as an extra section under the unchanged built-in rows. Matches the built-in diabetes row on PGlite (12 planted); other-unit results excluded and counted; V1 not offered. Not: browser form, real Postgres.
+
 - 2026-12-13 U2 DONE. Custom RxNorm drugs: treatment_patterns and medication_adherence (rxdrug from data, drugcodes typed), medication_sequence (earlier, later). Built-ins unchanged; custom matches them on PGlite (12 planted patients); small groups hidden; V1 refuses. Not: browser form, real Postgres.
 
 - 2026-12-13 P5a STAGE 1. code-picker-ui.js: VRCodePicker.mount (systems, debounced search, hits with roll-up and hierarchy badges, chips, match type off with reason when no hierarchy, status, lab value and unit, expansion). 6 jsdom tests (npm run test:picker; skipped without jsdom). Modal NOT switched yet (no browser). npm test: market pack checksum test already failed before.

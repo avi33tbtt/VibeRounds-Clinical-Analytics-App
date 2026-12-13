@@ -1480,9 +1480,34 @@ module.exports = function extend(k) {
 
   def({
     id: 'guideline_adherence', category: 'Quality', title: 'Guideline adherence (control measures)',
-    description: 'V4: for diabetes (HbA1c < 7), hypertension (systolic < 140) and hyperlipidemia (LDL < 100), the share of patients whose latest result in the last 12 months is at goal, not at goal, or untested (care gap). at goal + not at goal + not tested = 100%. pct_poor_control is the part of "not at goal" that is far above goal.',
-    params: [],
-    v4: (a, c) => [S('measures', 'Control measures (last 12 months)', q => adherence(c, q))]
+    description: 'V4 (and V5): you can add a measure of your own (a LOINC test, unit, goal and condition) below the built-in ones. V4: for diabetes (HbA1c < 7), hypertension (systolic < 140) and hyperlipidemia (LDL < 100), the share of patients whose latest result in the last 12 months is at goal, not at goal, or untested (care gap). at goal + not at goal + not tested = 100%. pct_poor_control is the part of "not at goal" that is far above goal.',
+    params: [
+      // U3: an optional measure of your own, shown below the built-in ones (same columns). Reuses the C1 plan (codes, unit, goal, poor threshold).
+      { name: 'condition', label: 'Your measure: condition (empty = everyone with a result)', type: 'select', fromData: 'dx', modes: ['v4', 'v5'] },
+      { name: 'test', label: 'Your measure: test in the data (code and unit)', type: 'select', fromData: 'ob', modes: ['v4', 'v5'] },
+      { name: 'loinc', label: 'or LOINC code(s), comma separated', type: 'text', modes: ['v4', 'v5'] },
+      { name: 'unit', label: 'Unit (needed with typed codes)', type: 'text', modes: ['v4', 'v5'] },
+      { name: 'op', label: 'Goal is', type: 'select', default: 'lt', options: [{ value: 'lt', label: 'below (<)' }, { value: 'le', label: 'at most (<=)' }, { value: 'gt', label: 'above (>)' }, { value: 'ge', label: 'at least (>=)' }, { value: 'between', label: 'between' }], modes: ['v4', 'v5'] },
+      { name: 'goal', label: 'Goal value (lower value for between)', type: 'number', modes: ['v4', 'v5'] },
+      { name: 'goal2', label: 'Upper value (between only)', type: 'number', modes: ['v4', 'v5'] },
+      { name: 'poor', label: 'Poor control threshold (optional)', type: 'number', modes: ['v4', 'v5'] }
+    ],
+    v4: (a, c) => {
+      const out = [S('measures', 'Control measures (last 12 months)', q => adherence(c, q))];
+      if (blank(a.test) && blank(a.loinc)) return out;   // nothing chosen = the built-in measures only, unchanged
+      const m = customPlan(a);
+      return [...out, customCheck(c, m), S('custom', `${m.label}: latest result in the last 12 months`, q => `${c.with}, ${customBase(q, m)},
+        lastv AS (SELECT DISTINCT ON (patient_id) patient_id, v FROM obs WHERE effective_date > (SELECT d FROM ref) - interval '12 months' ORDER BY patient_id, effective_date DESC),
+        r AS (SELECT l.v AS value FROM cp LEFT JOIN lastv l ON l.patient_id = cp.patient_id),
+        j AS (SELECT value, ${atGoal(q, m, 'value')} AS ok, ${isPoor(q, m, 'value')} AS bad FROM r)
+        SELECT ${q.add(m.label, 'text')} AS measure, count(*)::int AS patients_with_condition, count(value)::int AS tested_last_12m,
+          count(*) FILTER (WHERE ok)::int AS at_goal,
+          ${pct('count(*) FILTER (WHERE ok)', 'count(*)')} AS pct_at_goal,
+          ${pct('count(*) FILTER (WHERE value IS NOT NULL AND NOT ok)', 'count(*)')} AS pct_not_at_goal,
+          ${pct('count(*) FILTER (WHERE value IS NULL)', 'count(*)')} AS pct_not_tested_gap,
+          ${m.poor === null ? 'NULL::float8' : pct('count(*) FILTER (WHERE bad)', 'count(*)')} AS pct_poor_control
+        FROM j HAVING count(*) >= ${MIN()}`)];
+    }
   });
 
   // ---- Step 1.5: Test-ordering intensity (V2, V4) -------------------------------------
@@ -4120,6 +4145,10 @@ async function modeDispatchSelftest() {
       assert.throws(() => run('medication_sequence', 'v4', { earlier: '860975' }), e => e.status === 400);          // both sides needed
       assert.doesNotThrow(() => run('treatment_patterns', 'v3', { concept: 'diabetes', drugcodes: '860975' }));
       assert.doesNotThrow(() => run('medication_adherence', 'v4', { drugcodes: '860975' }));
+      // U3: guideline_adherence adds a section of your own only when a test is chosen; bad goals are refused
+      assert.strictEqual(CAT('guideline_adherence').v4({}, c).length, 1);
+      assert.deepStrictEqual(CAT('guideline_adherence').v4({ loinc: '4548-4', unit: '%', goal: 7 }, c).map(x => x.name), ['measures', 'check', 'custom']);
+      for (const bad of [{ loinc: '4548-4', goal: 7 }, { loinc: '4548-4', unit: '%' }, { loinc: '4548-4', unit: '%', goal: 7, op: 'zz' }, { loinc: '4548-4', unit: '%', goal: 7, poor: 5 }]) assert.throws(() => CAT('guideline_adherence').v4(bad, c), e => e.status === 400);
       const q = new Q(); const sql = CAT('medication_sequence').v4({ earlier: '1', later: '2' }, c).find(x => x.name === 'sequence').sql(q);
       assert.ok(!/860975|'1'|'2'/.test(sql) && q.params.some(p => Array.isArray(p) && p[0] === '1'), 'codes go through parameters, not into the SQL text'); }
     const ctx = { with: 'WITH p AS (SELECT 1)' };
