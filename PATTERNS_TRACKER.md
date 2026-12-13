@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: P0b (see LOG)
-- Next task: P1
+- Last task delivered: P1 (see LOG)
+- Next task: P2
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -34,7 +34,7 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 |---|---|---|---|
 | [x] | P0a | Inventory of old Patterns code | PHASE0-1 |
 | [x] | P0b | Remove old Patterns code | PHASE0-1 |
-| [ ] | P1 | Tab shell and Selected cohort | PHASE0-1 |
+| [x] | P1 | Tab shell and Selected cohort | PHASE0-1 |
 | [ ] | P2 | Build / refresh dictionary | PHASE0-1 |
 | [ ] | P2b | Terminology setup panel | PHASE0-1 |
 | [ ] | P2c | Enrichment codes in dictionary | PHASE0-1 |

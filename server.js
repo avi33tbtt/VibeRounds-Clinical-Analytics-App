@@ -1515,6 +1515,7 @@ app.get(['/', '/index.html'], (req, res) => res.sendFile(path.join(__dirname, 'i
 // Public About page: no sign-in needed (the auth gate only guards /, /index.html and /api/*), so it is open to signed-in and signed-out visitors alike.
 app.get('/about', (req, res) => res.sendFile(path.join(__dirname, 'about.html')));
 app.get('/cohort-specs-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'cohort-specs-ui.js')));
+app.get('/pattern-builder-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'pattern-builder-ui.js')));
 app.get('/case-file-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'case-file-ui.js')));
 app.get('/market-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'market-ui.js')));
 // Initialize database schema on server start (creates tables if they don't exist)
