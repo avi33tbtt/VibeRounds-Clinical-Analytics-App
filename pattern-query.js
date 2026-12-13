@@ -216,7 +216,7 @@
     opts = opts || {};
     const K = require('./knowledge').snomedQuery._test;
     const params = [], q = { add: (v, type) => { params.push(v); return '$' + params.length + '::' + (type || 'text'); } };
-    const ctes = [], need = { labFlags: false };
+    const ctes = [], order = [], need = { labFlags: false };
     const REF = '(SELECT d FROM ref)';
     const cmp = (expr, c) => (c.op === 'between' ? expr + ' BETWEEN ' + q.add(c.value[0], 'numeric') + ' AND ' + q.add(c.value[1], 'numeric') : expr + ' ' + SQL_OP[c.op] + ' ' + q.add(c.value, 'numeric'));
     const windowSql = (col, days) => (days ? ' AND ' + col + ' > ' + REF + ' - ' + q.add(days, 'int') + ' AND ' + col + ' <= ' + REF : '');
@@ -332,11 +332,11 @@
       if (n.op === 'not') return '(SELECT patient_id FROM p EXCEPT ' + expr(n.children[0]) + ')';
       if (n.op) return n.children.length === 1 ? expr(n.children[0]) : '(' + n.children.map(c => expr(c)).join(n.op === 'and' ? ' INTERSECT ' : ' UNION ') + ')';
       const name = 'blk' + (ctes.length + 1);
-      ctes.push(name + ' AS (' + patients(n) + ')');
+      ctes.push(name + ' AS (' + patients(n) + ')'); order.push(n);
       return '(SELECT patient_id FROM ' + name + ')';
     }
     const top = expr(model.root);
-    return { sql: { ctes: ctes.join(',\n'), select: 'SELECT DISTINCT patient_id FROM ' + top + ' result WHERE patient_id IS NOT NULL ORDER BY patient_id' }, params, q, labFlags: need.labFlags, explain: explain(model, opts) };
+    return { sql: { ctes: ctes.join(',\n'), select: 'SELECT DISTINCT patient_id FROM ' + top + ' result WHERE patient_id IS NOT NULL ORDER BY patient_id' }, params, q, order, labFlags: need.labFlags, explain: explain(model, opts) };
   }
 
   // ---- cohort criteria (P7b) -----------------------------------------------------------------------------------------

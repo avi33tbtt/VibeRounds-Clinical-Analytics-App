@@ -177,11 +177,66 @@ async function compileModel({ pool, engine, expand }, body, opts) {
   const labCtes = c.labFlags ? await engine.labFlagSql(c.q, scope) : '';
   const body_ = (labCtes ? labCtes + ',\n' : '') + c.sql.ctes;
   warnings.push(...await planCheck(pool, scope.with, model.mode, [...new Set(leaves.map(n => n.block))]));
-  return { model, scope, full: `${scope.with},\n${body_}\n${c.sql.select}`,
+  return { model, scope, full: `${scope.with},\n${body_}\n${c.sql.select}`, head: `${scope.with},\n${body_}`, select: c.sql.select, order: c.order, params: c.params,
     out: { sql: `WITH ${body_}\n${c.sql.select}`, params: c.params, explain: c.explain, warnings: [...new Set(warnings)], mode: model.mode, cohort: scope.cohort, patientsInScope: scope.patients } };
 }
 
-function register(app, pool, engine, { fail }) {
+// ---- P8: run -------------------------------------------------------------------------------------------------------
+// runModel(deps, body) -> the patients the query matches in the active cohort: total, percent, one page of ids, how many patients each block alone matched
+// (a simple funnel), the SQL, timing. Read-only transaction with a timeout; counts under the small-cell floor are hidden (total, ids and block counts).
+const RUN = { timeoutMs: 60000, maxOffset: 10000, maxPage: 100 };
+async function runModel(deps, body) {
+  const { pool, readPool, engine } = deps, Q = require('./pattern-query'), t0 = Date.now();
+  body = body || {};
+  const asked = body.model && body.model.cohortId;
+  const active = (await pool.query('SELECT id, updated_at FROM cohorts WHERE is_active = TRUE ORDER BY updated_at DESC, id DESC LIMIT 1')).rows[0] || null;
+  if (asked !== undefined && asked !== null && asked !== '' && (!active || String(active.id) !== String(asked))) throw Object.assign(httpBad('The active cohort changed since this query was created. Open the Pattern Builder again so the query uses the current cohort.'), { status: 409 });
+  if (body.cohortStamp && active && active.updated_at && new Date(body.cohortStamp).getTime() !== new Date(active.updated_at).getTime()) throw Object.assign(httpBad('The active cohort was edited since this query was created. Create the query again.'), { status: 409 });
+  const r = await compileModel({ pool, engine, expand: deps.expand }, body.model);
+  const int = (v, d, lo, hi) => { const x = v === undefined || v === null || v === '' ? d : Number(v); if (!Number.isInteger(x) || x < lo || x > hi) throw httpBad('Page values must be whole numbers in range.'); return x; };
+  const size = int(body.pageSize, 25, 1, RUN.maxPage), page = int(body.page, 0, 0, Math.floor(RUN.maxOffset / size)), offset = page * size;
+  if (r.order.length > 40) throw httpBad('Too many blocks.');
+  const names = r.order.map((_, i) => 'blk' + (i + 1));
+  const sql = `${r.head}, res AS (${r.select})
+SELECT (SELECT count(*)::int FROM res) AS total, (SELECT count(*)::int FROM p) AS cohort_size,
+  (SELECT COALESCE(json_agg(patient_id ORDER BY patient_id), '[]'::json) FROM (SELECT patient_id FROM res ORDER BY patient_id LIMIT ${size} OFFSET ${offset}) pg) AS ids${names.map((n, i) => `,
+  (SELECT count(*)::int FROM ${n}) AS b${i + 1}`).join('')}`;
+  const client = await (readPool || pool).connect();
+  let row;
+  try {
+    await client.query('BEGIN READ ONLY');
+    await client.query(`SET LOCAL statement_timeout = ${RUN.timeoutMs}`);
+    row = (await client.query(sql, r.params)).rows[0];
+  } catch (e) {
+    if (e && e.code === '57014') throw httpBad('The query took too long and was stopped. Narrow it (fewer or more specific blocks) and run again.');
+    throw e;
+  } finally { await client.query('ROLLBACK').catch(() => {}); client.release(); }
+  const floor = deps.minCell || require('./pathways').MIN_CELL_FLOOR, small = n => n > 0 && n < floor;
+  const total = Number(row.total), cohortSize = Number(row.cohort_size), blocks = require('./pattern-blocks').BLOCKS;
+  const hide = small(total);
+  return {
+    mode: r.model.mode, enrich: r.model.enrich, asOf: r.scope.asOf, cohort: r.scope.cohort, cohortSize,
+    total: hide ? null : total, percent: hide || !cohortSize ? null : Math.round(1000 * total / cohortSize) / 10,
+    hidden: hide ? `Fewer than ${floor} patients match, so the count and the patient ids are not shown.` : null,
+    page, pageSize: size, hasMore: !hide && offset + size < Math.min(total, RUN.maxOffset + size), ids: hide ? [] : (typeof row.ids === 'string' ? JSON.parse(row.ids) : row.ids),
+    blocks: r.order.map((n, i) => { const c = Number(row['b' + (i + 1)]), b = blocks.find(x => x.id === n.block); return { id: n.id, block: n.block, label: b ? b.label : n.block, count: small(c) ? null : c, hidden: small(c) }; }),
+    sql: r.out.sql, params: r.out.params, explain: r.out.explain, warnings: r.out.warnings, elapsedMs: Date.now() - t0
+  };
+}
+
+function register(app, pool, engine, { fail, readPool }) {
+  // POST /api/pbuilder/run { model, page?, pageSize?, cohortStamp? } -> runModel (P8)
+  if (app.post) app.post('/api/pbuilder/run', async (req, res) => {
+    try {
+      const out = await runModel({ pool, readPool, engine, expand: app.locals && app.locals.vrExpand }, req.body || {});
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, ...out });
+    } catch (err) {
+      if (err && (err.status === 400 || err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message, errors: err.errors });
+      fail(res, 'Pattern Builder run', err);
+    }
+  });
+
   // POST /api/pbuilder/compile { model } -> the SQL (shown, not run), its parameters, a plain English explanation and plan-check warnings.
   if (app.post) app.post('/api/pbuilder/compile', async (req, res) => {
     try {
@@ -303,6 +358,7 @@ module.exports.resolveForMode = resolveForMode;
 module.exports.enrichHint = enrichHint;
 module.exports.countFacts = countFacts;
 module.exports.compileModel = compileModel;
+module.exports.runModel = runModel;
 
 module.exports.selftest = async () => {
   const assert = require('assert');

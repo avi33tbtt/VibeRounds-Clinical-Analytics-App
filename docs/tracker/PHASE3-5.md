@@ -42,12 +42,19 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Done when: the same parity check passes for these cases or each one has a logged, tested refusal.
   - Test: `node pattern-builder-check.js`.
 
-- [ ] **P8. Run**
+- [x] **P8. Run** (server part DONE 2026-12-13; the tab part is P8-UI below)
+  - **Result.** `runModel(deps, body)` and `POST /api/pbuilder/run { model, page?, pageSize?, cohortStamp? }` in `pattern-builder.js`. One read-only transaction (`BEGIN READ ONLY`, 60 s timeout) returns total, percent of cohort, cohort size, one page of ids (page size up to 100, offset up to 10000), per-block counts (each block alone, in tree order: the funnel), the SQL, explanation, warnings, mode, enrich, asOf, elapsed ms. Groups under `MIN_CELL_FLOOR` (pathways.js, default 5) are hidden: total and ids (`hidden` message) and block counts (`hidden: true`); zero is shown. Refused with 409 when `model.cohortId` is not the active cohort or `cohortStamp` differs from its `updated_at`. `analytics.js` now passes `readPool` to the builder.
+  - Tested in `pattern-compile-check.js` (planted: NOT, paging, small cells, 409s, V2 vs V3 after an approved enrichment row). AND/OR/NOT sets are covered by the compile cases.
+  - (original plan, kept for history)
   - Do: `POST /api/pbuilder/run { model }` compiles, runs on the read-only pool restricted to the active cohort (`resolveScope`), with timeout and row cap, small-cell hiding, and returns: total patients, percent of cohort, a table of patient ids (paged), per-block counts (how many patients each block alone matched, so the person sees where patients drop out, a simple funnel), and the SQL used. Link each patient id to the patient explorer (existing). Show elapsed time and which mode and enrich domains were used. Re-check the active cohort at run time and refuse with a clear message if it changed since the query was created.
   - Done when: AND, OR and NOT results match hand-computed sets on the planted data; V3/V5 results change as expected when an enrichment row is approved.
   - Test: `pattern-builder-check.js`; add `npm run check:pbuilder`.
 
 ### Phase 4: English to query
+
+- [ ] **P8-UI. Run on the tab**
+  - Do: **Run** button after Create query; results panel with total, percent, hidden message, paged patient ids linking to the patient explorer (`/api/explorer/patient`), funnel of block counts, elapsed time, mode and enrich domains used; send `model.cohortId` and `cohortStamp` (from `/api/pbuilder/context`) and show the 409 message.
+  - Test: jsdom check like `pattern-block-ui.test.js`; manual in the browser.
 
 - [ ] **P8b. Create cohort from the result (owner request)**
   - Files: `pattern-builder.js`, `pattern-builder-ui.js`, `server.js` (one column), tests.

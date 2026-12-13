@@ -134,11 +134,28 @@ module.exports = async PGlite => {
   // warnings and refusals
   const w = await compile([lab({ value: gte8 }), { block: 'claim_count' }]); assert.deepStrictEqual(w.out.warnings, []);
   await assert.rejects(() => compile([{ block: 'lab', codes: [] }]), e => e.status === 400 && /choose at least one code/.test(e.message));
+  // P8: run. Planted cohort A B C F: diabetes AND NOT metformin = B
+  const deps2 = Object.assign({}, deps, { readPool: pool, minCell: 1 }), mb = (children, mode) => ({ model: { mode: mode || 'v4', enrich: ['dx'], root: { op: 'and', children } } });
+  let rr = await PB.runModel(deps2, mb([DM, not(MET)]));
+  assert.strictEqual(rr.total, 1); assert.deepStrictEqual(rr.ids, ['B']); assert.strictEqual(rr.cohortSize, 4); assert.strictEqual(rr.percent, 25);
+  assert.deepStrictEqual(rr.blocks.map(b => [b.block, b.count]), [['condition', 2], ['medication', 1]]);
+  assert.ok(rr.sql.includes('WITH') && rr.explain && typeof rr.elapsedMs === 'number' && rr.mode === 'v4' && !rr.hidden);
+  rr = await PB.runModel(deps2, Object.assign(mb([DM]), { pageSize: 1 })); assert.deepStrictEqual([rr.ids, rr.hasMore, rr.total], [['A'], true, 2]);
+  rr = await PB.runModel(deps2, Object.assign(mb([DM]), { pageSize: 1, page: 1 })); assert.deepStrictEqual([rr.ids, rr.hasMore], [['B'], false]);
+  rr = await PB.runModel(Object.assign({}, deps2, { minCell: 2 }), mb([DM, not(MET)]));   // small cells: 1 patient is hidden, 2 is shown
+  assert.strictEqual(rr.total, null); assert.deepStrictEqual(rr.ids, []); assert.match(rr.hidden, /Fewer than 2/); assert.deepStrictEqual(rr.blocks.map(b => [b.count, b.hidden]), [[2, false], [null, true]]);
+  const cid = (await q('SELECT id FROM cohorts WHERE is_active')).rows[0].id;
+  rr = await PB.runModel(deps2, { model: Object.assign({ cohortId: cid }, mb([DM]).model) }); assert.strictEqual(rr.total, 2);
+  await assert.rejects(() => PB.runModel(deps2, { model: Object.assign({ cohortId: cid + 99 }, mb([DM]).model) }), e => e.status === 409 && /changed/.test(e.message));
+  await assert.rejects(() => PB.runModel(deps2, Object.assign(mb([DM]), { cohortStamp: '2001-01-01T00:00:00Z' })), e => e.status === 409 && /edited/.test(e.message));
+  await assert.rejects(() => PB.runModel(deps2, Object.assign(mb([DM]), { page: -1 })), e => e.status === 400);
+  await assert.rejects(() => PB.runModel(deps2, mb([{ block: 'lab', codes: [] }])), e => e.status === 400);
   // V3 / V5: an approved enrichment code counts, V2 / V4 ignore it
   await db.exec(`CREATE TABLE code_enrichment (id serial PRIMARY KEY, domain text, text_key text, system text, code text, display text, assertion text DEFAULT 'confirmed', status text, reviewed_at timestamp, confidence numeric);
     INSERT INTO fhir_patient_q VALUES ('D', 'male', '1980-01-01', '{}');
     INSERT INTO fhir_diagnosis_q VALUES ('D', NULL, NULL, '2025-05-01', '{"code":{"text":"sugar disease"}}');
     INSERT INTO code_enrichment (domain, text_key, system, code, display, status, reviewed_at) VALUES ('dx', 'sugar disease', '${SN}', '44054006', 'Type 2 diabetes mellitus', 'approved', now())`);
   await run('v2 ignores enrichment', 'AB', [DM], 'v2'); await run('v3 uses it', 'ABD', [DM], 'v3'); await run('v5 uses it', 'ABD', [DM], 'v5');
+  rr = await PB.runModel(deps2, mb([DM], 'v3')); assert.deepStrictEqual(rr.ids, ['A', 'B', 'D'], 'an approved enrichment row adds D to the run'); rr = await PB.runModel(deps2, mb([DM], 'v2')); assert.deepStrictEqual(rr.ids, ['A', 'B']);
   console.log('pattern-compile-check.js: all checks passed');
 };
