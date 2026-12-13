@@ -15,7 +15,6 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | `knowledge.js`, `terminology.js` | terminology, SNOMED query, KG cohort, FHIR connect |
 | `evidence.js` | OpenRouter settings, question parser, PICO/PECO, patient data explorer |
 | `pathways.js` | care pathways and cohort trajectory |
-| `patterns.js`, `patterns-ui.js`, `pattern-ai.js` | pattern encyclopedia, SQL builder, review flow, AI |
 | `diseases.js`, `disease-module.js`, `disease-modules/` | disease modules (add one: `docs/HOW_TO_ADD_A_DISEASE.md`) |
 | `lab-ranges.js`, `research.js`, `synthetic*.js` | ranges, research, synthetic data |
 | `emr-feed.fixture.json`, `emr-*.test.js` | EMR feed fixture and read-only tests |
@@ -60,7 +59,6 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `disease-v1-check.js` (36 lines)
 - `diseases.js` (1815 lines): Vibe Rounds: disease profiles (plan chunk 0.1). Pure functions, no database, no network.
 - `e2e-cohort-binding.js` (76 lines): End-to-end check of cohort <-> population binding against a RUNNING server (default http://localhost:3055) with
-- `e2e-patterns.js` (118 lines): End-to-end check of the pattern encyclopedia against a RUNNING server.
 - `ehr-private-address.test.js` (58 lines): S8.15g5b (finding 18): the FHIR fetch refuses names that lead to a private network. No database; DNS is faked.
 - `emr-readonly.test.js` (103 lines): FHIR_EMR_INTEGRATION.md EMR-3 on a REAL database with REAL roles: `vibe_readonly`, made by this repo's db-readonly.sql, reads the EMR feed
 - `emr-rows.test.js` (104 lines): FHIR_EMR_INTEGRATION.md EMR-2: cohorts and disease modules on EMR-shaped rows. Starts the real server on a REAL database. PROTOTYPE. Synthetic data only.
@@ -85,10 +83,6 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `market-ui.test.js` (25 lines): S3.11c1: the Marketplace card in the Import data tab and its script. The browser check is market-ui.check.py.
 - `market-use.test.js` (131 lines): S3.11c2b: installed Marketplace modules that are ON are used from the next server start. Off, removed and altered copies are not.
 - `pathways.js` (585 lines): Care pathways: what the patients of the current scope actually went through after a chosen diagnosis.
-- `pattern-ai.js` (763 lines): Pattern AI (chunk 12). All model calls for the Patterns tab live in this file; patterns.js is not changed by it.
-- `patterns-sql-check.js` (165 lines)
-- `patterns-ui.js` (705 lines)
-- `patterns.js` (2777 lines)
 - `population.js` (75 lines): Population keys: the one place that decides what a cohort's "population" is and which batch suffixes it covers.
 - `readonly-lock.js` (16 lines): db-readonly.sql sets default privileges, so every table the app makes later is readable by vibe_readonly. These hold secrets or one
 - `research.js` (207 lines): Research tab: AI-proposed study plans, checked by the server, run one step at a time.

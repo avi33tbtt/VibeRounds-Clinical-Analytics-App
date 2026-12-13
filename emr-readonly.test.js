@@ -96,8 +96,6 @@ test('secret tables the app creates after the script are closed to vibe_readonly
     for (let i = 0; ; i++) { try { await fetch(base + '/api/db-overview'); break; } catch (e) { if (i > 100) throw e; await new Promise((r) => setTimeout(r, 100)); } }
     const closed = async (tables) => { for (const t of tables) { assert.ok((await su.query('SELECT to_regclass($1) AS t', ['public.' + t])).rows[0].t, `${t} was not created`); await denied(ro, `SELECT * FROM public.${t}`); } };
     await closed(['users', 'sessions', 'audit_log', 'app_settings', 'saved_sessions']);
-    assert.strictEqual((await fetch(base + '/api/patterns')).status, 200);   // the pattern tables are made on first use
-    await closed(['pattern_runs']);
     await ro.query('SELECT * FROM public.cohorts');   // the lock must not close what analytics read
   } finally { server.kill('SIGKILL'); }
 });

@@ -204,7 +204,7 @@ const DEFAULT_ROLE = 'admin';
 //   ['DELETE', /^\/api\/(batches|batch-groups|cohorts)\//, 'data:delete'],
 const ROUTE_PERMISSIONS = [
   ['*', /^\/api\/audit(\/|$)/, 'audit:read'],          // the audit log: admin only today (admin has '*')
-  ['POST', /^\/api\/patterns\/[^/]+\/(status|certainty)$/, 'patterns:review'],   // pattern review: reviewer or admin (patterns.js checks again)
+  ['POST', /^\/api\/patterns\/[^/]+\/(status|certainty)$/, 'patterns:review'],   // pattern review: reviewer or admin (kept for the reviewer role; reserved for saved queries, P11)
   ['*', /^\/api\/market(\/|$)/, 'market:admin'],                                   // S3.11b: listing, syncing, installing from the Marketplace: admin only (admin has '*')
   // S8.15g6b (security finding 11): imports and deletes of data need their own permissions, which `reviewer` does not hold.
   ['POST', /^\/api\/(import-fhir|init-schema|ehr\/fetch|snomed\/hierarchy\/load)$/, 'data:import'],   // same four routes the import password gate covers in server.js
@@ -492,7 +492,7 @@ module.exports.selftest = () => {
     assert.strictEqual(requiredPermission('GET', '/api/cohorts'), 'app:access');
     assert.strictEqual(requiredPermission('POST', '/api/patterns/p_one/status'), 'patterns:review');
     assert.strictEqual(requiredPermission('POST', '/api/patterns/p_one/certainty'), 'patterns:review');
-    assert.strictEqual(requiredPermission('POST', '/api/patterns/p_one/run'), 'app:access'); assert.strictEqual(requiredPermission('PUT', '/api/patterns/p_one'), 'app:access');
+    assert.strictEqual(requiredPermission('PUT', '/api/patterns/p_one'), 'app:access');
     assert.ok(can({ role: 'reviewer' }, 'app:access') && can({ role: 'reviewer' }, 'patterns:review') && !can({ role: 'reviewer' }, 'audit:read'));
     assert.strictEqual(requiredPermission('GET', '/api/audit'), 'audit:read');
     // S8.15g6b: imports and batch deletes need their own permission; a reviewer does not hold them, an admin does
@@ -698,21 +698,10 @@ const RULES = [
   ['POST',   /^\/api\/market\/on$/, 'market.on', 'admin'],
   ['POST',   /^\/api\/market\/off$/, 'market.off', 'admin'],
   ['POST',   /^\/api\/market\/remove$/, 'market.remove', 'admin'],
-  // pattern encyclopedia: who created, edited, reviewed, changed certainty of, or ran which pattern (target = pattern id).
-  // patterns.js adds the from/to values and the reason through req.auditDetails; the full note is in pattern_history.
-  ['POST',   /^\/api\/patterns$/, 'pattern.create', 'pattern'],
-  ['POST',   /^\/api\/patterns\/seed$/, 'pattern.seed', 'pattern'],
-  ['GET',    /^\/api\/patterns\/export$/, 'pattern.export', 'pattern'],                // a file of reviewed patterns leaves the app
-  ['POST',   /^\/api\/patterns\/import$/, 'pattern.import', 'pattern'],              // a file of patterns comes in, as drafts
-  ['POST',   /^\/api\/patterns\/from-case$/, 'pattern.from_case', 'pattern'],      // reads one patient of the active cohort (target = patient id)
-  ['POST',   /^\/api\/patterns\/from-cases$/, 'pattern.from_cases', 'pattern'],    // reads a group of cases; aggregates only (target = count)
-  ['POST',   /^\/api\/patterns\/ai-draft$/, 'pattern.ai_draft', 'pattern'],       // plain English to a draft spec through the model (names only, no patient data)
-  ['PUT',    /^\/api\/patterns\/([^/]+)$/, 'pattern.update', 'pattern'],
+  // Old pattern encyclopedia routes are gone (P0b). status and certainty rows are kept only so the reviewer role and the audit mechanism stay tested; reserved for saved queries (P11).
+  // a route can add values through req.auditDetails.
   ['POST',   /^\/api\/patterns\/([^/]+)\/status$/, 'pattern.status', 'pattern'],
   ['POST',   /^\/api\/patterns\/([^/]+)\/certainty$/, 'pattern.certainty', 'pattern'],
-  ['POST',   /^\/api\/patterns\/([^/]+)\/run$/, 'pattern.run', 'pattern'],
-  ['POST',   /^\/api\/patterns\/([^/]+)\/delete$/, 'pattern.delete', 'pattern'],  // draft or retired pattern removed with its history and runs (reason in the details)
-  ['POST',   /^\/api\/patterns\/([^/]+)\/explain$/, 'pattern.explain', 'pattern'],  // model-worded explanation of a saved run (labels only, no counts)
   ['POST',   /^\/api\/ehr\/test$/, 'ehr.test', 'data'],
   // reads of aggregate data (counts, code lists): recorded, at most once per person and path every 30 s
   ['GET',    /^\/api\/(?:demographics\/population-details|analytics\/demographics|concepts|enrichment\/coverage|db-overview)$/, 'data.view', 'access', { query: true, throttle: 30000 }],
@@ -995,14 +984,10 @@ module.exports.selftest = () => {
     assert.strictEqual(classify('POST', '/api/enrichment/propose').action, 'ai.request');
     assert.ok(classify('POST', '/api/enrichment/candidates').ignore);
     assert.strictEqual(classify('GET', '/api/hello'), null);
-    assert.deepStrictEqual(['POST /api/patterns', 'PUT /api/patterns/p_one', 'POST /api/patterns/p_one/status', 'POST /api/patterns/p_one/certainty', 'POST /api/patterns/p_one/run', 'POST /api/patterns/seed']
+    assert.deepStrictEqual(['POST /api/patterns/p_one/status', 'POST /api/patterns/p_one/certainty']
       .map(x => { const [m, p] = x.split(' '); const c = classify(m, p); return c.action + ':' + c.category + ':' + c.target; }),
-      ['pattern.create:pattern:null', 'pattern.update:pattern:p_one', 'pattern.status:pattern:p_one', 'pattern.certainty:pattern:p_one', 'pattern.run:pattern:p_one', 'pattern.seed:pattern:null']);
+      ['pattern.status:pattern:p_one', 'pattern.certainty:pattern:p_one']);
     assert.strictEqual(classify('GET', '/api/patterns'), null);
-    assert.strictEqual(classify('GET', '/api/patterns/export').action, 'pattern.export'); assert.strictEqual(classify('POST', '/api/patterns/import').action, 'pattern.import');
-    assert.strictEqual(classify('POST', '/api/patterns/from-case').action, 'pattern.from_case'); assert.strictEqual(classify('POST', '/api/patterns/from-cases').action, 'pattern.from_cases');
-    assert.strictEqual(classify('POST', '/api/patterns/p_one/delete').action, 'pattern.delete'); assert.strictEqual(classify('POST', '/api/patterns/p_one/delete').target, 'p_one');
-    assert.strictEqual(classify('POST', '/api/patterns/ai-draft').action, 'pattern.ai_draft'); assert.strictEqual(classify('POST', '/api/patterns/p_one/explain').action, 'pattern.explain'); assert.strictEqual(classify('POST', '/api/patterns/p_one/explain').target, 'p_one');
     const n1 = normalize({ ts: 't', action: 'x', outcome: 'success', details: { z: 1, a: 'x\u0000y' } });
     assert.strictEqual(n1.details.a, 'xy'); assert.strictEqual(n1.status, null);
     assert.notStrictEqual(hashRow(GENESIS, n1), hashRow(GENESIS, Object.assign({}, n1, { path: '/x' })));
