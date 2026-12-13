@@ -100,7 +100,7 @@ function register(app, pool, engine, { fail }) {
       if (scope.cohort) { const r = (await pool.query('SELECT updated_at FROM cohorts WHERE id = $1', [scope.cohort.id])).rows[0]; cohortUpdated = r && r.updated_at; }
       let meta = [], hier = null, links = 0;
       try {   // the dictionary tables are made on first use of the SNOMED builder: before that, nothing is built (not an error)
-        meta = (await pool.query('SELECT domain, scope, scope_key, concepts, in_data, built_at, hier_version, enrich_version FROM snomed_dictionary_meta')).rows;
+        meta = (await pool.query('SELECT * FROM snomed_dictionary_meta')).rows;
         const h = (await pool.query('SELECT version FROM snomed_hier_meta WHERE id = 1')).rows[0]; hier = h ? h.version : null;
         links = Number((await pool.query('SELECT count(*) AS n FROM snomed_isa')).rows[0].n);
       } catch (e) { meta = []; }
