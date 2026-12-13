@@ -524,6 +524,8 @@ const ONLINE = {
   loinc:  { label: 'NLM Clinical Tables (LOINC)',          url: t => `${NLM_CT}/loinc_items/v3/search?df=LOINC_NUM,LONG_COMMON_NAME&maxList=40&terms=${q1(t)}`, parse: parseClinicalTables },
   rxnorm: { label: 'NLM RxNav (RxNorm)',                   url: t => `${RXNAV}/drugs.json?name=${q1(t)}`, parse: parseRxNav, run: rxnormOnline }
 };
+// Server master switch: VR_ONLINE_TERMINOLOGY=off forbids every outside call whatever the browser setting says (default: allowed).
+const onlineAllowed = () => String(process.env.VR_ONLINE_TERMINOLOGY || '').trim().toLowerCase() !== 'off';
 const onlineCache = new Map();   // sys|term -> { at, rows }: 10 minutes, 300 entries, so typing does not hammer the public servers
 async function fetchOnline(sys, term, fetchImpl) {
   const src = ONLINE[sys]; if (!src) return [];
@@ -766,7 +768,7 @@ function register(app, pool, opts = {}) {
         .map(x => ({ sys: x.sys, label: SYS_LABEL[x.sys] || x.sys, concepts: x.concepts, inData: x.in_data, hierarchy: hierSys.includes(x.sys) })) : [];
       domains[k] = { key: k, label: d.label, built: !!(m && m.concepts > 0), concepts: m ? m.concepts : 0, inData: m ? m.in_data : 0, builtAt: m ? m.built_at : null, scope: m ? m.scope : null, scopeKey: m ? m.scope_key || null : null, stale, systems };
     }
-    return { systems: SYS_LABEL, hierarchySystems: hierSys, dictionaries, dictFormats: DICT_FORMATS, dictDomains: DICT_DOMAINS, online: Object.entries(ONLINE).map(([sys, o]) => ({ sys, label: o.label, url: o.url('x').split('?')[0] })), domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
+    return { onlineAllowed: onlineAllowed(), systems: SYS_LABEL, hierarchySystems: hierSys, dictionaries, dictFormats: DICT_FORMATS, dictDomains: DICT_DOMAINS, online: Object.entries(ONLINE).map(([sys, o]) => ({ sys, label: o.label, url: o.url('x').split('?')[0] })), domains, hierarchy: { links: edges, names: concepts, sources, version: Number(hv.version), updatedAt: hv.updated_at }, batches };
   }
 
   // ---- 1. prepare dictionary -------------------------------------------------------------------------------------
@@ -848,7 +850,7 @@ function register(app, pool, opts = {}) {
     const concepts = r.rows.map(x => ({ code: x.code, sys: x.sys, sysLabel: SYS_LABEL[x.sys] || x.sys, display: x.display, system: x.code_system, patients: x.patients, patientsRollup: x.patients_rollup, inData: x.in_data, fromDict: x.from_dict, hierarchy: hs.includes(x.sys) }));
     // online=1: add suggestions from the public test servers, after everything local, only for systems that fit this code type
     let onlineError = null;
-    if (String(q.online || '') === '1' && term.length >= 2) {
+    if (String(q.online || '') === '1' && term.length >= 2 && onlineAllowed()) {
       const want = sysList.filter(s => ONLINE[s] && (s === 'snomed' || (DICT_DOMAINS[s] || []).includes(domain)));
       const got = await Promise.allSettled(want.map(s => fetchOnline(s, term, opts.fetch)));
       const have = new Set(concepts.map(c => c.sys + '|' + c.code));
@@ -1089,6 +1091,7 @@ function register(app, pool, opts = {}) {
   app.post('/api/snomed/hierarchy/load', wrap(req => loadHierarchy(req.body || {})));
   app.delete('/api/snomed/hierarchy', wrap(() => clearHierarchy()));
   app.get('/api/snomed/online/test', wrap(async () => {
+    if (!onlineAllowed()) return { disabled: true, results: [] };
     const probe = { snomed: 'diabetes', icd10: 'diabetes', loinc: 'glucose', rxnorm: 'acetamin' };
     const results = await Promise.all(Object.keys(ONLINE).map(async sys => {
       const t0 = Date.now();
@@ -1103,12 +1106,19 @@ function register(app, pool, opts = {}) {
 
 module.exports = register;
 module.exports.DOMAINS = DOMAINS;
-module.exports._test = { parseValueFilter, valueText, lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS, parseClinicalTables, parseRxNav, parseRxApprox, parseFhirExpand, ONLINE, fetchOnline };
+module.exports.DICT_FORMATS = DICT_FORMATS;
+module.exports.SYS_LABEL = SYS_LABEL;
+module.exports._test = { onlineAllowed, parseValueFilter, valueText, lit, commentSafe, combine, combineGrouped, predicate, STATUS, parseCsvLine, DEMO_EDGES, DEMO_NAMES, sysCase, pairsOf, SYS_LABEL, HIER_SYS, parseDictRow, icdParent, icdDot, DICT_FORMATS, DICT_DOMAINS, parseClinicalTables, parseRxNav, parseRxApprox, parseFhirExpand, ONLINE, fetchOnline };
 
 // ---------------------------------------------------------------------------------------------------------------------
 module.exports.selftest = async () => {
   const assert = require('assert');
   const t = module.exports._test;
+  { const keep = process.env.VR_ONLINE_TERMINOLOGY;   // server master switch for the online test servers
+    delete process.env.VR_ONLINE_TERMINOLOGY; assert.strictEqual(t.onlineAllowed(), true);
+    for (const v of ['off', 'OFF', ' off ']) { process.env.VR_ONLINE_TERMINOLOGY = v; assert.strictEqual(t.onlineAllowed(), false); }
+    process.env.VR_ONLINE_TERMINOLOGY = 'on'; assert.strictEqual(t.onlineAllowed(), true);
+    if (keep === undefined) delete process.env.VR_ONLINE_TERMINOLOGY; else process.env.VR_ONLINE_TERMINOLOGY = keep; }
   assert.strictEqual(t.lit("O'Neil"), "'O''Neil'");
   assert.strictEqual(t.commentSafe('a /* b */ c\nd'), 'a b c d');
   assert.deepStrictEqual(t.parseCsvLine('1,"Heart, failure",2'), ['1', 'Heart, failure', '2']);

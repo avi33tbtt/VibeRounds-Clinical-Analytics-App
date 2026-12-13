@@ -32,6 +32,18 @@ function dictionaryRows(labels, meta, hierVersion, scopeKey, cohortUpdatedAt) {
   });
 }
 
+// Pure: hierarchy status per system from counts. names = codes with a name loaded, links = parent links loaded.
+// SNOMED CT counts come from snomed_concept / snomed_isa; the others from code_dict / code_dict_isa.
+const TERM_SYSTEMS = ['snomed', 'icd10', 'rxnorm', 'loinc', 'cvx'];
+function terminologyRows(labels, counts) {
+  return TERM_SYSTEMS.map(sys => {
+    const c = (counts && counts[sys]) || {};
+    const names = Number(c.names) || 0, links = Number(c.links) || 0;
+    return { sys, label: labels[sys] || sys, names, links, sources: c.sources || [], hierarchy: links > 0,
+      hierarchyText: links > 0 ? 'hierarchy: yes' : 'no (exact only)' };
+  });
+}
+
 // Pure: turn what resolveScope returned (and the cohort row, for the time stamp) into the shape the page shows.
 function contextShape(scope, row) {
   const c = scope && scope.cohort;
@@ -57,6 +69,24 @@ function register(app, pool, engine, { fail }) {
       if (err && (err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message });
       fail(res, 'Pattern Builder context', err);
     }
+  });
+
+  // GET /api/pbuilder/terminology: what is loaded per code system (names, links, source) and whether the online servers are allowed.
+  // Loading uses the existing gated routes (POST /api/snomed/hierarchy/load, POST /api/codedict/load); the server switch is VR_ONLINE_TERMINOLOGY=off.
+  app.get('/api/pbuilder/terminology', async (req, res) => {
+    try {
+      const K = require('./knowledge').snomedQuery, counts = {};
+      const safe = async (sql) => { try { return (await pool.query(sql)).rows; } catch (e) { return []; } };   // tables appear on first use of the SNOMED builder
+      const nm = await safe('SELECT count(*)::int AS n FROM snomed_concept');
+      const lk = await safe('SELECT source, count(*)::int AS n FROM snomed_isa GROUP BY 1');
+      counts.snomed = { names: nm[0] ? nm[0].n : 0, links: lk.reduce((a, r) => a + r.n, 0), sources: lk.map(r => r.source) };
+      for (const r of await safe('SELECT sys, source, count(*)::int AS n FROM code_dict GROUP BY 1, 2')) { const c = counts[r.sys] = counts[r.sys] || { names: 0, links: 0, sources: [] }; c.names += r.n; if (r.source && !c.sources.includes(r.source)) c.sources.push(r.source); }
+      for (const r of await safe('SELECT sys, count(*)::int AS n FROM code_dict_isa GROUP BY 1')) { const c = counts[r.sys] = counts[r.sys] || { names: 0, links: 0, sources: [] }; c.links += r.n; }
+      const formats = Object.entries(K.DICT_FORMATS).map(([k, f]) => ({ key: k, label: f.label, systems: f.systems }));
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, systems: terminologyRows(K.SYS_LABEL, counts), formats, onlineAllowed: K._test.onlineAllowed(),
+        privacyNote: 'Only the words you type are sent, from the server, to tx.fhir.org and the NLM servers (NLM Clinical Tables, NLM RxNav). No patient data is sent. The online ICD-10 server only knows ICD-10-CM, not WHO ICD-10.' });
+    } catch (err) { fail(res, 'Pattern Builder terminology', err); }
   });
 
   // GET /api/pbuilder/dictionary: read-only status of the six domain dictionaries for the active cohort's population, with stale flags.
@@ -87,6 +117,7 @@ function register(app, pool, engine, { fail }) {
 module.exports = register;
 module.exports.contextShape = contextShape;
 module.exports.buildArgs = buildArgs;
+module.exports.terminologyRows = terminologyRows;
 module.exports.dictionaryRows = dictionaryRows;
 
 module.exports.selftest = async () => {
@@ -135,6 +166,28 @@ module.exports.selftest = async () => {
   assert.ok(o.body.success && o.body.canBuild && o.body.hasHierarchy && o.body.build.batchId === 'a' && o.body.domains[0].built && !o.body.domains[0].stale);
   o = await route2(q({ snomed_dictionary_meta: new Error('relation does not exist') }), { cohort: null, population: null, patients: 4 });
   assert.ok(o.body.success && !o.body.canBuild && !o.body.hasHierarchy && o.body.domains.every(d => !d.built && !d.stale), 'missing tables: nothing built, no error');
+  // P2b: hierarchy status per system
+  const SL = { snomed: 'SNOMED CT', icd10: 'ICD-10', rxnorm: 'RxNorm', loinc: 'LOINC', cvx: 'CVX' };
+  let tr = terminologyRows(SL, { snomed: { names: 5, links: 9, sources: ['demo'] }, icd10: { names: 100, links: 40, sources: ['icd10cm-order'] }, loinc: { names: 30, links: 0, sources: ['loinc-csv'] } });
+  assert.deepStrictEqual(tr.map(r => r.sys), ['snomed', 'icd10', 'rxnorm', 'loinc', 'cvx']);
+  assert.ok(tr[0].hierarchy && tr[1].hierarchy && tr[1].hierarchyText === 'hierarchy: yes');
+  assert.ok(!tr[3].hierarchy && tr[3].hierarchyText === 'no (exact only)' && tr[3].names === 30, 'LOINC without links is exact only');
+  assert.ok(!tr[2].hierarchy && tr[2].names === 0 && tr[4].names === 0, 'nothing loaded');
+  assert.ok(terminologyRows(SL, null).every(r => !r.hierarchy));
+  // P2b: terminology route with a mock pool (and missing tables)
+  { Object.keys(routes).forEach(k => delete routes[k]); const keep = process.env.VR_ONLINE_TERMINOLOGY;
+    const rowsFor = sql => /FROM snomed_concept/.test(sql) ? [{ n: 4 }] : /FROM snomed_isa/.test(sql) ? [{ source: 'demo', n: 6 }] : /FROM code_dict_isa/.test(sql) ? [{ sys: 'rxnorm', n: 8 }] : /FROM code_dict/.test(sql) ? [{ sys: 'rxnorm', source: 'rxnorm-rrf', n: 20 }] : [];
+    register(app, { query: async sql => ({ rows: rowsFor(sql) }) }, {}, { fail: (res, w, e) => res.status(500).json({ error: e.message }) });
+    const get = async () => { let o; await routes['/api/pbuilder/terminology']({}, { set() {}, status() { return this; }, json(b) { o = b; return this; } }); return o; };
+    process.env.VR_ONLINE_TERMINOLOGY = 'off'; let o2 = await get();
+    assert.ok(o2.success && o2.onlineAllowed === false && /No patient data/.test(o2.privacyNote));
+    const rx = o2.systems.find(x => x.sys === 'rxnorm'); assert.ok(rx.hierarchy && rx.names === 20 && rx.links === 8 && rx.sources[0] === 'rxnorm-rrf');
+    assert.ok(o2.systems.find(x => x.sys === 'snomed').hierarchy && o2.formats.some(f => f.key === 'icd10cm-order'));
+    delete process.env.VR_ONLINE_TERMINOLOGY; assert.strictEqual((await get()).onlineAllowed, true);
+    Object.keys(routes).forEach(k => delete routes[k]);
+    register(app, { query: async () => { throw new Error('relation does not exist'); } }, {}, { fail: (res, w, e) => res.status(500).json({ error: e.message }) });
+    o2 = await get(); assert.ok(o2.success && o2.systems.every(x => !x.hierarchy && x.names === 0), 'missing tables: nothing loaded, no error');
+    if (keep !== undefined) process.env.VR_ONLINE_TERMINOLOGY = keep; }
   console.log('pattern-builder.js self-test: all checks passed');
 };
 if (require.main === module && process.argv.includes('--selftest')) module.exports.selftest().catch(e => { console.error(e); process.exit(1); });
