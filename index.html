@@ -2334,6 +2334,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                         <button class="btn-primary" id="peSearchBtn" onclick="peSearch(true)">Search</button>
                         <button class="btn-secondary" onclick="peClear()">Clear filters</button>
                         <button class="btn-secondary" id="peReloadBtn" onclick="peReload({ render: true })" title="Re-reads the active cohort from the server, switches to its population, reloads this list and checks they match">Reload (check active cohort)</button>
+                        <button class="btn-secondary" id="peCaseBtn" style="display:none;" onclick="peOpenCase()" title="Opens the ticked patients (at most 20) in the Case app, in a new tab. Only the batch name and patient ids go in the link.">Open in Case app (0)</button>
                     </div>
                     <div id="peStatus" class="status-output" style="margin-top:10px; min-height:20px;" aria-live="polite"></div>
                     <div id="peList" style="margin-top:8px; overflow-x:auto;"></div>
@@ -2345,7 +2346,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                     <div id="peDetail" class="pe-card" style="display:none;"></div>
                 </details>
                 <script>
-                const PE = { offset: 0, total: 0, limit: 25, opened: false, tok: 0, rec: null, tab: 'timeline', view: 'grouped', labsAbnOnly: false, stale: false, rl: 0, lastOk: false, lastCohortId: null };
+                const PE = { sel: new Set(), selScope: null, caseApp: false, scopeKey: null, offset: 0, total: 0, limit: 25, opened: false, tok: 0, rec: null, tab: 'timeline', view: 'grouped', labsAbnOnly: false, stale: false, rl: 0, lastOk: false, lastCohortId: null };
                 const peEl = id => document.getElementById(id);
                 const peFlagTxt = { high: '▲ high', low: '▼ low', abnormal: '! abnormal' };
                 function peFirstOpen() { if (!PE.opened || PE.stale) { PE.opened = true; PE.stale = false; peReload({ render: false }); } }
@@ -2415,6 +2416,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                         const r = await (await fetch('/api/explorer/patients?' + p)).json();
                         if (tok !== PE.tok) return;
                         if (!r.success) throw new Error(r.details || r.error);
+                        PE.caseApp = r.caseApp === true; PE.scopeKey = r.scope.population || null; if (PE.selScope !== PE.scopeKey) { PE.sel = new Set(); PE.selScope = PE.scopeKey; }
                         PE.total = r.total; peRenderList(r); PE.lastCohortId = r.scope.cohort ? r.scope.cohort.id : null; PE.lastOk = true;
                         const sc = r.scope, bits = [`population ${(sc.batches || []).length === 1 ? sc.batches[0] : (sc.batches || []).length + ' batches'}`, `${sc.patients.toLocaleString()} patients in scope`, sc.cohort ? `cohort "${sc.cohort.name}"` : 'no cohort', `as of ${sc.asOf}`];
                         st.className = 'status-output success'; st.textContent = `${r.total.toLocaleString()} matching · ${bits.join(' · ')}`;
@@ -2427,9 +2429,11 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 function peRenderList(r) {
                     if (!r.patients.length) { peEl('peList').innerHTML = '<div style="padding:10px; font-size:13px;">No patients match these filters in the current scope.</div>'; peEl('pePager').style.display = 'none'; return; }
                     const rows = r.patients.map(p => `<tr class="pe-row" tabindex="0" data-id="${escapeHtml(p.id)}" onclick="peOpen(this.dataset.id)" onkeydown="if (event.key === 'Enter') peOpen(this.dataset.id)">
+                        ${PE.caseApp ? `<td onclick="event.stopPropagation()"><input type="checkbox" aria-label="Choose ${escapeHtml(p.id)} for the Case app" data-id="${escapeHtml(p.id)}" ${PE.sel.has(p.id) ? 'checked' : ''} onchange="peTick(this.dataset.id, this.checked, this)"></td>` : ''}
                         <td><b>${escapeHtml(p.id)}</b>${p.name ? `<br><span class="pe-note">${escapeHtml(p.name)}</span>` : ''}</td><td>${escapeHtml(p.gender || '–')}</td><td>${p.age === null ? '–' : p.age}</td><td>${escapeHtml(p.birthDate || '–')}</td>
                         <td>${p.conditions}</td><td>${p.medications}</td><td>${p.labs}</td><td>${p.procedures}</td><td>${p.encounters}</td></tr>`).join('');
-                    peEl('peList').innerHTML = `<table class="data-table" style="font-size:12.5px;"><thead><tr><th>Patient</th><th>Gender</th><th>Age</th><th>Born</th><th>Conditions</th><th>Medications</th><th>Labs / vitals</th><th>Procedures</th><th>Encounters</th></tr></thead><tbody>${rows}</tbody></table><div class="pe-note" style="margin-top:4px;">Conditions and medications count distinct codes; the others count records. Click a row to open the patient.</div>`;
+                    peEl('peList').innerHTML = `<table class="data-table" style="font-size:12.5px;"><thead><tr>${PE.caseApp ? '<th title="Choose for the Case app (at most 20)">Case</th>' : ''}<th>Patient</th><th>Gender</th><th>Age</th><th>Born</th><th>Conditions</th><th>Medications</th><th>Labs / vitals</th><th>Procedures</th><th>Encounters</th></tr></thead><tbody>${rows}</tbody></table><div class="pe-note" style="margin-top:4px;">Conditions and medications count distinct codes; the others count records. Click a row to open the patient.</div>`;
+                    peCaseBtnUpdate();
                     const from = r.offset + 1, to = r.offset + r.patients.length;
                     peEl('pePageInfo').textContent = `${from.toLocaleString()}–${to.toLocaleString()} of ${r.total.toLocaleString()}`;
                     peEl('pePrev').disabled = r.offset <= 0; peEl('peNext').disabled = to >= r.total; peEl('pePager').style.display = 'flex';
@@ -2466,6 +2470,23 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                         else if (rr.source === 'source flag') x.rangeText = peSrcTxt[rr.source];
                         else x.rangeText = (rr.low === null ? '' : fmt(rr.low)) + ' – ' + (rr.high === null ? '' : fmt(rr.high)) + (rr.unit ? ' ' + rr.unit : '') + ' · ' + LRm.describe(rr) + ' · ' + peSrcTxt[rr.source] + (rr.convertedFrom ? ' · result converted from ' + rr.convertedFrom : '');
                     });
+                }
+                // Row L3b: choose patients (at most 20, kept across pages while the population stays the same) and open them in the Case app.
+                function peCaseBtnUpdate() { const b = peEl('peCaseBtn'); if (!b) return; b.style.display = PE.caseApp ? '' : 'none'; b.textContent = `Open in Case app (${PE.sel.size})`; b.disabled = PE.sel.size === 0; }
+                function peTick(id, on, box) {
+                    if (on && !PE.sel.has(id) && PE.sel.size >= 20) { if (box) box.checked = false; const st = peEl('peStatus'); st.className = 'status-output error'; st.textContent = 'At most 20 patients can be opened in the Case app.'; return; }
+                    if (on) PE.sel.add(id); else PE.sel.delete(id);
+                    peCaseBtnUpdate();
+                }
+                async function peOpenCase() {
+                    const st = peEl('peStatus');
+                    if (!PE.sel.size || !PE.scopeKey) return;
+                    try {
+                        const r = await (await fetch('/api/explorer/case-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope: PE.scopeKey, ids: [...PE.sel] }) })).json();
+                        if (!r.success) throw new Error(r.error || 'The link could not be made.');
+                        window.open(r.url, '_blank', 'noopener');
+                        st.className = 'status-output success'; st.textContent = `Opened ${r.count} patient${r.count === 1 ? '' : 's'} in the Case app.`;
+                    } catch (e) { st.className = 'status-output error'; st.textContent = 'Error: ' + e.message; }
                 }
                 function peClose() { peEl('peDetail').style.display = 'none'; PE.rec = null; }
                 function peDownload() { if (PE.rec && typeof vrDownloadJSON === 'function') vrDownloadJSON('patient_' + PE.rec.patient.id, PE.rec, 'Patient record'); }

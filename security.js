@@ -691,6 +691,7 @@ const RULES = [
   ['POST',   /^\/api\/analytics\/custom\/(generate|chat)$/, 'ai.request', 'external'],     // the question text is sent to an external model
   ['GET',    /^\/api\/explorer\/patients$/, 'phi.list', 'phi', { query: true }],
   ['GET',    /^\/api\/explorer\/patient$/, 'phi.view', 'phi', { query: true }],
+  ['POST',   /^\/api\/explorer\/case-link$/, 'phi.case_handoff', 'phi'],   // L3b: builds an Open-in-Case-app link; the body (patient ids) is never recorded
   ['GET',    /^\/api\/kg\/cohort$/, 'phi.cohort_graph', 'phi', { query: true }],
   ['GET',    /^\/api\/pathways$/, 'pathway.view', 'access', { query: true, throttle: 30000 }],
   ['GET',    /^\/api\/pathways\/patients$/, 'phi.pathway_patients', 'phi', { query: true }],

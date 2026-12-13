@@ -1853,6 +1853,18 @@ function register(app, pool, engine, { fail }) {
   const scopeOf = q => ({ batchId: one(q.batchId), batchGroup: one(q.batchGroup), cohortId: one(q.cohortId), useCohort: true });
   const scopeOut = ctx => ({ patients: ctx.patients, cohort: ctx.cohort, population: ctx.population, batches: ctx.suffixes.map(x => x || '(legacy tables)'), asOf: ctx.asOf });
 
+  // Row L3b: "Open in Case app". The button shows only when CASE_APP_URL is set (caseApp in the list reply). The link is built here, by the rules in
+  // case-handoff-link.js (L3a), from a POST body, so patient ids never sit in a URL the server logs. Nothing is read from the database or stored.
+  //   POST /api/explorer/case-link  { scope: "batch:x" | "group:x", ids: [patient id, ...] (at most 20) }  ->  { success, url, count, dropped } | 400 { success: false, error }
+  const HANDOFF = require('./case-handoff-link');
+  app.post('/api/explorer/case-link', require('express').json({ limit: '10kb' }), (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const r = HANDOFF.buildLink({ base: HANDOFF.baseUrl(process.env), scope: b.scope, ids: b.ids });
+    if (!r.ok) return res.status(400).json({ success: false, error: r.error });
+    res.json({ success: true, url: r.url, count: r.count, dropped: r.dropped });
+  });
+
   app.get('/api/explorer/patients', async (req, res) => {
     try {
       res.set('Cache-Control', 'no-store');   // the list depends on the active cohort, which changes without the URL changing
@@ -1866,7 +1878,7 @@ function register(app, pool, engine, { fail }) {
       const s = listSql(ctx, f);
       const total = (await pool.query(s.countSql, s.countParams)).rows[0].n;
       const rows = (await pool.query(s.pageSql, s.params)).rows;
-      res.json({ success: true, scope: scopeOut(ctx), total, limit: f.limit, offset: f.offset,
+      res.json({ success: true, scope: scopeOut(ctx), caseApp: !!HANDOFF.baseUrl(process.env), total, limit: f.limit, offset: f.offset,
         patients: rows.map(r => ({ id: r.id, name: r.name || null, gender: r.gender, birthDate: r.birth_date, age: r.age, conditions: r.conditions, medications: r.medications, labs: r.labs, procedures: r.procedures, encounters: r.encounters })) });
     } catch (err) { fail(res, 'Patient explorer list', err); }
   });
