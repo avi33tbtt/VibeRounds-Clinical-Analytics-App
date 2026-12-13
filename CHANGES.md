@@ -1,5 +1,9 @@
 # Changes
 
+## 2026-12-13: hospital data discovery (P4a)
+
+- Docs only. `docs/tracker/PHASE2-BLOCKS.md` now records which Encounter elements exist (class, period, status, reasonCode, disposition, serviceType, Location, ICU) and an availability verdict for every planned block. No code changed.
+
 ## 2026-12-13: choose the condition by code (U1)
 
 - Cost by condition, checkpoint timing, survival, PICO, PECO and comorbidity list conditions found in the data and accept typed diagnosis codes.

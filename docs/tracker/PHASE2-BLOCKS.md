@@ -2,34 +2,51 @@
 
 ### Phase 2: Blocks
 
-- [ ] **P4a. Data discovery for hospital measures (insurance is now answered by Phase I)**
+- [x] **P4a. Data discovery for hospital measures (insurance is now answered by Phase I)**
   - Files: read only, then update this file.
   - Do: list which of these exist in the imported FHIR tables and views and in the synthetic Encounters: class, period (length of stay), status, `reasonCode`, `hospitalization.dischargeDisposition`, `serviceType`, ICU stay, Location / Organization. Coverage and ExplanationOfBenefit are decided by Phase I and are not checked here. For each planned measure in P4b write: "available", "derivable" (reuse the SQL of `encounter_utilization` and `readmission_drivers`), or "needs data". Update the table in P4b.
   - Done when: P4b table has no "unknown" entries.
   - Test: none.
+  - **Result (2026-12-13, by reading `server.js` import, `synthetic*.js`, `analytics.js`, `pathways.js` and the fixtures; no DB was queried).** Table `fhir_encounter*` keeps only `encounter_type` (= `class.code`, view `en.cls`), `start_date`, `end_date` and the whole resource in `json_content` (view `en.j`). Everything else is read from `j`.
+
+| Encounter element | Imported? | Synthetic | EMR fixtures (17 Encounters) | Verdict |
+|---|---|---|---|---|
+| class (`cls`) | column | AMB, EMER, IMP; child stays use ACUTE (never IMP) | yes | available |
+| period (start, end) | columns | yes (IMP: 3 to 8 days; AMB: same day) | yes | available (length of stay = end - start) |
+| status | in `j->>'status'` only | always `finished` | `finished` | available but no variety, so not a block |
+| `reasonCode` | in `j` | free text on all; SNOMED coding only on IMP when the inpatient option is on | none | text available, code partial |
+| `hospitalization.dischargeDisposition` | in `j` | IMP only, inpatient option on | none | available only with the inpatient option |
+| `hospitalization.admitSource` | in `j` | IMP only, inpatient option on | none | available only with the inpatient option (not a planned block) |
+| `serviceType` | in `j` if sent | never written | none | needs data |
+| Location / `serviceProvider` | Organization table exists, Location is not imported | no Location, no Organization, no `serviceProvider` | none | needs data |
+| ICU stay | child Encounter, class ACUTE, `partOf` the stay, `type[0].text = 'Intensive care unit stay'` | ~12% of IMP stays, inpatient option on | none | derivable (same test as `pathways.js` and the trajectory analytic) |
+| Death | `deceasedDateTime` / `deceasedBoolean` in Patient `j` (`p.pj`) | yes | n/a | available |
+
+  - Rule for "inpatient option": synthetic data made without it has no disposition, admit source, coded reason or ICU stays, so those blocks must show "needs data" (count the rows first, as the trajectory scope section does).
+  - Real EMR feeds: any of these fields may exist or not. Every `needs` value must be checked against the cohort at build time, not assumed from this table.
 
 - [ ] **P4b. Block catalog (`pattern-blocks.js`)**
   - Do: pure data and validators, no DB. Blocks (first cut; trim after P4a):
 
-| Group | Block | FHIR element | View | Terminology | Params |
-|---|---|---|---|---|---|
-| Disease | Condition | Condition | `dx` | SNOMED CT, ICD-10 (hierarchy per section 2A) | codes, match exact or descendants, onset window |
-| Labs | Lab result | Observation | `ob` | LOINC | codes, value op and number, unit, pick first / last / any, abnormal flag |
-| Drugs | Medication | MedicationRequest | `rx` | RxNorm (ATC and drug classes are not in the stack yet; see P5e) | codes, class, exact or descendants, days supply later |
-| Procedures | Procedure | Procedure | `pr` | SNOMED CT (CPT and ICD-10-PCS are not in `SYS_LABEL`; add only if the data carries them) | codes, window |
-| Safety | Allergy | AllergyIntolerance | `al` | RxNorm, SNOMED CT | substance codes |
-| Prevention | Immunization | Immunization | `im` | CVX | codes |
-| Demographic | Age, sex | Patient | `p` | none | age op, sex |
-| Utilization | Admissions, ED visits, outpatient visits (count in a window) | Encounter | `en` | encounter class | class, count op, window days |
-| Hospital | Length of stay, ICU stay | Encounter | `en` | encounter class | days op |
-| Hospital | **Readmission within N days** (30 default) | Encounter | `en` | encounter class | days N, index admission filter |
-| Hospital | Discharge disposition | Encounter | `en` | HL7 code | codes |
-| Insurance | Payer type at a date or in a period, uninsured | Coverage | `cv` (Phase I) | payer type codes | codes, date or window, any or at date |
-| Insurance | Coverage gap (days without coverage in a window), coverage change | Coverage | `cv` | none | days op, window |
-| Insurance | Claim amount (billed, allowed, paid, patient share) summed or maximum over a window | ExplanationOfBenefit | `cl` | none | amount op, currency, window |
-| Insurance | Claim count, denied claims | ExplanationOfBenefit | `cl` | claim type, outcome | count op, window |
-| Insurance | High-cost patient (top N percent of paid in the cohort) | ExplanationOfBenefit | `cl` | none | percent, window |
-| Outcome | Death, or last-seen gap | Patient / Encounter | `p` / `en` | none | window |
+| Group | Block | FHIR element | View | Terminology | Params | Availability (P4a) |
+|---|---|---|---|---|---|---|
+| Disease | Condition | Condition | `dx` | SNOMED CT, ICD-10 (hierarchy per section 2A) | codes, match exact or descendants, onset window | available (own view and code columns) |
+| Labs | Lab result | Observation | `ob` | LOINC | codes, value op and number, unit, pick first / last / any, abnormal flag | available (own view and code columns) |
+| Drugs | Medication | MedicationRequest | `rx` | RxNorm (ATC and drug classes are not in the stack yet; see P5e) | codes, class, exact or descendants, days supply later | available (own view and code columns) |
+| Procedures | Procedure | Procedure | `pr` | SNOMED CT (CPT and ICD-10-PCS are not in `SYS_LABEL`; add only if the data carries them) | codes, window | available (own view and code columns) |
+| Safety | Allergy | AllergyIntolerance | `al` | RxNorm, SNOMED CT | substance codes | available (own view and code columns) |
+| Prevention | Immunization | Immunization | `im` | CVX | codes | available (own view and code columns) |
+| Demographic | Age, sex | Patient | `p` | none | age op, sex | available (own view and code columns) |
+| Utilization | Admissions, ED visits, outpatient visits (count in a window) | Encounter | `en` | encounter class | class, count op, window days | available (cls IMP / EMER / AMB) |
+| Hospital | Length of stay, ICU stay | Encounter | `en` | encounter class | days op | LOS available; ICU derivable (ACUTE child) and needs the inpatient option |
+| Hospital | **Readmission within N days** (30 default) | Encounter | `en` | encounter class | days N, index admission filter | derivable (SQL of `encounter_utilization` / `readmission_drivers`) |
+| Hospital | Discharge disposition | Encounter | `en` | HL7 code | codes | needs data unless the inpatient option / real feed carries it |
+| Insurance | Payer type at a date or in a period, uninsured | Coverage | `cv` (Phase I) | payer type codes | codes, date or window, any or at date | available when `cv` has rows (Phase I) |
+| Insurance | Coverage gap (days without coverage in a window), coverage change | Coverage | `cv` | none | days op, window | available when `cv` has rows (Phase I) |
+| Insurance | Claim amount (billed, allowed, paid, patient share) summed or maximum over a window | ExplanationOfBenefit | `cl` | none | amount op, currency, window | available when `cl` has rows (Phase I) |
+| Insurance | Claim count, denied claims | ExplanationOfBenefit | `cl` | claim type, outcome | count op, window | available when `cl` has rows (Phase I) |
+| Insurance | High-cost patient (top N percent of paid in the cohort) | ExplanationOfBenefit | `cl` | none | percent, window | derivable from `cl` (Phase I) |
+| Outcome | Death, or last-seen gap | Patient / Encounter | `p` / `en` | none | window | available (death); last-seen gap derivable from `en` |
 
   - Each block entry: `id`, `label`, `group`, `fhir`, `view`, `systems[]`, `hierarchy` (yes only for SNOMED), `modes[]`, `needs` (data availability), `params[]` (name, type, range). The UI and the LLM prompt both read from this one file.
   - Done when: catalog validates itself (every block has a view in the allowed list, every param has bounds).
