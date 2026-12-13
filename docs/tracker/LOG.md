@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 TASK ADDED: S1, custom screening program for Preventive screening (PHASE-S-SCREENING.md). No code changed.
+
 - 2026-12-13 I5 DONE. insurance-sql-check.js (PGlite, 8 planted patients, 9 claims, `npm run check:insurance`): every number of the 8 analytics worked out by hand and matched, V2 and V4, plus the no-data note. analytics.js now exports CATALOG for the check. No SQL changes were needed. Not: browser.
 
 - 2026-12-13 TASK ADDED: C1, custom LOINC measure for Chronic disease control (PHASE-C-CONTROL.md). No code changed.

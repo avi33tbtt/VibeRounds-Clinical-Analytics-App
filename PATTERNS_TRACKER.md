@@ -13,7 +13,7 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 ## SNAPSHOT
 
 - Last task delivered: I5 (see LOG)
-- Next task: I6 (insurance docs), P4a or C1
+- Next task: I6 (insurance docs), P4a, C1 or S1
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -48,7 +48,8 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [ ] | P9, P10 | English to query | PHASE3-5 |
 | [ ] | P11-P14 | Save, compare, security, docs | PHASE3-5 |
 | [ ] | C1 | Chronic disease control: custom LOINC measure (value, unit, tracking) | PHASE-C-CONTROL |
+| [ ] | S1 | Preventive screening: custom code, eligibility, interval | PHASE-S-SCREENING |
 
 ## Detail files (`docs/tracker/`)
 
-LOG.md (history, newest first) | DESIGN.md (goal, existing code, query model) | PHASE0-1.md | PHASE-I-INSURANCE.md | PHASE2-BLOCKS.md | PHASE3-5.md | PHASE-C-CONTROL.md | REFERENCE.md (order, tests, risks, P0a inventory)
+LOG.md (history, newest first) | DESIGN.md (goal, existing code, query model) | PHASE0-1.md | PHASE-I-INSURANCE.md | PHASE2-BLOCKS.md | PHASE3-5.md | PHASE-C-CONTROL.md | PHASE-S-SCREENING.md | REFERENCE.md (order, tests, risks, P0a inventory)
