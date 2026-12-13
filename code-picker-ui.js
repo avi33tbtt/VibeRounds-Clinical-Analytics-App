@@ -20,7 +20,7 @@
     opts = opts || {};
     const doc = el.ownerDocument, f = opts.fetchFn || (typeof fetch === 'function' ? fetch.bind(root) : null);
     const S = { domain: opts.domain || 'dx', status: opts.status || null, sysOn: new Set(), sys: '', mode: 'exact', stat: 'any', concepts: [], hits: null, exp: null, expError: null,
-      q: '', value: { op: '', v: '', v2: '', unit: '' }, showCodes: false, sseq: 0, eseq: 0, online: false, note: '' };
+      q: '', open: false, value: { op: '', v: '', v2: '', unit: '' }, showCodes: false, sseq: 0, eseq: 0, online: false, note: '' };
     const ini = opts.initial || {};
     if (ini.sys) S.sys = ini.sys;
     if (ini.mode) S.mode = ini.mode;
@@ -101,7 +101,7 @@
     }
     function renderHits() {
       results.textContent = '';
-      if (!S.hits) { results.hidden = true; return; }
+      if (!S.hits || !S.open) { results.hidden = true; return; }
       if (!S.hits.length) results.appendChild(e('div', 'vrcp-empty', 'Nothing in this dictionary matches. Try another word or a code.'));
       S.hits.forEach(h => {
         const picked = S.concepts.some(x => sameC(x, { code: h.code, sys: h.sys }));
@@ -113,7 +113,7 @@
         if (h.fromOnline) meta.appendChild(e('span', 'vrcp-badge', 'online'));
         meta.appendChild(e('span', 'vrcp-badge', hierOK(h.sys || S.sys) ? 'hierarchy' : 'exact only'));
         b.appendChild(meta);
-        b.addEventListener('click', () => { if (!S.concepts.some(x => sameC(x, { code: h.code, sys: h.sys }))) S.concepts.push({ code: h.code, display: h.display || '', sys: h.sys || '' }); renderChips(); renderHits(); refreshExp(); changed(); });
+        b.addEventListener('click', () => { if (!S.concepts.some(x => sameC(x, { code: h.code, sys: h.sys }))) S.concepts.push({ code: h.code, display: h.display || '', sys: h.sys || '' }); closeList(); renderChips(); refreshExp(); changed(); });
         results.appendChild(b);
       });
       results.hidden = false;
@@ -173,7 +173,7 @@
         const d = await api('/api/snomed/search?domain=' + S.domain + '&q=' + encodeURIComponent(S.q) + '&limit=40&system=' + encodeURIComponent(sysParam(S.sys)) + (dictOn ? '&dict=1' : '') + (onlineOn() ? '&online=1' : '') + qs(scope()));
         if (my !== S.sseq || dead) return;
         S.hits = d.concepts || []; S.note = d.onlineError ? 'Online suggestions: ' + d.onlineError + '. Local suggestions are still shown.' : ''; msg.textContent = S.note; renderHits();
-      } catch (x) { results.textContent = ''; results.appendChild(e('div', 'vrcp-empty vrcp-bad', x.message)); results.hidden = false; }
+      } catch (x) { results.textContent = ''; results.appendChild(e('div', 'vrcp-empty vrcp-bad', x.message)); results.hidden = !S.open; }
     }
     const qs = o => Object.keys(o).filter(k => o[k]).map(k => '&' + encodeURIComponent(k) + '=' + encodeURIComponent(o[k])).join('');
     function refreshExp() {
@@ -192,8 +192,19 @@
         renderExp(); renderValue(); changed();
       }, 120);
     }
-    input.addEventListener('input', () => { S.q = input.value; clearTimeout(qt); qt = setTimeout(runSearch, 200); });
-    input.addEventListener('focus', () => { if (S.hits) renderHits(); else runSearch(); });
+    // The list is an overlay, so it must get out of the way: it closes on a pick, a click elsewhere, Escape or Tab, and opens again on click or typing.
+    const closeList = () => { S.open = false; results.hidden = true; };
+    const openList = () => { if (S.open && !results.hidden) return; S.open = true; if (S.hits) renderHits(); else runSearch(); };
+    input.addEventListener('input', () => { S.open = true; S.q = input.value; clearTimeout(qt); qt = setTimeout(runSearch, 200); });
+    input.addEventListener('focus', openList);
+    input.addEventListener('click', openList);
+    box.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape' && !results.hidden) { ev.stopPropagation(); ev.preventDefault(); closeList(); }
+    });
+    // keyboard: leaving the search box and its list closes it
+    box.addEventListener('focusout', ev => { const to = ev.relatedTarget; if (to && to !== input && !results.contains(to)) closeList(); });
+    const outside = ev => { if (ev.target !== input && !results.contains(ev.target)) closeList(); };
+    doc.addEventListener('mousedown', outside, true);
 
     function setStatus(st) {
       S.status = st;
@@ -214,7 +225,7 @@
       setOnline(on) { S.online = !!on; S.hits = null; },
       refresh() { S.hits = null; refreshExp(); },
       clearHits() { S.hits = null; },
-      destroy() { dead = true; clearTimeout(qt); clearTimeout(et); if (box.parentNode) box.parentNode.removeChild(box); }
+      destroy() { dead = true; clearTimeout(qt); clearTimeout(et); doc.removeEventListener('mousedown', outside, true); if (box.parentNode) box.parentNode.removeChild(box); }
     };
   }
   const api = { mount, SYS_UI, MODES };

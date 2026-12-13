@@ -246,3 +246,17 @@ test('P6 canvas: between, at least N, and a time relation that is greyed out bef
   assert.ok(!('time' in t.api.getModel().root.children[2]), 'left out of the model where there are no dates');
   t.api.destroy();
 });
+
+test('the result list closes on a pick, a click elsewhere and Escape, and opens again', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  const card = await addAndWait(t, 'condition'), q = card.querySelector('[data-f=q]'), list = () => card.querySelector('.vrcp-results');
+  const ev = (el, type, extra) => el.dispatchEvent(new t.dom.window[type === 'keydown' ? 'KeyboardEvent' : 'MouseEvent'](type, Object.assign({ bubbles: true }, extra)));
+  q.focus(); await wait(60); assert.ok(!list().hidden);
+  list().querySelector('[data-act=pick]').click(); await wait(200);
+  assert.ok(list().hidden, 'closed after the pick'); assert.match(card.querySelector('.vrcp-chips').textContent, /Type 2 diabetes/);
+  ev(q, 'click'); assert.ok(!list().hidden, 'a click on the box opens it again');
+  ev(t.doc.body, 'mousedown'); assert.ok(list().hidden, 'click elsewhere');
+  ev(q, 'click'); ev(q, 'keydown', { key: 'Escape' }); assert.ok(list().hidden, 'Escape');
+  card.querySelector('.vrcp-chips button').click(); assert.ok(list().hidden, 'removing a chip does not reopen it');
+  t.api.destroy();
+});
