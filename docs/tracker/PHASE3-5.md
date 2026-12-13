@@ -76,7 +76,8 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Done when: with a mocked model reply, the route returns a valid model, and rejects replies with unknown block ids, unsafe fields, or too many nodes; with no key saved it gives the same "save a key in AI settings" message as the other tabs.
   - Test: `node pattern-builder.js --selftest` (mock `fetchImpl`, as `analytics.js` does).
 
-- [ ] **P10. English box in the tab**
+- [x] **P10. English box in the tab** (DONE 2026-12-13)
+  - **Result.** In `pattern-block-ui.js`: text box, two examples, Build from English, AI notes (codes used, unmatched terms, warnings), blocks on the canvas (Undo restores). Nothing runs by itself. Tested in jsdom; no real model call.
   - Do: text box "Describe the patients you want" with example chips (for example "Diabetic patients with HbA1c over 8 who were readmitted within 30 days", "Heart failure on an ACE inhibitor but no beta blocker"), button **Build from English**, a notes panel showing which codes were chosen and which terms were not matched, and an editable result on the canvas. Optional secondary button "Show SQL the model would write" is out of scope unless asked.
   - Done when: an English sentence produces blocks the person can change, Run works, and **Create cohort** (P8b) works on that result.
   - Test: UI smoke through `pattern-builder-check.js` HTML hooks, plus manual.

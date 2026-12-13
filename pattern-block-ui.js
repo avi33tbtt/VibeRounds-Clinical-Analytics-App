@@ -234,7 +234,7 @@
       for (const p of b.params) if (!paired.has(p.name) && !(CODED.includes(n.block) && PICKER_PARAMS.has(p.name)) && n[p.name] !== undefined) inst.values[p.name] = n[p.name];
       return inst;
     }
-    async function openModel(model) {
+    async function openModel(model, loadedText) {
       if (!model || !model.root) return;
       await load();
       if (!S.cat) return;
@@ -249,7 +249,7 @@
       const top = build(model.root);
       if (top.group && !top.neg) { S.root.op = top.op; S.root.neg = false; S.root.children = top.children; } else { S.root.op = 'and'; S.root.neg = false; S.root.children = [top]; }
       for (const [inst, t] of timed) inst.time = { rel: t.rel, anchor: uids.get(t.anchor), days: t.days };
-      S.target = 0; say('Loaded the saved query. It runs in the cohort selected now.'); paintPalette(); paintBlocks();
+      S.target = 0; say(loadedText || 'Loaded the saved query. It runs in the cohort selected now.'); paintPalette(); paintBlocks();
     }
     function check() {
       checkEl.textContent = '';
@@ -284,7 +284,36 @@
     list.addEventListener('input', () => check()); list.addEventListener('change', () => check());
     const sqlEl = node('div', undefined, 'font-size:13px;'); sqlEl.setAttribute('data-pb', 'sql');
     const runEl = node('div', undefined, 'font-size:13px;margin-top:8px;'); runEl.setAttribute('data-pb', 'run'); runEl.setAttribute('aria-live', 'polite');
-    box.append(head, msg, palette, tools, list, checkEl, sqlEl, runEl); el.appendChild(box);
+    // ---- P10: describe the patients in English. The server builds blocks (POST /api/pbuilder/ask); they land on the canvas to check and change. -------
+    const EXAMPLES = ['Diabetic patients with HbA1c over 8 who were readmitted within 30 days', 'Heart failure on an ACE inhibitor but no beta blocker'];
+    const eng = node('div', undefined, 'margin:8px 0;padding:8px 10px;border:1px solid #ddd;border-radius:8px;background:#fafafa;'); eng.setAttribute('data-pb', 'english');
+    const ask = node('textarea'); ask.rows = 2; ask.maxLength = 500; ask.style.cssText = 'width:100%;box-sizing:border-box;'; ask.setAttribute('data-pb', 'ask-text'); ask.setAttribute('aria-label', 'Describe the patients you want');
+    ask.placeholder = 'For example: ' + EXAMPLES[0];
+    const chips = node('div', undefined, 'display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;');
+    for (const x of EXAMPLES) { const c = node('button', x, 'padding:2px 10px;cursor:pointer;border-radius:999px;font-size:12px;'); c.type = 'button'; c.setAttribute('data-act', 'example'); c.addEventListener('click', () => { ask.value = x; ask.focus(); }); chips.append(c); }
+    const askBtn = node('button', 'Build from English', 'padding:5px 14px;cursor:pointer;'); askBtn.type = 'button'; askBtn.setAttribute('data-act', 'ask');
+    const notes = node('div', undefined, 'font-size:13px;margin-top:6px;'); notes.setAttribute('data-pb', 'ask-notes'); notes.setAttribute('aria-live', 'polite');
+    askBtn.addEventListener('click', buildFromEnglish);
+    eng.append(node('strong', 'Describe the patients you want'), ask, chips, askBtn,
+      node('div', 'Your sentence, the block list and code names from your dictionary are sent to the AI model saved in AI settings. No patient records are sent. Do not type names or other patient details.', 'color:#666;font-size:12px;margin-top:4px;'), notes);
+    async function buildFromEnglish() {
+      const question = ask.value.trim();
+      notes.textContent = '';
+      if (question.length < 5) { notes.append(node('div', 'Write your question in a few words.', 'color:#b00020;')); return; }
+      askBtn.disabled = true; notes.append(node('div', 'Building the blocks…'));
+      const m = getModel();
+      try {
+        const j = await http('POST', '/api/pbuilder/ask', { question, mode: m.mode, enrich: m.enrich });
+        await openModel(j.model, 'Blocks built from your sentence replace the previous ones (Undo brings them back). Check them, then Run.');
+        notes.textContent = '';
+        notes.append(node('div', 'Made by AI (' + j.aiModel + '): check every block before you use it.', 'font-weight:600;'), node('div', j.explain, 'margin:4px 0;'));
+        const ul = node('ul', undefined, 'margin:4px 0;padding-left:18px;'); for (const n of j.notes) ul.append(node('li', n)); notes.append(ul);
+        if (j.unmatched.length) notes.append(node('div', 'Not matched, so NOT part of the query: ' + j.unmatched.join(', '), 'color:#b45309;font-weight:600;'));
+        for (const w of j.warnings || []) notes.append(node('div', w, 'color:#b45309;'));
+      } catch (e) { notes.textContent = ''; notes.append(node('div', 'Could not build the blocks: ' + e.message, 'color:#b00020;')); }
+      askBtn.disabled = false;
+    }
+    box.append(head, msg, eng, palette, tools, list, checkEl, sqlEl, runEl); el.appendChild(box);
 
     function say(t, bad) { msg.textContent = t || ''; msg.style.color = bad ? '#b00020' : ''; }
 

@@ -44,6 +44,7 @@ function setup(o) {
     else if (url === '/api/pbuilder/run') out = o.runError ? { success: false, error: o.runError } : { success: true, mode: 'v4', enrich: [], asOf: '2026-12-01', cohort: { id: 7, name: 'HF' }, cohortSize: 40, total: body.page ? 3 : 30, percent: 75, hidden: null, page: body.page || 0, pageSize: 25, hasMore: !body.page, ids: body.page ? ['p26'] : ['p1', 'p2'], blocks: [{ id: 'n1', block: 'condition', label: 'Condition', count: 32, hidden: false }, { id: 'n2', block: 'death', label: 'Death', count: null, hidden: true }], sql: 'x', params: [], explain: 'e', warnings: ['careful'], elapsedMs: 12 };
     else if (url === '/api/pbuilder/cohort/preview') out = o.cohortError ? { success: false, error: o.cohortError } : { success: true, count: body.scope === 'whole' ? 50 : 30, hidden: null, scope: body.scope, description: 'Patients with a thing (' + body.scope + ').' };
     else if (url === '/api/pbuilder/cohort') out = { success: true, cohort: { id: 9, name: body.name } };
+    else if (url === '/api/pbuilder/ask') out = o.askError ? { success: false, error: o.askError } : { success: true, aiModel: 'm/x', explain: 'Patients with diabetes.', notes: ['Used SNOMED CT 44054006 (Type 2 diabetes mellitus) for "diabetic"'], unmatched: ['smokers'], warnings: [], model: { version: 1, mode: body.mode, enrich: [], root: { id: 'r', op: 'and', children: [{ id: 'a', block: 'condition', codes: [{ sys: 'snomed', code: '44054006', display: 'Type 2 diabetes mellitus' }] }] } } };
     else if (url === '/api/pbuilder/compile') out = { success: true, explain: 'Patients with a thing.', warnings: [], sql: 'SELECT 1', params: [['44054006']] };
     else if (url.startsWith('/api/snomed/search')) { const u = new URL(url, 'http://x'); out = { success: true, concepts: ((HITS[u.searchParams.get('domain')] || {})[u.searchParams.get('system')]) || [] }; }
     else if (url === '/api/snomed/expand') out = { success: true, total: 1, extra: 0, codes: [{ code: body.codes[0].code, display: 'x', patients: 7 }], selectedNotInData: [], units: body.units ? [{ unit: '%', results: 20 }, { unit: 'mmol/mol', results: 3 }] : [] };
@@ -357,5 +358,32 @@ test('P8b: a stored query still shows its codes when the dictionary is stale', {
   await t.api.openModel({ version: 1, mode: 'v2', enrich: [], root: { id: 'r', op: 'and', children: [{ id: 'a', block: 'condition', codes: [{ sys: 'snomed', code: '44054006', display: 'Type 2 diabetes mellitus' }] }] } });
   assert.match(t.doc.querySelector('[data-pb=kept-codes]').textContent, /Type 2 diabetes mellitus \(44054006\)/);
   assert.ok(t.doc.querySelector('[data-pb=build-first]'));
+  t.api.destroy();
+});
+
+test('P10: a sentence becomes editable blocks with notes; Run and Create cohort work on them', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  const text = t.doc.querySelector('[data-pb=ask-text]'), go = t.doc.querySelector('[data-act=ask]'), notes = () => t.doc.querySelector('[data-pb=ask-notes]').textContent;
+  go.click(); await wait(20); assert.match(notes(), /few words/); assert.ok(!t.calls.some(c => c.url === '/api/pbuilder/ask'));
+  t.doc.querySelector('[data-act=example]').click(); assert.match(text.value, /HbA1c over 8/);
+  go.click(); await wait(300);
+  const sent = t.calls.find(c => c.url === '/api/pbuilder/ask').body; assert.strictEqual(sent.mode, 'v2'); assert.deepStrictEqual(Object.keys(sent).sort(), ['enrich', 'mode', 'question']);
+  assert.ok(t.doc.querySelector('[data-block-card=condition]'));
+  assert.match(notes(), /Made by AI \(m\/x\)/); assert.match(notes(), /44054006/); assert.match(notes(), /NOT part of the query: smokers/);
+  assert.ok(!t.calls.some(c => c.url === '/api/pbuilder/run'), 'nothing runs by itself');
+  t.doc.querySelector('[data-act=run-query]').click(); await wait(30);
+  t.doc.querySelector('[data-act=new-cohort]').click(); await wait(30);
+  assert.strictEqual(t.doc.querySelector('[data-pb=cohort-preview]').textContent, '30 patients (same as the run)');
+  t.api.undo(); assert.strictEqual(t.api.getBlocks().length, 0);
+  t.api.destroy();
+});
+
+test('P10: a refusal shows the server message and keeps the canvas', { skip: !JSDOM }, async () => {
+  const t = setup({ askError: 'No API key saved: save one in "AI settings" first' }); await t.api.load();
+  await addAndWait(t, 'death');
+  t.doc.querySelector('[data-pb=ask-text]').value = 'diabetic patients';
+  t.doc.querySelector('[data-act=ask]').click(); await wait(40);
+  assert.match(t.doc.querySelector('[data-pb=ask-notes]').textContent, /Could not build the blocks: No API key saved/);
+  assert.strictEqual(t.api.getBlocks().length, 1); assert.ok(!t.doc.querySelector('[data-act=ask]').disabled);
   t.api.destroy();
 });
