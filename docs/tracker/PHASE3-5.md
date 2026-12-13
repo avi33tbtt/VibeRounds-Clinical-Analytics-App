@@ -14,10 +14,12 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Decisions for P7: a time relation is a field on a dated block, `time: { rel, days?, anchor }`, not a separate node. The anchor is another dated block, not under NOT, with no time relation of its own. "Index date" anchors and `same_encounter` are not built (no index date is defined). "At least N" is `at_least` on coded event blocks. Comparisons are `{ op, value }` with `value: [lo, hi]` for between (catalog ops are now lt lte gt gte eq ne between). The test picker still has no "not equal"; the model accepts `ne`.
   - Not done here: compiling and running (P7, P8); the hierarchy check stays at run time.
 
-- [ ] **P7. Create query (compile and show SQL)**
+- [x] **P7. Create query (compile and show SQL)** (DONE 2026-12-13, see Result below)
   - Do: `POST /api/pbuilder/compile { model }` returns `{ sql, params (display only), explain }`. `explain` is a plain English paragraph generated from the model by fixed templates (no LLM), for example "Patients with type 2 diabetes (SNOMED 44054006 and its 38 descendants) who have no metformin fill and whose last HbA1c is at least 8.0%". The tab has a **Create query** button; the SQL is shown read-only in a collapsible box with a copy button. Add a **Plan check** (reuse the Readiness idea): warn when a chosen domain has few coded records in this mode.
   - Done when: the compiled SQL for each block type runs on PGlite and returns the planted patients.
   - Test: `pattern-query.js --selftest` (golden SQL strings) and `pattern-builder-check.js` (planted patients: A has dx and drug, B has dx only, C has neither).
+  - **Result (2026-12-13).** `compile(model, { codes })` in `pattern-query.js`; `compileModel` and `POST /api/pbuilder/compile` in `pattern-builder.js`; checks in `pattern-compile-check.js` (part of `npm run check:pbuilder`). For P8: `compileModel(...).full` is the runnable statement (scope WITH + query), `out.params` its values.
+  - Definitions chosen (review): a lab value compares only results in the chosen unit, and first / last / mean are taken among those; before / after are strictly earlier / later by date; visit, claim and gap counts include patients with none; "uninsured" means now in V4 / V5 (or on the given date) and never covered in V2 / V3; coverage gap and high-cost windows default to 365 days; readmission follows Readmission drivers, high cost follows High-cost claimants.
 
 - [ ] **P7b. Second compile target: cohort criteria**
   - Why: a cohort is only a WHERE expression on the `fhir_*` tables (see gap 5), so a query meant to become a cohort must compile to that form and not to the `dx` / `ob` views.

@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: P6 (see LOG; query model, AND/OR/NOT canvas, validator)
-- Next task: P7 (compile and show SQL); P5d (needs real Loinc.csv and clinician review) and P5e can run in parallel
+- Last task delivered: P7 (see LOG; compile to SQL, Create query button; picker list closes after a pick)
+- Next task: P7b (cohort criteria target) or P8 (run); P5d (needs real Loinc.csv and clinician review) and P5e can run in parallel
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -45,8 +45,8 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [x] | P4b | Block catalog (`pattern-blocks.js`) | PHASE2-BLOCKS |
 | [x] | P5a-P5c | Shared code picker; block palette; lab values and units | PHASE2-BLOCKS |
 | [ ] | P5d, P5e | LOINC groups, cross-walk and drug classes | PHASE2-BLOCKS |
-| [x] | P6 | Query model, validator, logic canvas | PHASE3-5 |
-| [ ] | P7, P7b, P8 | Compile, criteria target, run | PHASE3-5 |
+| [x] | P6, P7 | Query model and logic canvas; compile to SQL | PHASE3-5 |
+| [ ] | P7b, P8 | Criteria target, run | PHASE3-5 |
 | [ ] | P8b | Create cohort from result | PHASE3-5 |
 | [ ] | P9, P10 | English to query | PHASE3-5 |
 | [ ] | P11-P14 | Save, compare, security, docs | PHASE3-5 |

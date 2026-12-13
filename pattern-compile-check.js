@@ -1,0 +1,126 @@
+// P7 check (run by pattern-builder-check.js): every block type is compiled and run on PGlite against planted patients, through the real
+// scope (analytics.createEngine) and the real code expansion (knowledge.js). The expected sets are worked out by hand from the rows below.
+'use strict';
+const assert = require('assert');
+module.exports = async PGlite => {
+  const db = new PGlite();
+  const q = async (sql, p) => { if (p && p.length) return db.query(sql, p); const r = await db.exec(sql); const l = r[r.length - 1] || { rows: [] }; return { rows: l.rows || [], rowCount: (l.rows || []).length }; };
+  const pool = { query: q, connect: async () => ({ query: q, release() {} }) };
+  const SN = 'http://snomed.info/sct', LO = 'http://loinc.org';
+  const cc = (sys, code, display) => ({ coding: [{ system: sys, code, display }] });
+  const J = o => "'" + JSON.stringify(o).replace(/'/g, "''") + "'";
+  const dx = (p, code, display, date, status) => `('${p}', '${code}', '${SN}', '${date}', ${J({ code: cc(SN, code, display), clinicalStatus: { coding: [{ code: status || 'active' }] } })})`;
+  const ob = (p, value, unit, date) => `('${p}', '4548-4', '${LO}', ${value}, '${unit}', '${date}', ${J({ code: cc(LO, '4548-4', 'Hemoglobin A1c') })})`;
+  const enc = (p, cls, from, to, extra) => `('${p}', '${cls}', '${from}', '${to}', ${J(extra || {})})`;
+  await db.exec(`
+    CREATE TABLE cohorts (id serial PRIMARY KEY, name text, criteria_sql text, population_scope text, is_active boolean, updated_at timestamptz DEFAULT now());
+    CREATE TABLE fhir_patient_q (patient_id text, gender text, birth_date date, json_content jsonb);
+    CREATE TABLE fhir_diagnosis_q (patient_id text, code text, code_system text, onset_date date, json_content jsonb);
+    CREATE TABLE fhir_observation_q (patient_id text, code text, code_system text, value numeric, unit text, effective_date date, json_content jsonb);
+    CREATE TABLE fhir_medication_q (patient_id text, medication_code text, prescribed_date date, json_content jsonb);
+    CREATE TABLE fhir_procedure_q (patient_id text, code text, performed_date date, json_content jsonb);
+    CREATE TABLE fhir_allergy_q (patient_id text, substance text, reaction text, severity text, json_content jsonb);
+    CREATE TABLE fhir_immunization_q (patient_id text, vaccine_code text, occurrence_date date, json_content jsonb);
+    CREATE TABLE fhir_encounter_q (patient_id text, encounter_type text, start_date date, end_date date, json_content jsonb);
+    CREATE TABLE fhir_coverage_q (patient_id text, payer_type_code text, payer_name text, plan_name text, status text, period_start date, period_end date);
+    CREATE TABLE fhir_eob_q (patient_id text, encounter_id text, claim_type text, status text, outcome text, service_start date, billed_amount numeric, allowed_amount numeric, paid_amount numeric, patient_amount numeric, payer_type_code text, fhir_resource_type text, fhir_resource_id text, json_content jsonb);
+    INSERT INTO fhir_patient_q VALUES ('A', 'female', '1950-01-01', '{}'), ('B', 'male', '1990-01-01', '{}'), ('C', 'female', '2000-01-01', '{"deceasedDateTime":"2025-12-20"}');
+    -- A: diabetes type 2 (child of diabetes mellitus) + metformin. B: diabetes, resolved, no drug. C: neither.
+    INSERT INTO fhir_diagnosis_q VALUES ${dx('A', '44054006', 'Type 2 diabetes mellitus', '2025-01-01')}, ${dx('B', '44054006', 'Type 2 diabetes mellitus', '2025-06-01', 'resolved')}, ${dx('C', '38341003', 'Hypertensive disorder', '2025-01-01')};
+    INSERT INTO fhir_medication_q VALUES ('A', '861007', '2025-01-10', ${J({ status: 'active', medicationCodeableConcept: cc('http://www.nlm.nih.gov/research/umls/rxnorm', '861007', 'Metformin 500 MG') })});
+    -- A: 7.0 then 9.0 %. B: 9.5 then 6.0 %. C: 80 mmol/mol (another unit, never compared with %).
+    INSERT INTO fhir_observation_q VALUES ${ob('A', 7.0, '%', '2025-02-01')}, ${ob('A', 9.0, '%', '2025-12-01')}, ${ob('B', 9.5, '%', '2025-06-02')}, ${ob('B', 6.0, '%', '2025-12-02')}, ${ob('C', 80, 'mmol/mol', '2025-12-03')};
+    INSERT INTO fhir_procedure_q VALUES ('A', '80146002', '2025-03-01', ${J({ code: cc(SN, '80146002', 'Appendectomy') })});
+    INSERT INTO fhir_allergy_q VALUES ('B', 'Penicillin', NULL, NULL, ${J({ code: cc(SN, '91936005', 'Penicillin allergy') })});
+    INSERT INTO fhir_immunization_q VALUES ('C', '140', '2025-10-01', ${J({ vaccineCode: cc('http://hl7.org/fhir/sid/cvx', '140', 'Influenza vaccine') })});
+    -- A: two inpatient stays 10 days apart (the first lasts 5 days, with an ICU child and a discharge to home). B: one ED visit. C: one old outpatient visit.
+    INSERT INTO fhir_encounter_q VALUES ${enc('A', 'IMP', '2025-11-01', '2025-11-06', { hospitalization: { dischargeDisposition: { coding: [{ code: 'home' }] } } })}, ${enc('A', 'ACUTE', '2025-11-02', '2025-11-03', { type: [{ text: 'Intensive care unit stay' }] })},
+      ${enc('A', 'IMP', '2025-11-16', '2025-11-18')}, ${enc('B', 'EMER', '2025-12-10', '2025-12-10')}, ${enc('C', 'AMB', '2024-01-01', '2024-01-01')};
+    INSERT INTO fhir_coverage_q VALUES ('A', 'medicare', 'x', 'x', 'active', '2020-01-01', NULL), ('B', 'commercial', 'x', 'x', 'cancelled', '2024-01-01', '2025-06-30');
+    INSERT INTO fhir_eob_q VALUES ('A', NULL, 'institutional', 'active', 'complete', '2025-11-01', 10000, 8000, 7000, 1000, 'medicare', 'ExplanationOfBenefit', 'e1', '{}'), ('B', NULL, 'professional', 'active', 'denied', '2025-12-10', 500, 0, 0, 500, 'commercial', 'ExplanationOfBenefit', 'e2', '{}');`);
+
+  const app = { locals: {}, get() {}, post() {}, delete() {} };
+  require('./knowledge').snomedQuery(app, pool, { sanitizeBatchId: s => s });
+  const engine = require('./analytics').createEngine(pool, { sanitizeBatchId: s => s });
+  const PB = require('./pattern-builder'), deps = { pool, engine, expand: app.locals.vrExpand };
+  // the hierarchy and the dictionary, built the way the page builds them
+  await app.locals.vrExpand({ domain: 'dx', mode: 'exact', codes: [], batchId: 'q' }).catch(() => {});
+  const H = {}; require('./knowledge').snomedQuery({ locals: {}, get: (p, h) => { H[p] = h; }, post: (p, h) => { H[p] = h; }, delete() {} }, pool, { sanitizeBatchId: s => s });
+  const res = { status() { return this; }, json(b) { this.body = b; return this; } };
+  await H['/api/snomed/status']({ query: {} }, res);
+  await db.exec(`INSERT INTO snomed_isa (child_code, parent_code, source) VALUES ('44054006', '73211009', 'demo')`);
+  await H['/api/snomed/dictionary/build']({ body: { domains: ['dx'], batchId: 'q' } }, res); assert.ok(res.body.success, JSON.stringify(res.body));
+  await db.exec(`INSERT INTO cohorts (name, population_scope, is_active) VALUES ('All', 'batch:q', TRUE)`);
+
+  const cond = (code, display, extra) => Object.assign({ block: 'condition', codes: [{ sys: 'snomed', code, display }] }, extra);
+  const DM = cond('44054006', 'Type 2 diabetes mellitus'), MET = { block: 'medication', codes: [{ sys: 'rxnorm', code: '861007', display: 'Metformin 500 MG' }] };
+  const lab = extra => Object.assign({ block: 'lab', codes: [{ sys: 'loinc', code: '4548-4', display: 'Hemoglobin A1c' }] }, extra);
+  const gte8 = { op: 'gte', value: 8, unit: '%' }, not = n => ({ op: 'not', children: [n] });
+  const compile = (children, mode, op) => PB.compileModel(deps, { mode: mode || 'v4', enrich: ['dx'], root: { op: op || 'and', children } });
+  const run = async (name, want, children, mode, op) => {
+    const r = await compile(children, mode, op);
+    let got; try { got = (await q(r.full, r.out.params)).rows.map(x => x.patient_id).join(''); } catch (e) { throw new Error(name + ': ' + e.message + '\n' + r.out.sql); }
+    assert.strictEqual(got, want, name + ' -> ' + got + '\n' + r.out.sql + '\n' + JSON.stringify(r.out.params));
+    return r;
+  };
+  await run('dx', 'AB', [DM]);
+  await run('dx and drug', 'A', [DM, MET]);
+  await run('dx without drug', 'B', [DM, not(MET)]);
+  await run('neither', 'C', [not(DM), not(MET)]);
+  await run('or', 'AC', [MET, cond('38341003', 'Hypertensive disorder')], 'v2', 'or');
+  await run('parent exact', '', [cond('73211009', 'Diabetes mellitus')]);
+  const d = await run('descendants', 'AB', [cond('73211009', 'Diabetes mellitus', { match: 'descendants' })]);
+  assert.match(d.out.explain, /and descendants \(2 codes in all\)/);
+  await run('active only', 'A', [Object.assign({ status: 'active' }, DM)]);
+  await run('other system is not matched', '', [{ block: 'condition', codes: [{ sys: 'icd10', code: '44054006' }] }], 'v2');
+  await run('v1 text', 'AB', [cond('x', 'type 2 diabetes')], 'v1');
+  await run('lab any', 'AB', [lab({ value: gte8 })]);
+  await run('lab last', 'A', [lab({ value: gte8, pick: 'last' })]);
+  await run('lab first', 'B', [lab({ value: gte8, pick: 'first' })]);
+  await run('lab mean', 'A', [lab({ value: { op: 'gte', value: 7.9, unit: '%' }, pick: 'mean' })]);
+  await run('lab between', 'A', [lab({ value: { op: 'between', value: [7, 7.5], unit: '%' } })]);
+  await run('lab window', 'B', [lab({ value: { op: 'lt', value: 7, unit: '%' }, window_days: 30 })]);
+  await run('lab at least', 'AB', [lab({ at_least: 2 })]);
+  await run('lab abnormal runs', 'AB', [lab({ abnormal: true, value: { op: 'gte', value: 6.5, unit: '%' } })]);
+  await run('lab abnormal v1', 'AB', [lab({ abnormal: true, value: { op: 'gte', value: 6.5, unit: '%' } })], 'v1');
+  await run('procedure', 'A', [{ block: 'procedure', codes: [{ sys: 'snomed', code: '80146002' }] }]);
+  await run('allergy', 'B', [{ block: 'allergy', codes: [{ sys: 'snomed', code: '91936005' }] }]);
+  await run('immunization', 'C', [{ block: 'immunization', codes: [{ sys: 'cvx', code: '140' }] }]);
+  await run('age and sex', 'A', [{ block: 'demographic', age: { op: 'gte', value: 60 }, sex: 'female' }]);
+  await run('two inpatient', 'A', [{ block: 'utilization', count: { op: 'gte', value: 2 } }]);
+  await run('no inpatient', 'BC', [{ block: 'utilization', count: { op: 'eq', value: 0 } }]);
+  await run('ED in window', 'B', [{ block: 'utilization', cls: 'EMER', count: { op: 'gte', value: 1 }, window_days: 30 }]);
+  await run('los', 'A', [{ block: 'los', days: { op: 'gte', value: 4 } }]);
+  await run('icu', 'A', [{ block: 'icu' }]);
+  await run('readmission', 'A', [{ block: 'readmission' }]);
+  await run('readmission too short', '', [{ block: 'readmission', days: 5 }]);
+  await run('discharge', 'A', [{ block: 'discharge', disposition: 'home' }]);
+  await run('payer ever', 'B', [{ block: 'payer', payer_types: ['commercial'] }]);
+  await run('payer on date', '', [{ block: 'payer', payer_types: ['commercial'], on: '2025-12-01' }]);
+  await run('uninsured now', 'BC', [{ block: 'payer', uninsured: true }]);
+  await run('uninsured ever', 'C', [{ block: 'payer', uninsured: true }], 'v2');
+  await run('gap', 'BC', [{ block: 'coverage_gap', days: { op: 'gt', value: 100 } }]);
+  await run('claim sum', 'A', [{ block: 'claim_amount', amount: { op: 'gt', value: 100 } }]);
+  await run('claim none', 'BC', [{ block: 'claim_amount', amount: { op: 'eq', value: 0 } }]);
+  await run('denied', 'B', [{ block: 'claim_count', denied_only: true }]);
+  await run('high cost', 'A', [{ block: 'high_cost', percent: 50 }]);
+  await run('died', 'C', [{ block: 'death' }]);
+  await run('alive', 'AB', [{ block: 'death', died: false }]);
+  await run('last seen gap', 'C', [{ block: 'last_seen_gap', days: 365 }]);
+  const anchor = Object.assign({ id: 'a' }, DM), rel = (r, days) => Object.assign({ time: Object.assign({ rel: r, anchor: 'a' }, days === undefined ? {} : { days }) }, MET);
+  await run('after', 'A', [anchor, rel('after')]);
+  await run('before', '', [anchor, rel('before')]);
+  await run('within 30', 'A', [anchor, rel('within_days', 30)]);
+  await run('within 5', '', [anchor, rel('within_days', 5)]);
+  await run('after by at most 5', '', [anchor, rel('after', 5)]);
+  // warnings and refusals
+  const w = await compile([lab({ value: gte8 }), { block: 'claim_count' }]); assert.deepStrictEqual(w.out.warnings, []);
+  await assert.rejects(() => compile([{ block: 'lab', codes: [] }]), e => e.status === 400 && /choose at least one code/.test(e.message));
+  // V3 / V5: an approved enrichment code counts, V2 / V4 ignore it
+  await db.exec(`CREATE TABLE code_enrichment (id serial PRIMARY KEY, domain text, text_key text, system text, code text, display text, assertion text DEFAULT 'confirmed', status text, reviewed_at timestamp, confidence numeric);
+    INSERT INTO fhir_patient_q VALUES ('D', 'male', '1980-01-01', '{}');
+    INSERT INTO fhir_diagnosis_q VALUES ('D', NULL, NULL, '2025-05-01', '{"code":{"text":"sugar disease"}}');
+    INSERT INTO code_enrichment (domain, text_key, system, code, display, status, reviewed_at) VALUES ('dx', 'sugar disease', '${SN}', '44054006', 'Type 2 diabetes mellitus', 'approved', now())`);
+  await run('v2 ignores enrichment', 'AB', [DM], 'v2'); await run('v3 uses it', 'ABD', [DM], 'v3'); await run('v5 uses it', 'ABD', [DM], 'v5');
+  console.log('pattern-compile-check.js: all checks passed');
+};

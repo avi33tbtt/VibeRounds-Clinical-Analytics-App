@@ -1167,6 +1167,7 @@ function register(app, pool, opts = {}) {
   app.post('/api/snomed/dictionary/build', wrap(req => buildDictionary(req.body || {})));
   app.get('/api/snomed/search', wrap(req => search(req.query || {})));
   app.post('/api/snomed/expand', wrap(req => expand(req.body || {})));
+  (app.locals || (app.locals = {})).vrExpand = expand;   // the Pattern Builder compiles with the same expansion
   app.post('/api/snomed/lab-check', wrap(req => labCheck(req.body || {})));
   app.post('/api/snomed/query/build', wrap(req => buildQuery(req.body || {})));
   app.post('/api/snomed/hierarchy/load', wrap(req => loadHierarchy(req.body || {})));

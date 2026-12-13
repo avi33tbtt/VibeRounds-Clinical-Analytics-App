@@ -111,7 +111,67 @@ async function countFacts(pool, withSql) {
   return facts;
 }
 
+// ---- P7: compile a query model to SQL ------------------------------------------------------------------------------
+const PLAN_DOMAINS = { condition: ['dx', 'conditions'], lab: ['ob', 'lab results'], medication: ['rx', 'prescriptions'], procedure: ['pr', 'procedures'], allergy: ['al', 'allergies'], immunization: ['im', 'immunizations'] };
+const leavesOf = (n, out = []) => { if (n.children) n.children.forEach(c => leavesOf(c, out)); else out.push(n); return out; };
+
+// Plan check: does each coded domain the query uses have enough records it can match on (a code, or in V1 a name)?
+async function planCheck(pool, withSql, mode, used) {
+  const warnings = [];
+  for (const block of used) {
+    if (!PLAN_DOMAINS[block]) continue;
+    const [view, noun] = PLAN_DOMAINS[block], path = { rx: 'medicationCodeableConcept', im: 'vaccineCode' }[view] || 'code';
+    const key = mode === 'v1' ? `COALESCE(j->'${path}'->'coding'->0->>'display', j->'${path}'->>'text')` : view === 'al' ? `j->'code'->'coding'->0->>'code'` : 'code';
+    const r = (await pool.query(`${withSql} SELECT count(*)::int AS n, count(${key})::int AS k FROM ${view}`)).rows[0];
+    if (!r.n) warnings.push(`This cohort has no ${noun}, so those blocks match nobody.`);
+    else if (r.k < r.n * 0.8) warnings.push(`${r.n - r.k} of ${r.n} ${noun} have no ${mode === 'v1' ? 'name' : 'code'} and cannot match in ${mode.toUpperCase()}.`);
+  }
+  return warnings;
+}
+
+// model (from the page) -> { sql, params, explain, warnings }. The model is validated here again; SQL from the browser is never used.
+async function compileModel({ pool, engine, expand }, body) {
+  const Q = require('./pattern-query'), checked = Q.validate(body);
+  if (!checked.ok) throw Object.assign(httpBad(checked.errors.map(e => e.message).join(' ')), { errors: checked.errors });
+  const model = checked.model, scope = await resolveForMode(engine, { mode: model.mode, enrich: model.enrich, cohortId: model.cohortId });
+  const leaves = leavesOf(model.root), codes = {}, warnings = [];
+  const build = buildArgs(scope.population).build || {};
+  const blocks = require('./pattern-blocks').describeCatalog(await countFacts(pool, scope.with)).groups.flatMap(g => g.blocks);
+  for (const n of leaves) {
+    const b = blocks.find(x => x.id === n.block);
+    if (!b.available) warnings.push(`"${b.label}" needs data this cohort does not have (${b.needsText}).`);
+    if (!n.codes || !n.match || n.match === 'exact') continue;
+    if (!expand) throw httpBad('Descendants and ancestors need the code query builder, which is not loaded.');
+    const domain = PLAN_DOMAINS[n.block][0];
+    const x = await expand({ ...build, domain, mode: n.match, enrich: model.enrich.includes(domain), codes: n.codes.map(c => ({ code: c.code, system: c.sys })) });
+    // what was picked, plus everything the hierarchy adds that is in the data
+    const all = new Map(n.codes.map(c => [c.sys + '|' + c.code, c]));
+    for (const h of x.codes) all.set(h.sys + '|' + h.code, { sys: h.sys, code: h.code, display: h.display || '' });
+    codes[n.id] = [...all.values()];
+    if (!x.total) warnings.push(`A "${b.label}" block matches no code in your data.`);
+    if (x.noHierarchy.length) warnings.push(x.noHierarchy.map(s => s.label).join(', ') + ' has no hierarchy loaded, so its codes are matched exactly.');
+  }
+  const c = Q.compile(model, { codes });
+  const labCtes = c.labFlags ? await engine.labFlagSql(c.q, scope) : '';
+  const body_ = (labCtes ? labCtes + ',\n' : '') + c.sql.ctes;
+  warnings.push(...await planCheck(pool, scope.with, model.mode, [...new Set(leaves.map(n => n.block))]));
+  return { model, scope, full: `${scope.with},\n${body_}\n${c.sql.select}`,
+    out: { sql: `WITH ${body_}\n${c.sql.select}`, params: c.params, explain: c.explain, warnings: [...new Set(warnings)], mode: model.mode, cohort: scope.cohort, patientsInScope: scope.patients } };
+}
+
 function register(app, pool, engine, { fail }) {
+  // POST /api/pbuilder/compile { model } -> the SQL (shown, not run), its parameters, a plain English explanation and plan-check warnings.
+  if (app.post) app.post('/api/pbuilder/compile', async (req, res) => {
+    try {
+      const r = await compileModel({ pool, engine, expand: app.locals && app.locals.vrExpand }, (req.body || {}).model);
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, ...r.out });
+    } catch (err) {
+      if (err && (err.status === 400 || err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message, errors: err.errors });
+      fail(res, 'Pattern Builder compile', err);
+    }
+  });
+
   // GET /api/pbuilder/mode?mode=v3&enrich=dx,rx -> the mode as the builder will run it and, for V3 / V5, how many uncoded records enrichment recovers
   // in the active cohort (reuses engine.enrichmentCoverage; no new enrichment logic). V1 / V2 / V4: no enrichment, no hint.
   app.get('/api/pbuilder/mode', async (req, res) => {
@@ -220,6 +280,7 @@ module.exports.modeArgs = modeArgs;
 module.exports.resolveForMode = resolveForMode;
 module.exports.enrichHint = enrichHint;
 module.exports.countFacts = countFacts;
+module.exports.compileModel = compileModel;
 
 module.exports.selftest = async () => {
   const assert = require('assert');

@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 P7 DONE. POST /api/pbuilder/compile, Create query button (SQL, values, explanation, plan check). Every block type run on PGlite with planted patients. Fixed: picker list stayed open after a pick. Browser checked. No run yet (P8).
+
 - 2026-12-13 P6 DONE. pattern-query.js (model validator, both sides); nested AND/OR/NOT canvas, move/drag, undo, clear, between, at least N, time relation (V4/V5). Selftest, jsdom, Chromium on Postgres 16. No compile or run yet (P7).
 
 - 2026-12-13 P5c DONE. Lab block: POST /api/snomed/lab-check (reuses parseValueFilter, unit counts), unit required, "N results in another unit not compared", never-tested note, pick and abnormal options. HbA1c >= 8 % ignores mmol/mol (PGlite). Abnormal count itself is compiled in P7. Not: browser.

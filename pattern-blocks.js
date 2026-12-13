@@ -60,7 +60,7 @@ const BLOCKS = [
   { id: 'payer', label: 'Payer type, or uninsured', group: 'Insurance', fhir: 'Coverage', view: 'cv', systems: [], hierarchy: false, modes: NO_TEXT, needs: 'coverage',
     params: [Object.assign({}, payerOpt), { name: 'uninsured', label: 'Uninsured', type: 'boolean' }, { name: 'on', label: 'On date (empty = ever)', type: 'text', maxLength: 10, modes: DATED }] },
   { id: 'coverage_gap', label: 'Coverage gap', group: 'Insurance', fhir: 'Coverage', view: 'cv', systems: [], hierarchy: false, modes: DATED, needs: 'coverage',
-    params: [OP('gap_op', 'Days without coverage'), P.num('days', 'Days', 0, 3650), P.num('window_days', 'In the last N days', 1, 3650)] },
+    params: [OP('gap_op', 'Days without coverage'), P.num('days', 'Days', 0, 3650), P.num('window_days', 'In the last N days', 1, 3650, { default: 365 })] },
   { id: 'claim_amount', label: 'Claim amount', group: 'Insurance', fhir: 'ExplanationOfBenefit', view: 'cl', systems: [], hierarchy: false, modes: NO_TEXT, needs: 'claims',
     params: [amountKind, { name: 'agg', label: 'Summed or largest', type: 'select', options: ['sum', 'max'], default: 'sum' }, OP('amount_op', 'Amount is'), P.num('amount', 'Amount (USD)', 0, 1e9), P.window] },
   { id: 'claim_count', label: 'Claim count, denied claims', group: 'Insurance', fhir: 'ExplanationOfBenefit', view: 'cl', systems: [], hierarchy: false, modes: NO_TEXT, needs: 'claims',

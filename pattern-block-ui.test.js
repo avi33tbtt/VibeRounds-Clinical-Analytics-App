@@ -40,6 +40,7 @@ function setup(o) {
     if (url === '/api/pbuilder/blocks') out = Object.assign({ success: true, facts: state.facts }, describeCatalog(state.facts));
     else if (url === '/api/pbuilder/dictionary') out = { success: true, canBuild: true, build: { batchId: 'b1' }, domains: state.dict };
     else if (url === '/api/snomed/status') out = STATUS;
+    else if (url === '/api/pbuilder/compile') out = { success: true, explain: 'Patients with a thing.', warnings: [], sql: 'SELECT 1', params: [['44054006']] };
     else if (url.startsWith('/api/snomed/search')) { const u = new URL(url, 'http://x'); out = { success: true, concepts: ((HITS[u.searchParams.get('domain')] || {})[u.searchParams.get('system')]) || [] }; }
     else if (url === '/api/snomed/expand') out = { success: true, total: 1, extra: 0, codes: [{ code: body.codes[0].code, display: 'x', patients: 7 }], selectedNotInData: [], units: body.units ? [{ unit: '%', results: 20 }, { unit: 'mmol/mol', results: 3 }] : [] };
     else if (url === '/api/snomed/lab-check') out = body.unit ? { success: true, filter: 'value >= 8 %', patients: 3, results: 3, inUnit: 2, matchingPatients: 1, matchingResults: 1, warnings: ['1 result is in another unit (mmol/mol) and is not compared with %.', 'Patients who never had this test (1) are not counted as matching; under NOT they would be kept.'] } : { success: false, error: 'Choose the unit of the value.' };
@@ -258,5 +259,16 @@ test('the result list closes on a pick, a click elsewhere and Escape, and opens 
   ev(t.doc.body, 'mousedown'); assert.ok(list().hidden, 'click elsewhere');
   ev(q, 'click'); ev(q, 'keydown', { key: 'Escape' }); assert.ok(list().hidden, 'Escape');
   card.querySelector('.vrcp-chips button').click(); assert.ok(list().hidden, 'removing a chip does not reopen it');
+  t.api.destroy();
+});
+
+test('P7: Create query shows the explanation and the SQL, and they go away when the query changes', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  await pickFirst(await addAndWait(t, 'condition'));
+  t.doc.querySelector('[data-act=create-query]').click(); await wait(30);
+  const sql = () => t.doc.querySelector('[data-pb=sql]').textContent;
+  assert.match(sql(), /Patients with a thing\./); assert.match(sql(), /SELECT 1/); assert.match(sql(), /-- \$1 = 44054006/);
+  assert.strictEqual(t.calls.find(c => c.url === '/api/pbuilder/compile').body.model.root.children[0].block, 'condition');
+  await addAndWait(t, 'death'); assert.strictEqual(sql(), '');
   t.api.destroy();
 });

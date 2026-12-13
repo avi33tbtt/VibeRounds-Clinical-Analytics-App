@@ -4,7 +4,7 @@
 // systems and default systems (the person's saved choice per domain wins). Blocks with no data say "needs data". A coded block whose dictionary is
 // not built or is stale says "Build dictionary first" with a button that runs the same build as the Dictionary panel (POST /api/snomed/dictionary/build).
 // P6: blocks sit in nested AND / OR groups, any block or group can be NOT, moved (drag, or the "Move to" list) and undone. getModel() gives the query
-// model and VRQuery (pattern-query.js) checks it on every change. The query lives in memory here; compiling and running are P7 and P8.
+// model and VRQuery (pattern-query.js) checks it on every change. The query lives in memory here; "Create query" (P7) shows the SQL the server compiles; running is P8.
 (function (root) {
   'use strict';
   const CODED = ['condition', 'lab', 'medication', 'procedure', 'allergy', 'immunization'];
@@ -97,12 +97,38 @@
       return { version: 1, mode, enrich: [...doc.querySelectorAll('input.pbEnrichDom:checked')].map(x => x.value), output: 'patients', root: walk(S.root) };
     }
     const validate = () => (Q ? Q.validate(getModel(), { blocks: catalog() }) : null);
+    // P7: the server checks the model again and returns the SQL; it is shown here, not run
+    async function createQuery() {
+      const model = getModel(), key = JSON.stringify(model);
+      S.compiled = key; sqlEl.textContent = 'Creating the query…';
+      let j;
+      try { j = await http('POST', '/api/pbuilder/compile', { model }); }
+      catch (e) { if (S.compiled === key) { sqlEl.textContent = ''; sqlEl.append(node('div', 'Could not create the query: ' + e.message, 'color:#b00020;')); } return; }
+      if (S.compiled !== key) return;
+      sqlEl.textContent = '';
+      sqlEl.append(node('div', j.explain, 'margin:8px 0;'));
+      for (const w of j.warnings) sqlEl.append(node('div', w, 'color:#b45309;'));
+      const d = node('details', undefined, 'margin-top:6px;'); d.append(node('summary', 'SQL (read only)', 'cursor:pointer;'));
+      const values = j.params.map((v, i) => '$' + (i + 1) + ' = ' + (Array.isArray(v) ? v.join(', ') : v)).join('\n');
+      const text = j.sql + (values ? '\n\n-- values\n' + values.split('\n').map(l => '-- ' + l.replace(/\s+/g, ' ')).join('\n') : '');
+      const pre = node('pre', text, 'max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fa;border:1px solid #ddd;border-radius:6px;padding:8px;font-size:12px;');
+      const copy = node('button', 'Copy', 'padding:3px 10px;cursor:pointer;margin-top:6px;'); copy.type = 'button'; copy.setAttribute('data-act', 'copy-sql');
+      copy.addEventListener('click', async () => { try { await win.navigator.clipboard.writeText(text); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select the text and copy it'; } });
+      d.append(copy, pre); sqlEl.append(d);
+    }
     function check() {
       checkEl.textContent = '';
+      // SQL made for an older version of the query is removed as soon as the query changes
+      const now = S.cat && S.root.children.length ? JSON.stringify(getModel()) : '';
+      if (now !== S.compiled) { S.compiled = null; sqlEl.textContent = ''; }
       if (!S.cat || !S.root.children.length) return;
       const r = validate();
       if (!r) { checkEl.append(node('div', 'The query checker did not load.', 'color:#b00020;')); return; }
-      if (r.ok) { checkEl.append(node('div', 'The query is complete. Running it is not built yet.', 'color:#2e7d32;')); return; }
+      if (r.ok) {
+        checkEl.append(node('div', 'The query is complete. Running it is not built yet.', 'color:#2e7d32;'));
+        const go = node('button', 'Create query', 'padding:5px 14px;cursor:pointer;margin-top:6px;'); go.type = 'button'; go.setAttribute('data-act', 'create-query'); go.addEventListener('click', createQuery); checkEl.append(go);
+        return;
+      }
       checkEl.append(node('div', 'The query is not ready:', 'color:#b45309;font-weight:600;'));
       for (const e of r.errors) checkEl.append(node('div', e.message, 'color:#b45309;'));
     }
@@ -119,7 +145,8 @@
     const undoBtn = tool('undo', 'Undo', undo), clearBtn = tool('clear', 'Clear', clearAll);
     const checkEl = node('div', undefined, 'font-size:13px;margin-top:8px;'); checkEl.setAttribute('data-pb', 'model-check'); checkEl.setAttribute('aria-live', 'polite');
     list.addEventListener('input', () => check()); list.addEventListener('change', () => check());
-    box.append(head, msg, palette, tools, list, checkEl); el.appendChild(box);
+    const sqlEl = node('div', undefined, 'font-size:13px;'); sqlEl.setAttribute('data-pb', 'sql');
+    box.append(head, msg, palette, tools, list, checkEl, sqlEl); el.appendChild(box);
 
     function say(t, bad) { msg.textContent = t || ''; msg.style.color = bad ? '#b00020' : ''; }
 

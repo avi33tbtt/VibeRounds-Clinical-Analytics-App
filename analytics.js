@@ -3844,6 +3844,21 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     return { with: `${withSql}, ref AS (SELECT '${asOf}'::date AS d)`, suffixes, population, enrich: { domains: enrich, version: enrichVersion, table: enrCte.includes('FROM code_enrichment') }, cohort: cohort ? { id: cohort.id, name: cohort.name } : null, asOf, patients: Number(total) };
   }
 
+  // reviewer overrides and the lab-range switches a run judges with
+  async function judgeSettings(ctx) {
+    ctx.overrides = await getOverrides(); ctx.risky = riskyList(ctx.overrides); // Step D.8c
+    ctx.chronic = chronicList(ctx.overrides); ctx.firstLine = firstLineMap(ctx.overrides); // Step D.8d
+    ctx.labLimits = labLimitList(ctx.overrides); // Step D.8e
+    try { const r = await pool.query(`SELECT value FROM app_settings WHERE key = 'lab_ranges_use_demo'`); ctx.labDemo = !(r.rows[0] && r.rows[0].value === 'off'); } catch (e) { ctx.labDemo = true; } // demo defaults: on unless switched off in the Reference ranges screen
+    try { const r = await pool.query(`SELECT value FROM app_settings WHERE key = 'lab_ranges_convert'`); ctx.labConvert = !!(r.rows[0] && r.rows[0].value === 'on'); } catch (e) { ctx.labConvert = false; } // unit conversion for judging: off unless switched on
+    return ctx;
+  }
+  // the Reference ranges CTEs (labx ... lf) for a scope, for a caller that builds its own SQL (the Pattern Builder). q.add(value, type) collects parameters.
+  async function labFlagSql(q, ctx) {
+    await judgeSettings(ctx);
+    return EXT.labFlagCtes(q, ctx);
+  }
+
   const clean = v => (typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString().slice(0, 10) : v);
   async function runSections(sections, ctx, drilldown = false) {
     const out = [];
@@ -3903,11 +3918,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     // Fill declared defaults for params the caller left out (run-all and the dashboard send none), so analytics that need a drug or condition run instead of throwing 'Pick a ...'.
     for (const p of (Array.isArray(a.params) ? a.params : [])) if (p.default !== undefined && (args[p.name] === undefined || args[p.name] === null || args[p.name] === '') && (!p.modes || p.modes.includes(mode))) args[p.name] = p.default;
     const ctx = await resolveScope({ ...scopeOpts, enrich, asOf: args.asOf || scopeOpts.asOf });
-    ctx.overrides = await getOverrides(); ctx.risky = riskyList(ctx.overrides); // Step D.8c
-    ctx.chronic = chronicList(ctx.overrides); ctx.firstLine = firstLineMap(ctx.overrides); // Step D.8d
-    ctx.labLimits = labLimitList(ctx.overrides); // Step D.8e
-    try { const r = await pool.query(`SELECT value FROM app_settings WHERE key = 'lab_ranges_use_demo'`); ctx.labDemo = !(r.rows[0] && r.rows[0].value === 'off'); } catch (e) { ctx.labDemo = true; } // demo defaults: on unless switched off in the Reference ranges screen
-    try { const r = await pool.query(`SELECT value FROM app_settings WHERE key = 'lab_ranges_convert'`); ctx.labConvert = !!(r.rows[0] && r.rows[0].value === 'on'); } catch (e) { ctx.labConvert = false; } // unit conversion for judging: off unless switched on
+    await judgeSettings(ctx);
     let useArgs = args;
     if (CONCEPT_ANALYTICS.has(id)) {
       const code = conceptToLookUp(args);
@@ -4146,7 +4157,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     };
   }
 
-  return { run, demographics, catalog, concepts, conceptOptions, clearConceptCache, getOverrides, resolveScope, enrichmentCoverage, CATALOG };
+  return { run, demographics, catalog, concepts, conceptOptions, clearConceptCache, getOverrides, resolveScope, labFlagSql, enrichmentCoverage, CATALOG };
 }
 
 // ---------------------------------------------------------------- express wiring

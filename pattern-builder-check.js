@@ -117,6 +117,8 @@ const assert = require('assert');
   rr = await run({ sql: oneCond, mode: 'v4', batchId: 'a' }); assert.strictEqual(cnt(rr), 1, 'V4 is unchanged');
   rr = await run({ sql: "SELECT code_source, count(*)::int AS n FROM dx GROUP BY 1 ORDER BY 1", mode: 'v3', batchId: 'a' }); assert.strictEqual(rr.code, 200, JSON.stringify(rr.o));
   assert.deepStrictEqual(rr.o.sections[0].rows.map(x => [x.code_source, x.n]), [['enriched', 2], ['source', 1], [null, 1]]);
+  // ---- P7: every block compiles to SQL that runs and returns the planted patients ----
+  await require('./pattern-compile-check')(PGlite);
   // ---- P5b: what the block picker shows (search route) equals the dictionary and the data, per code system ----
   {
     const db3 = new PGlite();

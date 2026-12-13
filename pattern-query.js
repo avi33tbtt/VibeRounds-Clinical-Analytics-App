@@ -168,6 +168,7 @@
         if (!codes.length || codes.some(x => !/^[A-Za-z0-9_-]{1,40}$/.test(x))) bad('enter discharge disposition codes, separated by commas.');
         node.disposition = codes.join(',');
       }
+      if (b.id === 'lab' && node.pick && node.pick !== 'any' && node.at_least) bad('"at least N times" counts results, so set "Which result" to any.');
       if (take('time')) {
         const t = n.time;
         if (!DATED.includes(mode)) bad('a time relation needs dates, so it works only in V4 and V5.');
@@ -197,6 +198,188 @@
       else if (a.node.time) bad('the anchor cannot have its own time relation.');
     }
     return { ok: !errors.length, errors, model: errors.length ? null : out };
+  }
+
+  // ---- compiler (P7) ---------------------------------------------------------------------------------------------
+  // compile(model, { codes }) -> { sql, params, explain }. `model` is a validated model; `codes` optionally gives, per node id, the expanded code
+  // list of a descendants / ancestors block. `sql` is "name AS (...), ... SELECT patient_id ..." pieces on the scoped views (p dx ob rx pr al im en cv cl ref):
+  //   run it as  `${scope.with}, ${labCtes ? labCtes + ', ' : ''}${sql.ctes} ${sql.select}`  (scope.with is resolveScope()'s WITH clause).
+  // Every value the person typed is a bound parameter.
+  const SQL_OP = { lt: '<', lte: '<=', gt: '>', gte: '>=', eq: '=', ne: '<>' };
+  const WORD = { lt: 'below', lte: 'at most', gt: 'above', gte: 'at least', eq: 'exactly', ne: 'not equal to' };
+  const words = c => (c.op === 'between' ? 'between ' + c.value[0] + ' and ' + c.value[1] : WORD[c.op] + ' ' + c.value) + (c.unit ? ' ' + c.unit : '');
+  const SYS_NAME = { snomed: 'SNOMED CT', icd10: 'ICD-10', loinc: 'LOINC', rxnorm: 'RxNorm', cvx: 'CVX' };
+  const PATHS = { dx: 'code', ob: 'code', pr: 'code', rx: 'medicationCodeableConcept', al: 'code', im: 'vaccineCode' };
+  const DATE = { dx: 'onset_date', ob: 'effective_date', rx: 'prescribed_date', pr: 'performed_date', im: 'occurrence_date' };
+
+  function compile(model, opts) {
+    opts = opts || {};
+    const K = require('./knowledge').snomedQuery._test;
+    const params = [], q = { add: (v, type) => { params.push(v); return '$' + params.length + '::' + (type || 'text'); } };
+    const ctes = [], need = { labFlags: false };
+    const REF = '(SELECT d FROM ref)';
+    const cmp = (expr, c) => (c.op === 'between' ? expr + ' BETWEEN ' + q.add(c.value[0], 'numeric') + ' AND ' + q.add(c.value[1], 'numeric') : expr + ' ' + SQL_OP[c.op] + ' ' + q.add(c.value, 'numeric'));
+    const windowSql = (col, days) => (days ? ' AND ' + col + ' > ' + REF + ' - ' + q.add(days, 'int') + ' AND ' + col + ' <= ' + REF : '');
+    const all = x => 'SELECT patient_id FROM ' + x;
+    const byId = new Map();
+    (function index(n) { byId.set(n.id, n); if (n.children) n.children.forEach(index); })(model.root);
+
+    // the records of a coded block: (patient_id, d) after codes, status, window, value / abnormal and first / last / mean
+    function codedEvents(n) {
+      const view = { condition: 'dx', lab: 'ob', medication: 'rx', procedure: 'pr', allergy: 'al', immunization: 'im' }[n.block];
+      const list = (opts.codes && opts.codes[n.id]) || n.codes, j = 'x.j';
+      const coding = k => j + "->'" + PATHS[view] + "'->'coding'->0->>'" + k + "'";
+      const code = view === 'al' ? coding('code') : 'x.code';
+      const display = 'COALESCE(' + coding('display') + ', ' + j + "->'" + PATHS[view] + "'->>'text')";
+      const sysExpr = view === 'dx' || view === 'ob' ? 'x.code_system' : coding('system');
+      const flagged = view === 'ob' && !!n.abnormal;
+      let match = null;
+      if (flagged && model.mode !== 'v1') match = 'TRUE';
+      else if (model.mode === 'v1') {   // text match on the display name, no codes
+        const names = [...new Set(list.map(c => (c.display || '').trim()).filter(Boolean))].map(s => '%' + s.replace(/[\\%_]/g, '\\$&') + '%');
+        match = display + ' ILIKE ANY(' + q.add(names, 'text[]') + ')';
+      } else {
+        const by = new Map(); for (const c of list) { if (!by.has(c.sys)) by.set(c.sys, []); by.get(c.sys).push(c.code); }
+        match = '(' + [...by].map(([sys, codes]) => '(' + code + ' = ANY(' + q.add(codes, 'text[]') + ') AND ' + K.sysCase(view, code, sysExpr) + ' = ' + q.add(sys, 'text') + ')').join(' OR ') + ')';
+      }
+      const where = [match];
+      if (n.status === 'active') { const st = K.STATUS[view]; where.push('COALESCE(lower(' + st.path.replace('json_content', j) + "), 'active') IN (" + st.active.map(v => "'" + v + "'").join(', ') + ')'); }
+      const col = DATE[view] ? 'x.' + DATE[view] : null;
+      const win = col && n.window_days ? windowSql(col + '::date', n.window_days) : '';
+      let from = view + ' x', value = view === 'ob' ? 'x.value' : null;
+      if (flagged) {   // abnormal comes from the Reference ranges logic (view lf: patient_id, code, unit, v, effective_date, abn); it has codes, not names
+        need.labFlags = true; from = 'lf x'; value = 'x.v';
+        if (model.mode === 'v1') where[0] = 'x.code IN (SELECT o.code FROM ob o WHERE ' + where[0].replace(/x\.j/g, 'o.j') + ')';
+        else where[0] = 'x.code = ANY(' + q.add([...new Set(list.map(c => c.code))], 'text[]') + ')';
+      }
+      if (n.value) where.push('lower(x.unit) = lower(' + q.add(n.value.unit, 'text') + ')');
+      const base = 'SELECT x.patient_id, ' + (col ? col + '::date' : 'NULL::date') + ' AS d' + (value ? ', ' + value + ' AS v' + (flagged ? ', x.abn' : '') : '') + ' FROM ' + from + ' WHERE ' + where.join(' AND ') + win;
+      const tests = [];
+      if (n.value) tests.push(cmp('v', n.value));
+      if (flagged) tests.push('abn');
+      let src = base;
+      if (n.pick === 'first' || n.pick === 'last') src = 'SELECT DISTINCT ON (patient_id) * FROM (' + base + ') b WHERE d IS NOT NULL ORDER BY patient_id, d ' + (n.pick === 'last' ? 'DESC' : 'ASC') + ', v DESC';
+      else if (n.pick === 'mean') src = 'SELECT patient_id, max(d) AS d, avg(v) AS v' + (flagged ? ', bool_or(abn) AS abn' : '') + ' FROM (' + base + ') b GROUP BY patient_id';
+      return 'SELECT patient_id, d FROM (' + src + ') s' + (tests.length ? ' WHERE ' + tests.join(' AND ') : '');
+    }
+
+    // the dated events of a hospital or death block
+    function otherEvents(n) {
+      const ev = (d, where) => 'SELECT x.patient_id, x.' + d + '::date AS d FROM en x WHERE ' + where + windowSql('x.' + d + '::date', n.window_days);
+      if (n.block === 'los') return ev('start_date', "x.cls = 'IMP' AND x.end_date IS NOT NULL AND " + cmp('(x.end_date::date - x.start_date::date)', n.days));
+      if (n.block === 'icu') return ev('start_date', "x.cls = 'ACUTE' AND x.j->'type'->0->>'text' = 'Intensive care unit stay'");
+      if (n.block === 'readmission') return ev('end_date', "x.cls = 'IMP' AND x.end_date IS NOT NULL AND EXISTS (SELECT 1 FROM en b WHERE b.patient_id = x.patient_id AND b.cls = 'IMP' AND b.start_date > x.end_date AND b.start_date <= x.end_date + make_interval(days => " + q.add(n.days, 'int') + '))');
+      if (n.block === 'discharge') return ev('end_date', "x.cls = 'IMP' AND x.j->'hospitalization'->'dischargeDisposition'->'coding'->0->>'code' = ANY(" + q.add(n.disposition.split(','), 'text[]') + ')');
+      // death
+      const dd = "CASE WHEN x.pj->>'deceasedDateTime' ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])' THEN left(x.pj->>'deceasedDateTime', 10)::date END";
+      const died = "(x.pj->>'deceasedDateTime' IS NOT NULL OR x.pj->>'deceasedBoolean' = 'true')";
+      return 'SELECT patient_id, d FROM (SELECT x.patient_id, ' + dd + ' AS d, ' + died + ' AS died FROM p x) s WHERE died' + windowSql('d', n.window_days);
+    }
+
+    const events = n => (CODED.includes(n.block) ? codedEvents(n) : otherEvents(n));
+
+    // patients of one block
+    function patients(n) {
+      const b = n.block;
+      if (EVENTS.includes(b) || b === 'allergy') {
+        let src = events(n);
+        if (n.time) {
+          const t = n.time, anchor = events(byId.get(t.anchor)), gap = t.days === undefined ? null : q.add(t.days, 'int');
+          const rel = t.rel === 'after' ? 'e.d > a.d' + (gap ? ' AND e.d - a.d <= ' + gap : '') : t.rel === 'before' ? 'e.d < a.d' + (gap ? ' AND a.d - e.d <= ' + gap : '') : 'abs(e.d - a.d) <= ' + gap;
+          src = 'SELECT e.patient_id, e.d FROM (' + src + ') e WHERE EXISTS (SELECT 1 FROM (' + anchor + ') a WHERE a.patient_id = e.patient_id AND ' + rel + ')';
+        }
+        const inner = 'SELECT patient_id FROM (' + src + ') ev';
+        const found = n.at_least ? inner + ' GROUP BY patient_id HAVING count(*) >= ' + q.add(n.at_least, 'int') : inner;
+        return b === 'death' && n.died === false ? all('p') + ' EXCEPT ' + found : found;
+      }
+      // per-patient blocks: everyone in the cohort is considered, so "fewer than 1" includes people with no record
+      const per = (join, having) => 'SELECT p.patient_id FROM p LEFT JOIN ' + join + ' ON x.patient_id = p.patient_id GROUP BY p.patient_id HAVING ' + having;
+      if (b === 'demographic') {
+        const w = [];
+        if (n.age) w.push('birth_date IS NOT NULL AND ' + cmp('extract(year FROM age(' + REF + ', birth_date))', n.age));
+        if (n.sex) w.push("COALESCE(lower(gender), 'unknown') = " + q.add(n.sex, 'text'));
+        return all('p') + ' WHERE ' + w.join(' AND ');
+      }
+      if (b === 'utilization') { const cls = q.add(n.cls, 'text'), win = windowSql('start_date::date', n.window_days); return per('(SELECT patient_id FROM en WHERE cls = ' + cls + win + ') x', cmp('count(x.patient_id)', n.count)); }
+      if (b === 'claim_count') { const win = windowSql('service_start::date', n.window_days); return per('(SELECT patient_id FROM cl WHERE ' + (n.denied_only ? "outcome = 'denied'" : 'TRUE') + win + ') x', cmp('count(x.patient_id)', n.count)); }
+      if (b === 'claim_amount') {
+        const col = (n.amount_kind === 'patient' ? 'patient' : n.amount_kind) + '_amount', win = windowSql('service_start::date', n.window_days);
+        return per('(SELECT patient_id, ' + col + ' AS amt FROM cl WHERE TRUE' + win + ') x', cmp('COALESCE(' + n.agg + '(x.amt), 0)', n.amount));
+      }
+      if (b === 'high_cost') {   // same ranking as High-cost claimants: by paid amount, ties by id
+        const win = windowSql('x.service_start::date', n.window_days), pct = q.add(n.percent, 'numeric');
+        return 'SELECT patient_id FROM (SELECT p.patient_id, COALESCE(sum(x.paid_amount), 0) AS paid, row_number() OVER (ORDER BY COALESCE(sum(x.paid_amount), 0) DESC, p.patient_id) AS rn, count(*) OVER () AS n FROM p LEFT JOIN cl x ON x.patient_id = p.patient_id' + win +
+          ' GROUP BY p.patient_id) r WHERE paid > 0 AND rn <= ceil(n * ' + pct + ' / 100)';
+      }
+      const active = "COALESCE(c.status, 'active') NOT IN ('entered-in-error', 'draft')";   // same rule as the insurance analytics
+      if (b === 'payer') {
+        const on = n.on ? q.add(n.on, 'date') : (DATED.includes(model.mode) && n.uninsured ? REF : null);
+        const at = on ? ' AND c.period_start <= ' + on + ' AND (c.period_end IS NULL OR c.period_end >= ' + on + ')' : '';
+        const types = n.uninsured ? '' : ' AND c.payer_type_code = ANY(' + q.add(n.payer_types, 'text[]') + ')';
+        return all('p') + ' WHERE patient_id ' + (n.uninsured ? 'NOT ' : '') + 'IN (SELECT c.patient_id FROM cv c WHERE c.patient_id IS NOT NULL AND ' + active + types + at + ')';
+      }
+      if (b === 'coverage_gap') {   // days of the window not inside any coverage period (overlaps counted once)
+        const days = q.add(n.window_days, 'int'), start = '(' + REF + ' - ' + days + ' + 1)';
+        const spans = 'SELECT c.patient_id, GREATEST(c.period_start, ' + start + ') AS s, LEAST(COALESCE(c.period_end, ' + REF + '), ' + REF + ') + 1 AS e FROM cv c WHERE c.period_start IS NOT NULL AND ' + active;
+        const merged = 'SELECT patient_id, s, e, max(e) OVER (PARTITION BY patient_id ORDER BY s, e ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev FROM (' + spans + ') a WHERE e > s';
+        return per('(SELECT patient_id, GREATEST(0, e - GREATEST(s, COALESCE(prev, s))) AS covered FROM (' + merged + ') m) x', cmp(days + ' - COALESCE(sum(x.covered), 0)', n.days));
+      }
+      // last_seen_gap: no encounter in the last N days (people with none at all count)
+      return all('p') + ' EXCEPT SELECT patient_id FROM en WHERE start_date::date > ' + REF + ' - ' + q.add(n.days, 'int');
+    }
+
+    function expr(n) {
+      if (n.op === 'not') return '(SELECT patient_id FROM p EXCEPT ' + expr(n.children[0]) + ')';
+      if (n.op) return n.children.length === 1 ? expr(n.children[0]) : '(' + n.children.map(c => expr(c)).join(n.op === 'and' ? ' INTERSECT ' : ' UNION ') + ')';
+      const name = 'blk' + (ctes.length + 1);
+      ctes.push(name + ' AS (' + patients(n) + ')');
+      return '(SELECT patient_id FROM ' + name + ')';
+    }
+    const top = expr(model.root);
+    return { sql: { ctes: ctes.join(',\n'), select: 'SELECT DISTINCT patient_id FROM ' + top + ' result WHERE patient_id IS NOT NULL ORDER BY patient_id' }, params, q, labFlags: need.labFlags, explain: explain(model, opts) };
+  }
+
+  // a plain English paragraph from fixed templates (no language model)
+  function explain(model, opts) {
+    const blocks = require('./pattern-blocks').BLOCKS;
+    const byId = new Map(); (function index(n) { byId.set(n.id, n); if (n.children) n.children.forEach(index); })(model.root);
+    const names = n => {
+      const list = n.codes.slice(0, 5).map(c => (c.display || c.code) + ' (' + SYS_NAME[c.sys] + ' ' + c.code + ')').join(' or ') + (n.codes.length > 5 ? ' or ' + (n.codes.length - 5) + ' more' : '');
+      const all = opts && opts.codes && opts.codes[n.id];
+      return list + (n.match && n.match !== 'exact' ? ' and ' + n.match + (all ? ' (' + all.length + ' codes in all)' : '') : '');
+    };
+    const win = n => (n.window_days ? ' in the last ' + n.window_days + ' days' : '');
+    const leaf = n => {
+      const times = n.at_least ? ' at least ' + n.at_least + ' times' : '';
+      let t;
+      if (n.block === 'condition') t = 'have ' + (n.status === 'active' ? 'an active ' : '') + 'condition ' + names(n) + times + win(n);
+      else if (n.block === 'lab') t = 'have ' + (n.pick && n.pick !== 'any' ? 'a ' + n.pick + ' ' : 'a ') + 'result for ' + names(n) + (n.value ? ' ' + words(n.value) : '') + (n.abnormal ? ' flagged abnormal' : '') + times + win(n);
+      else if (n.block === 'medication') t = 'have ' + (n.status === 'active' ? 'an active ' : 'a ') + 'prescription for ' + names(n) + times + win(n);
+      else if (n.block === 'procedure') t = 'had procedure ' + names(n) + times + win(n);
+      else if (n.block === 'allergy') t = 'have ' + (n.status === 'active' ? 'an active ' : 'an ') + 'allergy to ' + names(n);
+      else if (n.block === 'immunization') t = 'had immunization ' + names(n) + times + win(n);
+      else if (n.block === 'demographic') t = 'are ' + [n.age ? 'aged ' + words(n.age) : '', n.sex || ''].filter(Boolean).join(' and ');
+      else if (n.block === 'utilization') t = 'have ' + words(n.count) + ' ' + { IMP: 'inpatient', EMER: 'emergency', AMB: 'outpatient' }[n.cls] + ' visits' + win(n);
+      else if (n.block === 'los') t = 'had an inpatient stay lasting ' + words(n.days) + ' days' + win(n);
+      else if (n.block === 'icu') t = 'had an ICU stay' + win(n);
+      else if (n.block === 'readmission') t = 'were readmitted within ' + n.days + ' days of an inpatient discharge' + win(n);
+      else if (n.block === 'discharge') t = 'were discharged with disposition ' + n.disposition + win(n);
+      else if (n.block === 'payer') t = (n.uninsured ? 'have no coverage' : 'are covered by ' + n.payer_types.join(' or ')) + (n.on ? ' on ' + n.on : '');
+      else if (n.block === 'coverage_gap') t = 'have ' + words(n.days) + ' days without coverage in the last ' + n.window_days + ' days';
+      else if (n.block === 'claim_amount') t = 'have a ' + (n.agg === 'sum' ? 'total ' : 'largest ') + n.amount_kind + ' claim amount ' + words(n.amount) + ' USD' + win(n);
+      else if (n.block === 'claim_count') t = 'have ' + words(n.count) + (n.denied_only ? ' denied' : '') + ' claims' + win(n);
+      else if (n.block === 'high_cost') t = 'are in the top ' + n.percent + ' percent by paid amount' + win(n);
+      else if (n.block === 'death') t = (n.died === false ? 'have not died' : 'have died') + win(n);
+      else t = 'have had no encounter for ' + n.days + ' days';
+      if (n.time) { const a = byId.get(n.time.anchor), ab = blocks.find(b => b.id === a.block).label.toLowerCase() + (a.codes ? ' ' + names(a) : ''); t += ', ' + (n.time.rel === 'within_days' ? 'within ' + n.time.days + ' days of' : n.time.rel + (n.time.days !== undefined ? ' (by at most ' + n.time.days + ' days)' : '')) + ' the ' + ab; }
+      return t;
+    };
+    const say = (n, inner) => {
+      if (n.op === 'not') return 'do not match (' + say(n.children[0], false) + ')';
+      if (n.op) { const t = n.children.map(c => say(c, true)).join(n.op === 'and' ? ', and ' : ', or '); return inner && n.children.length > 1 ? '(' + t + ')' : t; }
+      return leaf(n);
+    };
+    return 'Patients who ' + say(model.root, false) + '.' + (model.mode === 'v1' ? ' Matched by text (V1).' : ['v3', 'v5'].includes(model.mode) ? ' Includes approved enrichment codes.' : '');
   }
 
   function selftest() {
@@ -262,10 +445,21 @@
     assert.strictEqual(one({ block: 'discharge', disposition: ' home , snf' }).disposition, 'home,snf');
     bad(q([{ block: 'discharge', disposition: "x'; drop" }]), /disposition codes/);
     bad(q([{ block: 'los' }]), /number of days/); bad(q([{ block: 'claim_amount' }]), /amount/); bad(q([{ block: 'coverage_gap' }]), /without coverage/); bad(q([{ block: 'last_seen_gap' }]), /number of days/);
+    // compiler: golden strings; every $n has a parameter; values never appear in the SQL text
+    const c = compile(good(q([dm, { op: 'not', children: [{ block: 'demographic', id: 'z', sex: 'female' }] }], 'v2')));
+    assert.strictEqual(c.sql.select, 'SELECT DISTINCT patient_id FROM ((SELECT patient_id FROM blk1) INTERSECT (SELECT patient_id FROM p EXCEPT (SELECT patient_id FROM blk2))) result WHERE patient_id IS NOT NULL ORDER BY patient_id');
+    assert.strictEqual(c.sql.ctes.split(',\nblk2')[1], " AS (SELECT patient_id FROM p WHERE COALESCE(lower(gender), 'unknown') = $3::text)");
+    assert.ok(c.sql.ctes.startsWith('blk1 AS (SELECT patient_id FROM (SELECT patient_id, d FROM (SELECT x.patient_id, x.onset_date::date AS d FROM dx x WHERE ((x.code = ANY($1::text[]) AND (CASE'));
+    assert.deepStrictEqual(c.params, [['44054006'], 'snomed', 'female']);
+    assert.strictEqual(c.explain, 'Patients who have condition Type 2 diabetes (SNOMED CT 44054006) and descendants, and do not match (are female).');
+    const nasty = compile(good(q([{ block: 'condition', codes: [{ sys: 'snomed', code: "1'; DROP TABLE x--", display: "50%_o'brien" }] }], 'v1')));
+    assert.ok(!/DROP|brien/.test(nasty.sql.ctes + nasty.sql.select) && nasty.params[0][0] === "%50\\%\\_o'brien%");
+    for (const mode of ['v1', 'v2', 'v5']) { const x = compile(good(q([Object.assign({}, lab, { value: undefined, abnormal: true })], mode))), used = new Set((x.sql.ctes.match(/\$\d+/g) || [])); assert.ok(x.labFlags && used.size === x.params.length, mode + ' abnormal: every parameter is used'); }
+    bad(q([Object.assign({}, lab, { pick: 'last', at_least: 2 })]), /Which result/);
     console.log('pattern-query selftest OK');
   }
 
-  const api = { validate, comparisons, LIMITS, OPS, OP_ALIAS, CODED, COUNTABLE, EVENTS, RELS, DATED };
+  const api = { validate, compile, explain, comparisons, LIMITS, OPS, OP_ALIAS, CODED, COUNTABLE, EVENTS, RELS, DATED };
   if (typeof module !== 'undefined' && module.exports) { module.exports = Object.assign(api, { selftest }); if (require.main === module && process.argv.includes('--selftest')) selftest(); }
   else root.VRQuery = api;
 })(typeof window !== 'undefined' ? window : globalThis);
