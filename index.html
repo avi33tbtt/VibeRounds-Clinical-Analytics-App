@@ -1672,6 +1672,8 @@ SELECT o/data[at0001]/value/magnitude FROM OBSERVATION o WHERE o/archetype_id = 
                     <li><code>fhir_immunization</code> - immunizations</li>
                     <li><code>fhir_medication</code> - medications (patient_id, medication_code, prescribed_date)</li>
                     <li><code>fhir_allergy</code> - allergies (patient_id, substance, reaction, severity)</li>
+                    <li><code>fhir_coverage</code> - insurance coverage (patient_id, payer_type_code, payer_name, plan_name, period_start, period_end)</li>
+                    <li><code>fhir_eob</code> - claims (patient_id, encounter_id, claim_type, outcome, billed_amount, allowed_amount, paid_amount, patient_amount)</li>
                 </ul>
                 <p><em>Every FHIR table also stores: fhir_resource_type, fhir_resource_id, json_content (full original JSON), imported_at, ingestion_batch_id.</em></p>
                 <p>Tables that are not per batch (none of them hold patient data, except where noted):</p>
@@ -6915,6 +6917,8 @@ function displayBatchDetails(detail) {
         html += `<div class="detail-card"><strong>${detail.overview.Conditions || 0}</strong><br/>Conditions</div>`;
         html += `<div class="detail-card"><strong>${detail.overview.Medications || 0}</strong><br/>Medications</div>`;
         html += `<div class="detail-card"><strong>${detail.overview.Allergies || 0}</strong><br/>Allergies</div>`;
+        html += `<div class="detail-card"><strong>${detail.overview.Coverage || 0}</strong><br/>Coverage</div>`;
+        html += `<div class="detail-card"><strong>${detail.overview.Claims || 0}</strong><br/>Claims</div>`;
         html += `</div>`;
         
         contentDiv.innerHTML = html;
@@ -6933,6 +6937,8 @@ function displayBatchDetails(detail) {
         html += `<div class="detail-card"><strong>${detail.overview.Conditions || 0}</strong><br/>Conditions</div>`;
         html += `<div class="detail-card"><strong>${detail.overview.Medications || 0}</strong><br/>Medications</div>`;
         html += `<div class="detail-card"><strong>${detail.overview.Allergies || 0}</strong><br/>Allergies</div>`;
+        html += `<div class="detail-card"><strong>${detail.overview.Coverage || 0}</strong><br/>Coverage</div>`;
+        html += `<div class="detail-card"><strong>${detail.overview.Claims || 0}</strong><br/>Claims</div>`;
         html += `</div>`;
         
         // Add record totals

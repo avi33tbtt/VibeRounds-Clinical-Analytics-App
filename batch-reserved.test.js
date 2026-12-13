@@ -12,7 +12,7 @@ const DB = process.env.TEST_DATABASE_URL;
 const skip = DB ? false : 'TEST_DATABASE_URL not set (database checks skipped)';
 let db, server, base;
 const PW = 'test-import-password';
-const TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization'];
+const TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization', 'coverage', 'eob'];
 const clean = async () => { for (const s of ['emr', 'emr_2', 'emrx']) for (const t of TYPES) await db.query(`DROP TABLE IF EXISTS fhir_${t}_${s}`); };
 const tables = async () => (await db.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'fhir\\_%\\_emr%' ORDER BY 1")).rows.map((r) => r.table_name);
 const call = async (method, path, body) => { const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-import-password': PW }, body: body && JSON.stringify(body) }); return { status: r.status, json: await r.json().catch(() => null) }; };

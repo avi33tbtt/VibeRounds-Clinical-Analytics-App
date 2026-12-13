@@ -16,7 +16,7 @@ const { resources } = require('./emr-feed.fixture.json');
 const DB = process.env.TEST_DATABASE_URL;
 const skip = DB ? false : 'TEST_DATABASE_URL not set (database checks skipped)';
 const PW = 'test-import-password', ASOF = '2026-12-01';
-const TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization'];
+const TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization', 'coverage', 'eob'];
 const ofType = (t) => resources.filter((r) => r.resourceType === t);
 const withDx = (code) => new Set(ofType('Condition').filter((r) => r.code.coding[0].code === code).map((r) => r.subject.reference.slice('Patient/'.length)));
 const DM = withDx('44054006'), HTN = withDx('38341003');

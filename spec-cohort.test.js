@@ -14,7 +14,7 @@ const { extractBundle } = require('./connectome/fhir/extract');
 
 const DB = process.env.TEST_DATABASE_URL;
 const skip = DB ? false : 'TEST_DATABASE_URL not set (database checks skipped)';
-const PW = 'test-import-password', BATCH = 'speccount', TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization'];
+const PW = 'test-import-password', BATCH = 'speccount', TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization', 'coverage', 'eob'];
 const LOINC = 'http://loinc.org', SNOMED = 'http://snomed.info/sct';
 const cc = (s, c) => ({ coding: [{ system: s, code: c }] });
 // four extra patients: HbA1c with DM2 (ready), HbA1c only (partial), DM2 only (missing), nothing (missing)

@@ -28,7 +28,7 @@ Payer categories: a small coded list in `knowledge.js` terminology (demo values,
     - Pitfall for the regexes: `\bfhir_(...)\b(?!_)` skips already-suffixed names; `fhir_eob` and `fhir_coverage` contain no other family name, so one alternation each is enough.
   - Done when: the list is in the PROGRESS LOG with line numbers. Test: none.
 
-- [ ] **I1. Schema, import and cohort table references**
+- [x] **I1. Schema, import and cohort table references**
   - Files: `server.js`, `knowledge.js`, `analytics.js`, `cohort-specs-routes.js` and the files from I0.
   - Do: create the two table families (master and per batch) with indexes on `patient_id` and batch; add `coverage` and `eob` to `DEFS`; add `case 'Coverage'` and `case 'ExplanationOfBenefit'` (and `Claim`, billed only) to the import switch, extracting payer, period, claim type, amounts (`total[]` categories submitted, benefit, copay, deductible, coinsurance; `payment.amount`) and the linked encounter (`item[].encounter`) from the JSON, and safely ignoring a resource with no patient; show them in the database overview and delete them with the batch; extend every `TABLE_REF` regex so a cohort criteria may use `fhir_coverage` and `fhir_eob` (the per-batch suffix swap must keep working, and `fhir_coverage_...` names must not be matched twice). Keep `readonly` grants (`db-readonly.sql`) in step: the read-only role must be able to select the new tables.
   - Done when: a small bundle with 2 Coverage and 3 ExplanationOfBenefit resources imports, appears in the overview with counts, and a cohort with criteria `EXISTS (SELECT 1 FROM fhir_coverage c WHERE c.patient_id = fhir_patient.patient_id AND c.payer_type_code = 'medicare')` resolves per batch.

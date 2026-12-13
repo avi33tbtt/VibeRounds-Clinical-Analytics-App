@@ -16,6 +16,7 @@
     "check:disease:parity": "node disease-parity-check.js",
     "test:emr-readonly": "node --test emr-readonly.test.js",
     "test:emr-rows": "node --test emr-rows.test.js",
+    "test:insurance": "node --test insurance-import.test.js",
     "test:reserved": "node --test batch-reserved.test.js",
     "test:ranges": "node --test lab-ranges.test.js lab-ranges-d.test.js",
     "test:slices": "node --test slice-check.test.js case-file-routes.test.js case-file-ui.test.js spec-check.test.js spec-count.test.js",

@@ -9,7 +9,7 @@
 const POP = require('./population');
 const { countPopulationSpecs, listSuffixes } = require('./spec-cohort');
 
-const TABLE_REF = /\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization)\b(?!_)/g;
+const TABLE_REF = /\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization|coverage|eob)\b(?!_)/g;
 const FIXED = {
   'no-cohort': [404, 'NO_COHORT', 'Cohort not found.'],
   'bad-criteria': [400, 'BAD_CRITERIA', 'The criteria of this cohort cannot be used.'],

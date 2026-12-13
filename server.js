@@ -28,6 +28,8 @@ const reservedBody = (what) => ({ success: false, code: 'BATCH_RESERVED', error:
 // ---- Import helpers: tolerant value extraction so one odd resource cannot abort a file ----
 const stripRef = (r) => (typeof r === 'string' && r) ? r.replace(/^urn:uuid:/, '').replace(/^Patient\//, '') : null;
 const cleanStr = (v) => (v === undefined || v === null) ? null : String(v).replace(/\u0000/g, '');
+const { coverageRow, claimRow, claimsCovered } = require('./insurance-rows');
+const PAYER_SYSTEM = require('./knowledge').terminology.PAYER_SYSTEM;
 const safeDate = (v) => {
   if (!v) return null;
   const m = String(v).match(/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/);
@@ -439,11 +441,59 @@ const STARTUP_SQL = `
       INSERT INTO messages (content) SELECT 'Hello from Vibe Rounds!' WHERE NOT EXISTS (SELECT 1 FROM messages WHERE content = 'Hello from Vibe Rounds!');
 ` + SCHEMA_SQL;
 
+// Insurance and claims (Patterns tracker I1): one definition for the master tables, every batch, and the start-up backfill.
+const insuranceTablesSql = (sfx) => {
+  const s = sfx ? `_${sfx}` : '', ix = sfx ? `idx_fhir_${sfx}` : 'idx_fhir';
+  return `
+        CREATE TABLE IF NOT EXISTS fhir_coverage${s} (
+          id SERIAL PRIMARY KEY,
+          fhir_resource_id VARCHAR(255) UNIQUE NOT NULL,
+          fhir_resource_type VARCHAR(50) NOT NULL DEFAULT 'Coverage',
+          patient_id VARCHAR(255) NOT NULL,
+          status VARCHAR(50),
+          payer_type_code VARCHAR(100),
+          payer_type_system VARCHAR(255),
+          payer_name VARCHAR(255),
+          plan_name VARCHAR(255),
+          period_start DATE,
+          period_end DATE,
+          json_content JSONB,
+          ingestion_batch_id VARCHAR(255),
+          imported_at TIMESTAMP DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS fhir_eob${s} (
+          id SERIAL PRIMARY KEY,
+          fhir_resource_id VARCHAR(255) UNIQUE NOT NULL,
+          fhir_resource_type VARCHAR(50) NOT NULL DEFAULT 'ExplanationOfBenefit',
+          patient_id VARCHAR(255) NOT NULL,
+          encounter_id VARCHAR(255),
+          claim_type VARCHAR(20),
+          status VARCHAR(50),
+          outcome VARCHAR(50),
+          service_start TIMESTAMP,
+          service_end TIMESTAMP,
+          payer_type_code VARCHAR(100),
+          billed_amount NUMERIC,
+          allowed_amount NUMERIC,
+          paid_amount NUMERIC,
+          patient_amount NUMERIC,
+          currency VARCHAR(10),
+          json_content JSONB,
+          ingestion_batch_id VARCHAR(255),
+          imported_at TIMESTAMP DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS ${ix}_coverage_patient_id ON fhir_coverage${s}(patient_id);
+        CREATE INDEX IF NOT EXISTS ${ix}_coverage_batch ON fhir_coverage${s}(ingestion_batch_id);
+        CREATE INDEX IF NOT EXISTS ${ix}_eob_patient_id ON fhir_eob${s}(patient_id);
+        CREATE INDEX IF NOT EXISTS ${ix}_eob_batch ON fhir_eob${s}(ingestion_batch_id);
+  `;
+};
+
 // Endpoint to initialize database schema (including cohorts table)
 app.post('/api/init-schema', async (req, res) => {
   try {
     
-    await pool.query(SCHEMA_SQL);
+    await pool.query(SCHEMA_SQL + insuranceTablesSql(''));
     res.json({ success: true, message: 'Database schema initialized successfully' });
   } catch (err) {
     console.error('Schema init error:', err);
@@ -707,6 +757,7 @@ app.post('/api/import-fhir', async (req, res) => {
       }
     }
     
+    await client.query(insuranceTablesSql(batchSuffix));
     await client.query(`CREATE TABLE IF NOT EXISTS fhir_organization_${batchSuffix} (
       id SERIAL PRIMARY KEY, fhir_resource_id VARCHAR(255) UNIQUE NOT NULL, name TEXT, city VARCHAR(255),
       state VARCHAR(50), zip VARCHAR(20), phone VARCHAR(50), json_content JSONB, ingestion_batch_id VARCHAR(255))`);
@@ -719,6 +770,8 @@ app.post('/api/import-fhir', async (req, res) => {
       procedures: 0,
       immunizations: 0,
       allergies: 0,
+      coverages: 0,
+      claims: 0,
       organizations: 0,
       skipped: 0
     };
@@ -737,7 +790,9 @@ app.post('/api/import-fhir', async (req, res) => {
       encounter:    { tbl: 'fhir_encounter',    ts: true,  cols: ['fhir_resource_id','fhir_resource_type','patient_id','encounter_type','start_date','end_date','json_content','ingestion_batch_id'], upd: ['patient_id','encounter_type','start_date','end_date','json_content','ingestion_batch_id'] },
       procedure:    { tbl: 'fhir_procedure',    ts: true,  cols: ['fhir_resource_id','fhir_resource_type','patient_id','code','performed_date','json_content','ingestion_batch_id'], upd: ['patient_id','code','performed_date','json_content','ingestion_batch_id'] },
       immunization: { tbl: 'fhir_immunization', ts: true,  cols: ['fhir_resource_id','fhir_resource_type','patient_id','vaccine_code','occurrence_date','json_content','ingestion_batch_id'], upd: ['patient_id','vaccine_code','occurrence_date','json_content','ingestion_batch_id'] },
-      allergy:      { tbl: 'fhir_allergy',      ts: true,  cols: ['fhir_resource_id','fhir_resource_type','patient_id','substance','reaction','severity','json_content','ingestion_batch_id'], upd: ['patient_id','substance','reaction','severity','json_content','ingestion_batch_id'] }
+      allergy:      { tbl: 'fhir_allergy',      ts: true,  cols: ['fhir_resource_id','fhir_resource_type','patient_id','substance','reaction','severity','json_content','ingestion_batch_id'], upd: ['patient_id','substance','reaction','severity','json_content','ingestion_batch_id'] },
+      coverage:     { tbl: 'fhir_coverage',     ts: true,  cols: ['fhir_resource_id','fhir_resource_type','patient_id','status','payer_type_code','payer_type_system','payer_name','plan_name','period_start','period_end','json_content','ingestion_batch_id'], upd: ['patient_id','status','payer_type_code','payer_type_system','payer_name','plan_name','period_start','period_end','json_content','ingestion_batch_id'] },
+      eob:          { tbl: 'fhir_eob',          ts: true,  cols: ['fhir_resource_id','fhir_resource_type','patient_id','encounter_id','claim_type','status','outcome','service_start','service_end','payer_type_code','billed_amount','allowed_amount','paid_amount','patient_amount','currency','json_content','ingestion_batch_id'], upd: ['patient_id','encounter_id','claim_type','status','outcome','service_start','service_end','payer_type_code','billed_amount','allowed_amount','paid_amount','patient_amount','currency','json_content','ingestion_batch_id'] }
     };
     const upsertSet = (d) => d.upd.map(c => `${c} = EXCLUDED.${c}`).join(', ') + (d.ts ? ', imported_at = NOW()' : '');
     // Single-row upsert (safe mode)
@@ -779,6 +834,7 @@ app.post('/api/import-fhir', async (req, res) => {
       if (safe) await client.query(insertSql(DEFS[key]), vals);
       else buf[key].push(vals);
     };
+    const billedByEob = claimsCovered(bundle.entry);
     for (const entry of bundle.entry) {
       const resource = entry.resource;
       if (!resource || !resource.resourceType) continue;
@@ -869,6 +925,23 @@ app.post('/api/import-fhir', async (req, res) => {
           importedCounts.allergies++;
           break;
         }
+        case 'Coverage': {
+          const c = coverageRow(resource, PAYER_SYSTEM);
+          if (!c) { importedCounts.skipped++; break; }
+          await emit('coverage', [resourceId, resourceType, c.patient_id, c.status, c.payer_type_code, c.payer_type_system, c.payer_name, c.plan_name, safeDate(c.period_start), safeDate(c.period_end), jsonContent, importBatchId]);
+          importedCounts.coverages++;
+          break;
+        }
+        case 'ExplanationOfBenefit':
+        case 'Claim': {
+          if (resourceType === 'Claim' && billedByEob.has(resourceId)) break;   // its ExplanationOfBenefit is stored instead
+          const c = claimRow(resource, PAYER_SYSTEM);
+          if (!c) { importedCounts.skipped++; break; }
+          const id = resourceType === 'Claim' ? `Claim/${resourceId}` : resourceId;
+          await emit('eob', [id, resourceType, c.patient_id, c.encounter_id, c.claim_type, c.status, c.outcome, safeTs(c.service_start), safeTs(c.service_end), c.payer_type_code, c.billed_amount, c.allowed_amount, c.paid_amount, c.patient_amount, c.currency, jsonContent, importBatchId]);
+          importedCounts.claims++;
+          break;
+        }
       }
       if (safe) await client.query('RELEASE SAVEPOINT res_sp');
       } catch (rowErr) {
@@ -893,6 +966,12 @@ app.post('/api/import-fhir', async (req, res) => {
       await client.query('ROLLBACK TO SAVEPOINT chunk_sp');
       await runAll(true);
     }
+    // A claim names its Coverage, not its payer type: copy the code over (also when the two arrived in different chunks).
+    await client.query(`UPDATE fhir_eob_${batchSuffix} e SET payer_type_code = c.payer_type_code FROM fhir_coverage_${batchSuffix} c
+      WHERE e.payer_type_code IS NULL AND c.payer_type_code IS NOT NULL AND c.patient_id = e.patient_id
+        AND c.fhir_resource_id = regexp_replace(COALESCE(
+          jsonb_path_query_first(e.json_content, '$.insurance[*] ? (@.focal == true).coverage.reference') #>> '{}',
+          e.json_content #>> '{insurance,0,coverage,reference}'), '^(urn:uuid:|.*Coverage/)', '')`);
     
     await client.query('COMMIT');
     console.log('Import transaction committed successfully');
@@ -901,7 +980,7 @@ app.post('/api/import-fhir', async (req, res) => {
       success: true,
       batchId: importBatchId,
       batchSuffix: batchSuffix,
-      tables: tableTypes.map(t => t.name.replace('fhir_', '')),
+      tables: tableTypes.map(t => t.name.replace('fhir_', '')).concat('coverage', 'eob'),
       imported: importedCounts,
       skippedSamples: skippedErrors,
       message: `Successfully imported FHIR data batch ${importBatchId} into batch-specific tables`
@@ -1114,7 +1193,7 @@ app.post('/api/cohorts/:id/deactivate', async (req, res) => {
 });
 
 // ---- Delete batch / batch group (drops the batch-specific tables) ----
-const BATCH_TABLE_TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization'];
+const BATCH_TABLE_TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization', 'coverage', 'eob'];
 
 async function dropBatchTables(client, suffix) {
   if (!suffix || !/^[a-zA-Z0-9_]+$/.test(suffix)) throw new Error('Invalid batch id');
@@ -1214,7 +1293,9 @@ app.get('/api/db-overview', async (req, res) => {
         { name: `fhir_procedure_${batchSuffix}`, label: 'Procedures' },
         { name: `fhir_immunization_${batchSuffix}`, label: 'Immunizations' },
         { name: `fhir_medication_${batchSuffix}`, label: 'Medications' },
-        { name: `fhir_allergy_${batchSuffix}`, label: 'Allergies' }
+        { name: `fhir_allergy_${batchSuffix}`, label: 'Allergies' },
+        { name: `fhir_coverage_${batchSuffix}`, label: 'Coverage' },
+        { name: `fhir_eob_${batchSuffix}`, label: 'Claims' }
       ];
       const overview = {};
       for (const { name, label } of tables) {
@@ -1242,7 +1323,9 @@ app.get('/api/db-overview', async (req, res) => {
             table_name LIKE 'fhir_procedure_%' OR
             table_name LIKE 'fhir_immunization_%' OR
             table_name LIKE 'fhir_medication_%' OR
-            table_name LIKE 'fhir_allergy_%'
+            table_name LIKE 'fhir_allergy_%' OR
+            table_name LIKE 'fhir_coverage_%' OR
+            table_name LIKE 'fhir_eob_%'
           )
           AND table_type = 'BASE TABLE'
       `;
@@ -1253,7 +1336,7 @@ app.get('/api/db-overview', async (req, res) => {
       // Extract unique batch suffixes
       const batchSuffixes = new Set();
       batchTables.forEach(row => {
-        const match = row.table_name.match(/fhir_(?:patient|encounter|observation|diagnosis|procedure|medication|allergy)_(.+)/);
+        const match = row.table_name.match(/fhir_(?:patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization|coverage|eob)_(.+)/);
         if (match) {
           batchSuffixes.add(match[1]);
         }
@@ -1268,12 +1351,14 @@ app.get('/api/db-overview', async (req, res) => {
         procedure: 'Procedures',
         immunization: 'Immunizations',
         medication: 'Medications',
-        allergy: 'Allergies'
+        allergy: 'Allergies',
+        coverage: 'Coverage',
+        eob: 'Claims'
       };
       
       // Build overview for each batch
       const batches = [];
-      const standardTables = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy'];
+      const standardTables = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'coverage', 'eob'];
       
       for (const suffix of batchSuffixes) {
         const batchOverview = {};
@@ -1421,7 +1506,7 @@ async function getActiveCohortPatientSource() {
 
   let parts = [];
   const criteria = (cohort.criteria_sql || '').trim();
-  const tableRefRegex = /\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization)\b(?!_)/g;
+  const tableRefRegex = /\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization|coverage|eob)\b(?!_)/g;
 
   if (suffixes.length > 0) {
     parts = suffixes.map(s => {
@@ -1455,7 +1540,7 @@ app.get('/api/demographics/population-details', async (req, res) => {
 
     const sfx = suffixes.length ? suffixes.map(x => `_${x}`) : [''];
     const inCohort = `patient_id IN (SELECT patient_id FROM ${source})`;
-    const types = { encounters: 'encounter', observations: 'observation', conditions: 'diagnosis', procedures: 'procedure', immunizations: 'immunization', medications: 'medication', allergies: 'allergy' };
+    const types = { encounters: 'encounter', observations: 'observation', conditions: 'diagnosis', procedures: 'procedure', immunizations: 'immunization', medications: 'medication', allergies: 'allergy', coverages: 'coverage', claims: 'eob' };
     const counts = {};
     for (const [label, t] of Object.entries(types)) {
       try {
@@ -1525,6 +1610,11 @@ app.get('/market-ui.js', (req, res) => res.type('application/javascript').sendFi
 async function initializeDatabaseSchema() {
   try {
     await pool.query(STARTUP_SQL);
+    // Batches imported before I1 get empty coverage / claim tables, so cohort criteria that name them work for every batch.
+    try {
+      await pool.query(insuranceTablesSql(''));
+      for (const sfx of await listBatchSuffixes()) if (/^[a-z0-9_]+$/.test(sfx)) await pool.query(insuranceTablesSql(sfx));
+    } catch (err) { console.error('Could not create the coverage / claim tables:', err.message); }
     // A cohort is bound to the Population / Batch it was made for (canonical key batch:<suffix> or group:<base>, see population.js).
     try { await pool.query('ALTER TABLE IF EXISTS cohorts ADD COLUMN IF NOT EXISTS population_scope VARCHAR(255)'); }
     catch (err) { console.error('Could not add cohorts.population_scope (cohorts will not remember their population):', err.message); }

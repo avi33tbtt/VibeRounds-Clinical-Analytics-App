@@ -10,7 +10,7 @@ const { Client } = require('pg');
 
 const DB = process.env.TEST_DATABASE_URL;
 const skip = DB ? false : 'TEST_DATABASE_URL not set (database checks skipped)';
-const PW = 'test-import-password', BATCH = 'specroute', TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization'];
+const PW = 'test-import-password', BATCH = 'specroute', TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization', 'coverage', 'eob'];
 const LOINC = 'http://loinc.org', SNOMED = 'http://snomed.info/sct';
 const cc = (s, c) => ({ coding: [{ system: s, code: c }] });
 const res = [];

@@ -1,0 +1,400 @@
+{
+ "resourceType": "Bundle",
+ "type": "collection",
+ "entry": [
+  {
+   "resource": {
+    "resourceType": "Patient",
+    "id": "ins-p1",
+    "gender": "female",
+    "birthDate": "1950-01-01"
+   }
+  },
+  {
+   "resource": {
+    "resourceType": "Patient",
+    "id": "ins-p2",
+    "gender": "female",
+    "birthDate": "1950-01-01"
+   }
+  },
+  {
+   "resource": {
+    "resourceType": "Coverage",
+    "id": "ins-cov1",
+    "status": "active",
+    "type": {
+     "coding": [
+      {
+       "system": "urn:vibe-rounds:payer-type",
+       "code": "medicare"
+      }
+     ]
+    },
+    "beneficiary": {
+     "reference": "Patient/ins-p1"
+    },
+    "payor": [
+     {
+      "display": "Demo medicare"
+     }
+    ],
+    "class": [
+     {
+      "type": {
+       "coding": [
+        {
+         "code": "plan"
+        }
+       ]
+      },
+      "value": "A1",
+      "name": "Demo plan"
+     }
+    ],
+    "period": {
+     "start": "2024-01-01",
+     "end": "2026-12-31"
+    }
+   }
+  },
+  {
+   "resource": {
+    "resourceType": "Coverage",
+    "id": "ins-cov2",
+    "status": "active",
+    "type": {
+     "coding": [
+      {
+       "system": "urn:vibe-rounds:payer-type",
+       "code": "commercial"
+      }
+     ]
+    },
+    "beneficiary": {
+     "reference": "Patient/ins-p2"
+    },
+    "payor": [
+     {
+      "display": "Demo commercial"
+     }
+    ],
+    "class": [
+     {
+      "type": {
+       "coding": [
+        {
+         "code": "plan"
+        }
+       ]
+      },
+      "value": "A1",
+      "name": "Demo plan"
+     }
+    ],
+    "period": {
+     "start": "2024-01-01",
+     "end": "2026-12-31"
+    }
+   }
+  },
+  {
+   "resource": {
+    "resourceType": "ExplanationOfBenefit",
+    "id": "ins-eob1",
+    "status": "active",
+    "outcome": "complete",
+    "type": {
+     "coding": [
+      {
+       "code": "institutional"
+      }
+     ]
+    },
+    "patient": {
+     "reference": "Patient/ins-p1"
+    },
+    "billablePeriod": {
+     "start": "2025-03-01",
+     "end": "2025-03-02"
+    },
+    "insurance": [
+     {
+      "focal": true,
+      "coverage": {
+       "reference": "Coverage/ins-cov1"
+      }
+     }
+    ],
+    "item": [
+     {
+      "sequence": 1,
+      "encounter": [
+       {
+        "reference": "Encounter/ins-enc1"
+       }
+      ]
+     }
+    ],
+    "total": [
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "submitted"
+        }
+       ]
+      },
+      "amount": {
+       "value": 1000,
+       "currency": "USD"
+      }
+     },
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "eligible"
+        }
+       ]
+      },
+      "amount": {
+       "value": 800,
+       "currency": "USD"
+      }
+     },
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "benefit"
+        }
+       ]
+      },
+      "amount": {
+       "value": 650,
+       "currency": "USD"
+      }
+     },
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "copay"
+        }
+       ]
+      },
+      "amount": {
+       "value": 50,
+       "currency": "USD"
+      }
+     },
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "deductible"
+        }
+       ]
+      },
+      "amount": {
+       "value": 100,
+       "currency": "USD"
+      }
+     }
+    ],
+    "payment": {
+     "amount": {
+      "value": 650,
+      "currency": "USD"
+     }
+    }
+   }
+  },
+  {
+   "resource": {
+    "resourceType": "ExplanationOfBenefit",
+    "id": "ins-eob2",
+    "status": "active",
+    "outcome": "complete",
+    "type": {
+     "coding": [
+      {
+       "code": "pharmacy"
+      }
+     ]
+    },
+    "patient": {
+     "reference": "Patient/ins-p1"
+    },
+    "billablePeriod": {
+     "start": "2025-03-01",
+     "end": "2025-03-02"
+    },
+    "insurance": [
+     {
+      "focal": true,
+      "coverage": {
+       "reference": "Coverage/ins-cov1"
+      }
+     }
+    ],
+    "item": [
+     {
+      "sequence": 1,
+      "encounter": [
+       {
+        "reference": "Encounter/ins-enc2"
+       }
+      ]
+     }
+    ],
+    "total": [
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "submitted"
+        }
+       ]
+      },
+      "amount": {
+       "value": 40,
+       "currency": "USD"
+      }
+     },
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "benefit"
+        }
+       ]
+      },
+      "amount": {
+       "value": 30,
+       "currency": "USD"
+      }
+     },
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "coinsurance"
+        }
+       ]
+      },
+      "amount": {
+       "value": 10,
+       "currency": "USD"
+      }
+     }
+    ],
+    "payment": {
+     "amount": {
+      "value": 30,
+      "currency": "USD"
+     }
+    }
+   }
+  },
+  {
+   "resource": {
+    "resourceType": "ExplanationOfBenefit",
+    "id": "ins-eob3",
+    "status": "active",
+    "outcome": "complete",
+    "type": {
+     "coding": [
+      {
+       "code": "professional"
+      }
+     ]
+    },
+    "patient": {
+     "reference": "Patient/ins-p2"
+    },
+    "billablePeriod": {
+     "start": "2025-03-01",
+     "end": "2025-03-02"
+    },
+    "insurance": [
+     {
+      "focal": true,
+      "coverage": {
+       "reference": "Coverage/ins-cov2"
+      }
+     }
+    ],
+    "item": [
+     {
+      "sequence": 1,
+      "encounter": [
+       {
+        "reference": "Encounter/ins-enc3"
+       }
+      ]
+     }
+    ],
+    "total": [
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "submitted"
+        }
+       ]
+      },
+      "amount": {
+       "value": 200,
+       "currency": "USD"
+      }
+     },
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "eligible"
+        }
+       ]
+      },
+      "amount": {
+       "value": 0,
+       "currency": "USD"
+      }
+     },
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "benefit"
+        }
+       ]
+      },
+      "amount": {
+       "value": 0,
+       "currency": "USD"
+      }
+     }
+    ],
+    "payment": {
+     "amount": {
+      "value": 0,
+      "currency": "USD"
+     }
+    },
+    "adjudication": [
+     {
+      "category": {
+       "coding": [
+        {
+         "code": "denialreason"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

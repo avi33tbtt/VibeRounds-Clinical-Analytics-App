@@ -3150,7 +3150,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
       }
     }
     const criteria = require('./security').sqlGuard.assertCriteria((cohort && cohort.criteria_sql) || '');   // 400 if the stored criteria are not a plain read-only expression
-    const refRegex = /\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization)\b(?!_)/g;
+    const refRegex = /\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization|coverage|eob)\b(?!_)/g;
     const un = (type, cols, emptyCols) => {
       const parts = suffixes.filter(s => names.has(tbl(type, s))).map(s => `SELECT ${cols} FROM ${tbl(type, s)}`);
       return parts.length ? parts.join(' UNION ALL ') : `SELECT ${emptyCols} WHERE false`;

@@ -115,6 +115,16 @@ const REACTIONS = {
   nausea:      { code: '422587007', display: 'Nausea' }
 };
 
+// ---- Payer types (insurance, Patterns tracker I1). DEMO values for a US-like scheme: flagged for owner review ----
+const PAYER_SYSTEM = 'urn:vibe-rounds:payer-type';
+const PAYER_TYPES = {
+  medicare:     { display: 'Medicare' },
+  medicaid:     { display: 'Medicaid' },
+  commercial:   { display: 'Commercial insurance' },
+  self_pay:     { display: 'Self-pay (uninsured)' },
+  other_public: { display: 'Other public programme' }
+};
+
 // ---- Immunizations (CVX). Representative demo codes: verify against the CDC CVX table before real use ----
 // `snomedDraft`: SNOMED CT vaccine codes the EMR feed may use. DRAFT PLACEHOLDERS, typed from memory, NOT checked against a SNOMED CT release
 // (programme row S3.06b3, owner 2026-12-10; real codes come with S10). Coverage counts them with the CVX code; they are never shown as verified.
@@ -298,7 +308,7 @@ function expand(key, opts) {
 return { has, neighbors, path, expand };
 })();
 
-module.exports = { SYSTEMS, CONDITIONS, MEDICATIONS, LABS, PROCEDURES, ALLERGENS, IMMUNIZATIONS, REACTIONS, TREATMENT_MAP, RISKY_PAIRS, CONTROL_MEASURES, SCREENINGS, CONCEPT_KIND, RELATIONS, graph };
+module.exports = { PAYER_SYSTEM, PAYER_TYPES, SYSTEMS, CONDITIONS, MEDICATIONS, LABS, PROCEDURES, ALLERGENS, IMMUNIZATIONS, REACTIONS, TREATMENT_MAP, RISKY_PAIRS, CONTROL_MEASURES, SCREENINGS, CONCEPT_KIND, RELATIONS, graph };
 
 // ---------------------------------------------------------------- self-test (graph)
 module.exports.selftest = () => {
@@ -551,7 +561,7 @@ const STATUS = {
   al: { path: `json_content->'clinicalStatus'->'coding'->0->>'code'`, active: ['active', 'recurrence', 'relapse'], noun: 'active' },
   rx: { path: `json_content->>'status'`, active: ['active'], noun: 'active' }
 };
-const TABLE_REF = /\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization)\b(?!_)/g;
+const TABLE_REF = /\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization|coverage|eob)\b(?!_)/g;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Pure helpers (covered by the self-test)
