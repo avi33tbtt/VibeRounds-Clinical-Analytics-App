@@ -95,6 +95,22 @@ function enrichHint(parts, labels) {
   return { domains, uncoded, recovered, text };
 }
 
+// P5b: row counts that decide whether a block has data in the cohort (P4a). `withSql` is the scope's WITH clause (views p, en, cv, cl ...).
+// Inpatient detail = a discharge disposition on a stay, or an ICU child encounter (the same tests as pathways.js and the trajectory analytic).
+const FACT_SQL = {
+  coverage: 'SELECT count(*)::int AS n FROM cv',
+  claims: 'SELECT count(*)::int AS n FROM cl',
+  inpatient: "SELECT count(*)::int AS n FROM en WHERE (en.cls = 'IMP' AND en.j->'hospitalization'->'dischargeDisposition' IS NOT NULL) OR (en.cls = 'ACUTE' AND en.j->'type'->0->>'text' = 'Intensive care unit stay')"
+};
+async function countFacts(pool, withSql) {
+  const facts = { coverage: 0, claims: 0, inpatient: 0 };
+  if (!withSql) return facts;
+  for (const k of Object.keys(FACT_SQL)) {
+    try { facts[k] = Number(((await pool.query(`${withSql} ${FACT_SQL[k]}`)).rows[0] || {}).n) || 0; } catch (e) { facts[k] = 0; }
+  }
+  return facts;
+}
+
 function register(app, pool, engine, { fail }) {
   // GET /api/pbuilder/mode?mode=v3&enrich=dx,rx -> the mode as the builder will run it and, for V3 / V5, how many uncoded records enrichment recovers
   // in the active cohort (reuses engine.enrichmentCoverage; no new enrichment logic). V1 / V2 / V4: no enrichment, no hint.
@@ -115,6 +131,20 @@ function register(app, pool, engine, { fail }) {
     } catch (err) {
       if (err && (err.status === 400 || err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message });
       fail(res, 'Pattern Builder mode', err);
+    }
+  });
+
+  // GET /api/pbuilder/blocks -> the block catalog (pattern-blocks.js) grouped for the palette, with availability counted in the active cohort (P5b).
+  // Coverage, claims and inpatient detail are counted from the scoped views (cv, cl, en); a count that fails is treated as none, never as "yes".
+  app.get('/api/pbuilder/blocks', async (req, res) => {
+    try {
+      const scope = await engine.resolveScope({});
+      const facts = await countFacts(pool, scope && scope.with);
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, facts, ...require('./pattern-blocks').describeCatalog(facts) });
+    } catch (err) {
+      if (err && (err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message });
+      fail(res, 'Pattern Builder blocks', err);
     }
   });
 
@@ -189,6 +219,7 @@ module.exports.dictionaryRows = dictionaryRows;
 module.exports.modeArgs = modeArgs;
 module.exports.resolveForMode = resolveForMode;
 module.exports.enrichHint = enrichHint;
+module.exports.countFacts = countFacts;
 
 module.exports.selftest = async () => {
   const assert = require('assert');
@@ -240,6 +271,19 @@ module.exports.selftest = async () => {
   r = await call(); assert.strictEqual(r.status, 409); assert.ok(/not bound/.test(r.body.error));
   mk({ resolveScope: async () => { throw new Error('boom'); } }, []);
   r = await call(); assert.strictEqual(r.status, 500);
+  // P5b: the blocks route counts availability in the cohort; a failing count is "none"
+  {
+    const seen = [];
+    const pq = { query: async sql => { seen.push(sql); if (/FROM cl$/.test(sql)) throw new Error('no cl view'); return { rows: [{ n: /FROM cv$/.test(sql) ? 4 : 0 }] }; } };
+    Object.keys(routes).forEach(k => delete routes[k]);
+    register(app, pq, { resolveScope: async () => ({ with: 'WITH p AS (SELECT 1)' }) }, { fail: (res, w, e) => res.status(500).json({ error: e.message }) });
+    let out; await routes['/api/pbuilder/blocks']({}, { set() {}, status() { return this; }, json(b) { out = b; return this; } });
+    assert.deepStrictEqual(out.facts, { coverage: 4, claims: 0, inpatient: 0 });
+    const flat = out.groups.flatMap(g => g.blocks), av = id => flat.find(b => b.id === id).available;
+    assert.ok(av('condition') && av('payer') && !av('claim_amount') && !av('icu'), 'needs data comes from the counted facts');
+    assert.ok(seen.every(q => q.startsWith('WITH p AS (SELECT 1) SELECT')), 'counts run against the scoped views');
+    assert.deepStrictEqual(await countFacts(pq, null), { coverage: 0, claims: 0, inpatient: 0 });
+  }
   // P2: build arguments
   assert.deepStrictEqual(buildArgs('batch:demo_1'), { canBuild: true, build: { batchId: 'demo_1' }, blockedReason: null });
   assert.deepStrictEqual(buildArgs('group:demo'), { canBuild: true, build: { batchGroup: 'demo' }, blockedReason: null });

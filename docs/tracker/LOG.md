@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 P5b DONE. Patterns tab block palette (pattern-block-ui.js, GET /api/pbuilder/blocks): grouped blocks, "needs data" counted in the cohort, coded blocks mount VRCodePicker with their systems/defaults, "Build dictionary first". Fixed picker for real status shape. Not: real browser run.
+
 - 2026-12-13 P5a STAGE 2 DONE. Build Code Query modal now mounts VRCodePicker per rule (host system, initial state, dict/online/ready hooks). Same 3-rule query: identical SQL and count before/after in Chromium on Postgres 16 (code-picker-modal.check.sh). Match/status are dropdowns now.
 
 - 2026-12-13 U7 DONE. polypharmacy: one own pair (drug A, drug B; from the data or typed RxNorm), V2-V5, pair_check and pair sections; custom pair from the seed risky pair matches the built-in row on PGlite (ever and within 90 days); small counts hidden. Phase U complete. Not: browser form, real Postgres.

@@ -2,6 +2,7 @@
 // One coded block: system toggles, search box (200 ms debounce), result list, chips, match type, status, lab value filter, expansion preview.
 // Talks to the same routes as the "Build Code Query" modal: GET /api/snomed/status, GET /api/snomed/search, POST /api/snomed/expand.
 // Builds the page with text nodes only, never from HTML strings. The "Build Code Query" modal in index.html mounts one picker per rule (stage 2).
+// P5b: opts.systems (code system keys this block may search, e.g. ['snomed','icd10']; cvx is shown as 'other') and opts.defaultOn (ticked when the person has no saved choice).
 // Optional hooks for a host that owns the code system choice (the modal): hostSystem (no toggle row; the host calls setSystem), initial { sys, mode, status, concepts, value },
 // useDict(sys) and online() (host decides whether dictionary / online suggestions are asked for), ready() (false holds the match count back, e.g. while the dictionary is refreshed).
 (function (root) {
@@ -38,13 +39,15 @@
       return j;
     };
     const dom = () => (S.status && S.status.domains && S.status.domains[S.domain]) || null;
-    const domSystems = () => (dom() && dom().systems) || [];
+    // /api/snomed/status gives systems as objects ({ sys, label, inData, ... }); a plain string list is accepted too
+    const domSystems = () => ((dom() && dom().systems) || []).map(x => (x && typeof x === 'object' ? x.sys : x)).filter(Boolean);
+    const allowed = u => !Array.isArray(opts.systems) || opts.systems.map(uiSys).includes(u);
     const sysLabel = k => (S.status && S.status.systems && S.status.systems[k]) || k;
     const hierOK = u => !!u && !!S.status && (S.status.hierarchySystems || []).includes(u);
     const loadSaved = () => { try { const v = JSON.parse(root.localStorage.getItem(opts.storageKey || 'vr.sq.codeSystems') || 'null'); return Array.isArray(v) ? v : null; } catch (x) { return null; } };
     const save = () => { if (opts.storageKey) { try { root.localStorage.setItem(opts.storageKey, JSON.stringify([...S.sysOn])); } catch (x) { /* storage may be blocked */ } } };
     // systems this block can search: ticked, and present in the domain's dictionary
-    const avail = () => { const have = new Set(domSystems().map(uiSys)); return SYS_UI.filter(u => S.sysOn.has(u[0]) && (have.size === 0 || have.has(u[0]))); };
+    const avail = () => { const have = new Set(domSystems().map(uiSys)); return SYS_UI.filter(u => allowed(u[0]) && S.sysOn.has(u[0]) && (have.size === 0 || have.has(u[0]))); };
     const ensureSys = () => { if (opts.hostSystem) { if (!hierOK(S.sys)) S.mode = 'exact'; return; } const a = avail(); if (!a.some(x => x[0] === S.sys)) { S.sys = a.length ? a[0][0] : ''; S.concepts = []; S.hits = null; S.exp = null; } if (!hierOK(S.sys)) S.mode = 'exact'; };
     const state = () => ({ domain: S.domain, sys: S.sys, mode: S.mode, status: STATUS_DOMAINS.includes(S.domain) ? S.stat : 'any', concepts: S.concepts.map(c => ({ code: c.code, display: c.display, sys: c.sys })),
       value: S.domain === 'ob' ? Object.assign({}, S.value) : null, expansion: S.exp });
@@ -62,7 +65,7 @@
       sysRow.textContent = '';
       if (opts.hostSystem) { sysRow.hidden = true; return; }
       const have = new Set(domSystems().map(uiSys));
-      SYS_UI.filter(u => !have.size || have.has(u[0])).forEach(u => {
+      SYS_UI.filter(u => allowed(u[0]) && (!have.size || have.has(u[0]))).forEach(u => {
         const l = e('label', 'vrcp-check'), c = e('input'); c.type = 'checkbox'; c.value = u[0]; c.checked = S.sysOn.has(u[0]);
         c.addEventListener('change', () => { if (c.checked) S.sysOn.add(u[0]); else S.sysOn.delete(u[0]); save(); ensureSys(); S.q = ''; input.value = ''; paint(); changed(); });
         l.append(c, doc.createTextNode(' ' + u[1])); sysRow.appendChild(l);
@@ -194,7 +197,8 @@
 
     function setStatus(st) {
       S.status = st;
-      const saved = loadSaved(); S.sysOn = new Set(saved && saved.length ? saved : DEFAULT_ON);
+      const saved = (loadSaved() || []).filter(allowed), dflt = (Array.isArray(opts.defaultOn) ? opts.defaultOn : DEFAULT_ON).map(uiSys).filter(allowed);
+      S.sysOn = new Set(saved.length ? saved : dflt.length ? dflt : SYS_UI.map(u => u[0]).filter(allowed));
       if (!dom()) S.note = 'This code type has no dictionary yet. Build the dictionary first.';
       ensureSys(); paint();
       if (S.concepts.length) refreshExp();

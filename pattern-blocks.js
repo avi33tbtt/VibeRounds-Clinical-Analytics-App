@@ -32,18 +32,18 @@ const payerOpt = { name: 'payer_types', label: 'Payer types', type: 'select', op
 const amountKind = { name: 'amount_kind', label: 'Amount', type: 'select', options: ['billed', 'allowed', 'paid', 'patient'], default: 'paid' };
 
 const BLOCKS = [
-  { id: 'condition', label: 'Condition', group: 'Disease', fhir: 'Condition', view: 'dx', systems: ['snomed', 'icd10'], hierarchy: true, modes: CODED_MODES, needs: 'data',
+  { id: 'condition', label: 'Condition', group: 'Disease', fhir: 'Condition', view: 'dx', systems: ['snomed', 'icd10'], hierarchy: true, modes: CODED_MODES, needs: 'data', defaultSystems: ['snomed', 'icd10'],
     params: [P.codes, P.match, { name: 'active_only', label: 'Active only', type: 'boolean' }, P.window] },
-  { id: 'lab', label: 'Lab result', group: 'Labs', fhir: 'Observation', view: 'ob', systems: ['loinc'], hierarchy: false, modes: CODED_MODES, needs: 'data',
+  { id: 'lab', label: 'Lab result', group: 'Labs', fhir: 'Observation', view: 'ob', systems: ['loinc'], hierarchy: false, modes: CODED_MODES, needs: 'data', defaultSystems: ['loinc'],
     params: [P.codes, OP('value_op', 'Value is'), P.num('value', 'Value', -1e9, 1e9), { name: 'unit', label: 'Unit (required with a value)', type: 'text', maxLength: 40 },
       { name: 'pick', label: 'Which result', type: 'select', options: ['any', 'first', 'last', 'mean'], default: 'any', modes: DATED }, { name: 'abnormal', label: 'Abnormal flag only', type: 'boolean' }, P.window] },
-  { id: 'medication', label: 'Medication', group: 'Drugs', fhir: 'MedicationRequest', view: 'rx', systems: ['rxnorm'], hierarchy: false, modes: CODED_MODES, needs: 'data',
+  { id: 'medication', label: 'Medication', group: 'Drugs', fhir: 'MedicationRequest', view: 'rx', systems: ['rxnorm'], hierarchy: false, modes: CODED_MODES, needs: 'data', defaultSystems: ['rxnorm'],
     params: [P.codes, P.match, { name: 'active_only', label: 'Active only', type: 'boolean' }, P.window] },
-  { id: 'procedure', label: 'Procedure', group: 'Procedures', fhir: 'Procedure', view: 'pr', systems: ['snomed'], hierarchy: true, modes: CODED_MODES, needs: 'data',
+  { id: 'procedure', label: 'Procedure', group: 'Procedures', fhir: 'Procedure', view: 'pr', systems: ['snomed'], hierarchy: true, modes: CODED_MODES, needs: 'data', defaultSystems: ['snomed'],
     params: [P.codes, P.match, P.window] },
-  { id: 'allergy', label: 'Allergy', group: 'Safety', fhir: 'AllergyIntolerance', view: 'al', systems: ['rxnorm', 'snomed'], hierarchy: true, modes: CODED_MODES, needs: 'data',
+  { id: 'allergy', label: 'Allergy', group: 'Safety', fhir: 'AllergyIntolerance', view: 'al', systems: ['rxnorm', 'snomed'], hierarchy: true, modes: CODED_MODES, needs: 'data', defaultSystems: ['snomed'],
     params: [P.codes, P.match, { name: 'active_only', label: 'Active only', type: 'boolean' }] },
-  { id: 'immunization', label: 'Immunization', group: 'Prevention', fhir: 'Immunization', view: 'im', systems: ['cvx'], hierarchy: false, modes: CODED_MODES, needs: 'data',
+  { id: 'immunization', label: 'Immunization', group: 'Prevention', fhir: 'Immunization', view: 'im', systems: ['cvx'], hierarchy: false, modes: CODED_MODES, needs: 'data', defaultSystems: ['cvx'],
     params: [P.codes, P.window] },
   { id: 'demographic', label: 'Age, sex', group: 'Demographic', fhir: 'Patient', view: 'p', systems: [], hierarchy: false, modes: MODES, needs: 'data',
     params: [OP('age_op', 'Age is'), P.num('age', 'Age (years)', 0, 120), { name: 'sex', label: 'Sex', type: 'select', options: ['female', 'male', 'other', 'unknown'] }] },
@@ -88,6 +88,8 @@ function validateCatalog(blocks = BLOCKS) {
     if (!b.fhir) err.push(`${at}: no FHIR element`);
     if (!VIEWS.includes(b.view)) err.push(`${at}: view "${b.view}" is not in the allowed list`);
     for (const s of b.systems || []) if (!SYSTEMS.includes(s)) err.push(`${at}: unknown system "${s}"`);
+    if (b.defaultSystems !== undefined && (!Array.isArray(b.defaultSystems) || !b.defaultSystems.length || b.defaultSystems.some(s => !(b.systems || []).includes(s)))) err.push(`${at}: defaultSystems must be a non-empty subset of systems`);
+    if ((b.systems || []).length && !b.defaultSystems) err.push(`${at}: a coded block needs defaultSystems`);
     if (b.hierarchy && !(b.systems || []).some(s => HIERARCHY_SYSTEMS.includes(s))) err.push(`${at}: hierarchy yes needs a SNOMED system`);
     if (!Array.isArray(b.modes) || !b.modes.length || b.modes.some(m => !MODES.includes(m))) err.push(`${at}: modes must be a non-empty list of v1..v5`);
     if (!NEEDS[b.needs]) err.push(`${at}: unknown needs "${b.needs}"`);
@@ -134,12 +136,17 @@ module.exports.selftest = () => {
     assert(getBlock(id), 'missing block ' + id);
   // hierarchy only where SNOMED is a system; readmission defaults to 30 days
   assert.deepStrictEqual(BLOCKS.filter(b => b.hierarchy).map(b => b.id), ['condition', 'procedure', 'allergy']);
+  // P5b: each coded block opens with its domain's default systems
+  assert.deepStrictEqual(Object.fromEntries(BLOCKS.filter(b => b.defaultSystems).map(b => [b.id, b.defaultSystems])),
+    { condition: ['snomed', 'icd10'], lab: ['loinc'], medication: ['rxnorm'], procedure: ['snomed'], allergy: ['snomed'], immunization: ['cvx'] });
   assert.strictEqual(getBlock('readmission').params.find(p => p.name === 'days').default, 30);
   // the validator catches broken blocks
   const bad = (patch, re) => { const e = validateCatalog([Object.assign({}, getBlock('condition'), patch)]); assert(e.some(x => re.test(x)), JSON.stringify(patch) + ' -> ' + e.join(' | ')); };
   bad({ view: 'zz' }, /view/);
   bad({ group: 'Nope' }, /group/);
   bad({ systems: ['x'] }, /system/);
+  bad({ defaultSystems: ['loinc'] }, /defaultSystems/);
+  bad({ defaultSystems: undefined }, /needs defaultSystems/);
   bad({ modes: ['v9'] }, /modes/);
   bad({ needs: 'magic' }, /needs/);
   bad({ systems: ['loinc'], hierarchy: true }, /SNOMED/);

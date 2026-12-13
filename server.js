@@ -1604,6 +1604,7 @@ app.get(['/', '/index.html'], (req, res) => res.sendFile(path.join(__dirname, 'i
 app.get('/about', (req, res) => res.sendFile(path.join(__dirname, 'about.html')));
 app.get('/cohort-specs-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'cohort-specs-ui.js')));
 app.get('/pattern-builder-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'pattern-builder-ui.js')));
+app.get('/pattern-block-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'pattern-block-ui.js')));
 app.get('/case-file-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'case-file-ui.js')));
 app.get('/code-picker-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'code-picker-ui.js')));
 app.get('/market-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'market-ui.js')));

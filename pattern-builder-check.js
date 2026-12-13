@@ -117,5 +117,62 @@ const assert = require('assert');
   rr = await run({ sql: oneCond, mode: 'v4', batchId: 'a' }); assert.strictEqual(cnt(rr), 1, 'V4 is unchanged');
   rr = await run({ sql: "SELECT code_source, count(*)::int AS n FROM dx GROUP BY 1 ORDER BY 1", mode: 'v3', batchId: 'a' }); assert.strictEqual(rr.code, 200, JSON.stringify(rr.o));
   assert.deepStrictEqual(rr.o.sections[0].rows.map(x => [x.code_source, x.n]), [['enriched', 2], ['source', 1], [null, 1]]);
+  // ---- P5b: what the block picker shows (search route) equals the dictionary and the data, per code system ----
+  {
+    const db3 = new PGlite();
+    const q3 = async (sql, p) => { if (p && p.length) return db3.query(sql, p); const r = await db3.exec(sql); const l = r[r.length - 1] || { rows: [] }; return { rows: l.rows || [], rowCount: (l.rows || []).length }; };
+    const pool3 = { query: q3, connect: async () => ({ query: q3, release() {} }) };
+    const SN = 'http://snomed.info/sct', IC = 'http://hl7.org/fhir/sid/icd-10', LO = 'http://loinc.org', RX = 'http://www.nlm.nih.gov/research/umls/rxnorm';
+    const rxj = (c, d) => JSON.stringify({ medicationCodeableConcept: { coding: [{ system: RX, code: c, display: d }], text: d } });
+    await db3.exec(`
+      CREATE TABLE fhir_patient_c (patient_id text, gender text, birth_date date, json_content jsonb);
+      CREATE TABLE fhir_diagnosis_c (patient_id text, code text, code_system text, onset_date date, json_content jsonb);
+      CREATE TABLE fhir_observation_c (patient_id text, code text, code_system text, value numeric, unit text, effective_date date, json_content jsonb);
+      CREATE TABLE fhir_medication_c (patient_id text, medication_code text, json_content jsonb);
+      INSERT INTO fhir_patient_c (patient_id) VALUES ('p1'), ('p2'), ('p3'), ('p4');
+      INSERT INTO fhir_diagnosis_c VALUES
+        ('p1', '44054006', '${SN}', '2020-01-01', '{"code":{"text":"Type 2 diabetes mellitus","coding":[{"system":"${SN}","code":"44054006","display":"Type 2 diabetes mellitus"}]}}'),
+        ('p2', '44054006', '${SN}', '2020-02-01', '{"code":{"text":"Type 2 diabetes mellitus","coding":[{"system":"${SN}","code":"44054006","display":"Type 2 diabetes mellitus"}]}}'),
+        ('p2', '44054006', '${SN}', '2021-02-01', '{"code":{"text":"Type 2 diabetes mellitus","coding":[{"system":"${SN}","code":"44054006","display":"Type 2 diabetes mellitus"}]}}'),
+        ('p3', 'E11', '${IC}', '2021-01-01', '{"code":{"text":"Type 2 diabetes mellitus","coding":[{"system":"${IC}","code":"E11","display":"Type 2 diabetes mellitus"}]}}'),
+        ('p4', 'E11', '${IC}', '2021-01-01', '{"code":{"text":"Type 2 diabetes mellitus","coding":[{"system":"${IC}","code":"E11","display":"Type 2 diabetes mellitus"}]}}');
+      INSERT INTO fhir_observation_c VALUES
+        ('p1', '4548-4', '${LO}', 8.1, '%', '2021-01-01', '{"code":{"text":"Hemoglobin A1c","coding":[{"system":"${LO}","code":"4548-4","display":"Hemoglobin A1c"}]}}'),
+        ('p1', '4548-4', '${LO}', 7.0, '%', '2022-01-01', '{"code":{"text":"Hemoglobin A1c","coding":[{"system":"${LO}","code":"4548-4","display":"Hemoglobin A1c"}]}}'),
+        ('p2', '4548-4', '${LO}', 9.0, '%', '2021-01-01', '{"code":{"text":"Hemoglobin A1c","coding":[{"system":"${LO}","code":"4548-4","display":"Hemoglobin A1c"}]}}'),
+        ('p3', '4548-4', '${LO}', 64, 'mmol/mol', '2021-01-01', '{"code":{"text":"Hemoglobin A1c","coding":[{"system":"${LO}","code":"4548-4","display":"Hemoglobin A1c"}]}}');
+      INSERT INTO fhir_medication_c VALUES ('p1', '860975', '${rxj('860975', 'Metformin 500 MG')}'), ('p3', '860975', '${rxj('860975', 'Metformin 500 MG')}'), ('p3', '860975', '${rxj('860975', 'Metformin 500 MG')}');`);
+    const H3 = {}; const app3 = { get: (p, h) => { H3['GET ' + p] = h; }, post: (p, h) => { H3['POST ' + p] = h; }, delete: (p, h) => { H3['DELETE ' + p] = h; } };
+    require('./knowledge').snomedQuery(app3, pool3, { sanitizeBatchId: x => x });
+    const c3 = async (key, body, query) => { let o; await H3[key]({ body, query: query || {} }, { status() { return this; }, json(b) { o = b; return this; } }); return o; };
+    await c3('GET /api/snomed/status');   // makes the dictionary tables
+    const b3 = await c3('POST /api/snomed/dictionary/build', { domains: ['dx', 'ob', 'rx'], batchId: 'c' }); assert.ok(b3.success, JSON.stringify(b3));
+    // truth from the data itself: distinct patients per (domain, system, code)
+    const truth = {
+      dx: (await db3.query(`SELECT code_system AS s, code, count(DISTINCT patient_id)::int AS n FROM fhir_diagnosis_c GROUP BY 1, 2`)).rows,
+      ob: (await db3.query(`SELECT code_system AS s, code, count(DISTINCT patient_id)::int AS n FROM fhir_observation_c GROUP BY 1, 2`)).rows,
+      rx: (await db3.query(`SELECT medication_code AS code, count(DISTINCT patient_id)::int AS n FROM fhir_medication_c GROUP BY 1`)).rows
+    };
+    const find = (rows, sysUrl, code) => rows.find(r => r.code === code && (sysUrl === null || r.s === sysUrl));
+    const cases = [['dx', 'snomed', '44054006', SN], ['dx', 'icd10', 'E11', IC], ['ob', 'loinc', '4548-4', LO], ['rx', 'rxnorm', '860975', null]];
+    for (const [dom, sys, code, url] of cases) {
+      const want = find(truth[dom], url, code).n;
+      const dict = (await db3.query(`SELECT patients FROM snomed_dictionary WHERE domain = $1 AND sys = $2 AND code = $3`, [dom, sys, code])).rows[0];
+      assert.ok(dict, dom + ' ' + sys + ' ' + code + ' is in the dictionary');
+      const hits = (await c3('GET /api/snomed/search', null, { domain: dom, q: code, system: sys, batchId: 'c' })).concepts;
+      const hit = hits.find(h => h.code === code);
+      assert.ok(hit && hit.sys === sys, dom + ' search finds ' + code + ' under ' + sys);
+      assert.strictEqual(dict.patients, want, dom + ' dictionary patients equal the data');
+      assert.strictEqual(hit.patients, want, dom + ' picker patients (search route) equal the data and the dictionary');
+      assert.ok(hits.every(h => h.sys === sys), 'a search restricted to ' + sys + ' shows no other system');
+    }
+    // SNOMED CT and ICD-10 for the same condition stay apart: 2 patients under SNOMED, 2 under ICD-10, never 4 under one
+    const both = (await c3('GET /api/snomed/search', null, { domain: 'dx', q: 'diabetes', system: 'snomed,icd10', batchId: 'c' })).concepts;
+    assert.deepStrictEqual(both.map(h => h.sys + ':' + h.patients).sort(), ['icd10:2', 'snomed:2']);
+    // the lab block's unit list (value filter): units and result counts equal the data
+    const ex = await c3('POST /api/snomed/expand', { domain: 'ob', codes: [{ code: '4548-4', system: 'loinc' }], mode: 'exact', batchId: 'c', units: true });
+    assert.deepStrictEqual(ex.units.map(u => [u.unit, u.results]), [['%', 3], ['mmol/mol', 1]]);
+    assert.strictEqual(ex.total, 1);
+  }
   console.log('pattern-builder-check.js: all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });

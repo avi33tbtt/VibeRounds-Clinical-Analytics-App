@@ -1,0 +1,170 @@
+'use strict';
+// P5b: the block palette on the Patterns tab (pattern-block-ui.js) with the real shared picker, in jsdom, against a mock server.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const src = fs.readFileSync(path.join(__dirname, 'pattern-block-ui.js'), 'utf8');
+const server = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
+const index = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const { describeCatalog } = require('./pattern-blocks');
+let JSDOM = null; try { ({ JSDOM } = require('jsdom')); } catch (x) { /* optional: npm install --no-save jsdom */ }
+
+test('served, included on the page, text nodes only, picker CSS shared with the Patterns tab', () => {
+  assert.ok(server.includes("'/pattern-block-ui.js'"));
+  assert.ok(index.includes('<script src="/pattern-block-ui.js"></script>'));
+  assert.ok(!/innerHTML|insertAdjacentHTML|document\.write|eval\(/.test(src));
+  assert.ok(/#pbBlocks \.vrcp-results/.test(index), 'the picker styles apply inside #pbBlocks');
+});
+
+const STATUS = { systems: { snomed: 'SNOMED CT', icd10: 'ICD-10', loinc: 'LOINC', rxnorm: 'RxNorm', cvx: 'CVX' }, hierarchySystems: ['snomed'], hierarchy: { links: 5 }, dictionaries: [],
+  // the real route gives systems as objects
+  domains: { dx: { label: 'Conditions', built: true, systems: [{ sys: 'snomed', label: 'SNOMED CT', inData: 3 }, { sys: 'icd10', label: 'ICD-10', inData: 2 }] },
+    ob: { label: 'Labs', built: true, systems: [{ sys: 'loinc', label: 'LOINC', inData: 4 }] }, rx: { label: 'Drugs', built: true, systems: [{ sys: 'rxnorm', label: 'RxNorm', inData: 2 }] },
+    pr: { label: 'Procedures', built: false, systems: [] }, al: { label: 'Allergies', built: true, systems: [{ sys: 'snomed', label: 'SNOMED CT' }] }, im: { label: 'Immunizations', built: true, systems: [{ sys: 'cvx', label: 'CVX' }] } } };
+const dictRows = over => ['dx', 'rx', 'ob', 'pr', 'al', 'im'].map(k => Object.assign({ key: k, label: STATUS.domains[k].label, built: STATUS.domains[k].built, stale: false, staleReason: null }, over && over[k]));
+const HITS = {
+  dx: { snomed: [{ code: '44054006', display: 'Type 2 diabetes mellitus', sys: 'snomed', sysLabel: 'SNOMED CT', inData: true, patients: 7, patientsRollup: 9 }],
+    icd10: [{ code: 'E11', display: 'Type 2 diabetes mellitus', sys: 'icd10', sysLabel: 'ICD-10', inData: true, patients: 5, patientsRollup: 5 }] },
+  ob: { loinc: [{ code: '4548-4', display: 'Hemoglobin A1c', sys: 'loinc', sysLabel: 'LOINC', inData: true, patients: 11, patientsRollup: 11 }] },
+  rx: { rxnorm: [{ code: '860975', display: 'Metformin 500 MG', sys: 'rxnorm', sysLabel: 'RxNorm', inData: true, patients: 6, patientsRollup: 6 }] } };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+function setup(o) {
+  o = o || {};
+  const dom = new JSDOM('<!doctype html><body><label><input type="radio" name="pbMode" value="v1"></label><label><input type="radio" name="pbMode" value="v2" checked></label><label><input type="radio" name="pbMode" value="v4"></label><div id="pbBlocks"></div></body>', { url: 'http://localhost/' });
+  const calls = [], state = { dict: dictRows(o.dictOver), facts: o.facts || { coverage: 0, claims: 0, inpatient: 0 } };
+  const fetchFn = async (url, init) => {
+    const body = init && init.body ? JSON.parse(init.body) : null; calls.push({ url, method: (init && init.method) || 'GET', body });
+    let out;
+    if (url === '/api/pbuilder/blocks') out = Object.assign({ success: true, facts: state.facts }, describeCatalog(state.facts));
+    else if (url === '/api/pbuilder/dictionary') out = { success: true, canBuild: true, build: { batchId: 'b1' }, domains: state.dict };
+    else if (url === '/api/snomed/status') out = STATUS;
+    else if (url.startsWith('/api/snomed/search')) { const u = new URL(url, 'http://x'); out = { success: true, concepts: ((HITS[u.searchParams.get('domain')] || {})[u.searchParams.get('system')]) || [] }; }
+    else if (url === '/api/snomed/expand') out = { success: true, total: 1, extra: 0, codes: [{ code: body.codes[0].code, display: 'x', patients: 7 }], selectedNotInData: [], units: body.units ? [{ unit: '%', results: 20 }, { unit: 'mmol/mol', results: 3 }] : [] };
+    else if (url === '/api/snomed/dictionary/build') { state.dict = dictRows({ pr: { built: true } }); out = { success: true, built: [{ label: 'Procedures', concepts: 5, inData: 2 }] }; }
+    else out = { success: false, error: 'unexpected ' + url };
+    return { ok: out.success !== false, status: out.success === false ? 404 : 200, json: async () => out };
+  };
+  global.localStorage = dom.window.localStorage;   // the picker reads the saved system choice from its global
+  const picker = require('./code-picker-ui.js'), ui = require('./pattern-block-ui.js');
+  const api = ui.mount(dom.window.document.getElementById('pbBlocks'), { fetchFn, picker });
+  return { dom, doc: dom.window.document, calls, api, state };
+}
+const addAndWait = async (t, id) => { t.doc.querySelector('[data-block="' + id + '"]').click(); await wait(30); return t.doc.querySelector('[data-block-card="' + id + '"]'); };
+
+test('palette is grouped from the catalog; blocks without data say "needs data" and cannot be added', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  const groups = [...t.doc.querySelectorAll('[data-pb=palette] > div')].map(d => d.firstChild.textContent).filter(x => x !== 'Not buildable today');
+  for (const g of ['Disease', 'Labs', 'Drugs', 'Procedures', 'Safety', 'Prevention', 'Demographic', 'Utilization', 'Hospital', 'Insurance']) assert.ok(groups.includes(g), g);
+  assert.ok(t.doc.querySelector('[data-block=condition]') && !t.doc.querySelector('[data-block=condition]').disabled);
+  for (const id of ['payer', 'claim_amount', 'icu', 'discharge']) assert.ok(t.doc.querySelector('[data-block=' + id + ']').disabled, id + ' has no data here');
+  assert.match(t.doc.querySelector('[data-block=payer]').title, /Needs data: Coverage/);
+  assert.ok(t.doc.querySelector('[data-pb=palette]').textContent.includes('needs data'));
+  t.api.destroy();
+});
+
+test('Phase I data in the cohort enables the insurance blocks', { skip: !JSDOM }, async () => {
+  const t = setup({ facts: { coverage: 9, claims: 4, inpatient: 1 } }); await t.api.load();
+  for (const id of ['payer', 'claim_amount', 'icu', 'discharge']) assert.ok(!t.doc.querySelector('[data-block=' + id + ']').disabled, id);
+  // coverage gap and high-cost patient need dates: V4 / V5 only, even with data
+  for (const id of ['coverage_gap', 'high_cost']) assert.ok(t.doc.querySelector('[data-block=' + id + ']').disabled && /Not available in V2/.test(t.doc.querySelector('[data-block=' + id + ']').title), id);
+  const v4 = t.doc.querySelector('input[name=pbMode][value=v4]'); v4.checked = true; v4.dispatchEvent(new t.dom.window.Event('change', { bubbles: true }));
+  for (const id of ['coverage_gap', 'high_cost']) assert.ok(!t.doc.querySelector('[data-block=' + id + ']').disabled, id + ' in V4');
+  t.api.destroy();
+});
+
+test('a condition by SNOMED with descendants, and a second condition by ICD-10 that is exact only', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  let card = await addAndWait(t, 'condition');
+  assert.deepStrictEqual([...card.querySelectorAll('.vrcp-systems input')].map(x => x.value + ':' + x.checked), ['snomed:true', 'icd10:true'], 'domain default systems, no loinc or rxnorm');
+  assert.strictEqual(card.querySelector('[data-f=q]').placeholder, 'Search SNOMED CT by name or code');
+  card.querySelector('[data-f=q]').dispatchEvent(new t.dom.window.Event('focus')); await wait(60);
+  card.querySelector('[data-act=pick]').click(); await wait(10);
+  const mode = card.querySelector('[data-f=mode]'); mode.value = 'descendants'; mode.dispatchEvent(new t.dom.window.Event('change')); await wait(200);
+  assert.ok(!mode.querySelector('option[value=descendants]').disabled, 'SNOMED has links');
+  assert.match(card.textContent, /Type 2 diabetes mellitus/); assert.match(card.textContent, /Matches 1 code in your data/);
+  const exp = t.calls.filter(c => c.url === '/api/snomed/expand').pop(); assert.strictEqual(exp.body.mode, 'descendants'); assert.strictEqual(exp.body.domain, 'dx'); assert.strictEqual(exp.body.batchId, 'b1');
+  // second condition block, ICD-10 chosen
+  const card2 = (await (async () => { t.doc.querySelector('[data-block=condition]').click(); await wait(30); return [...t.doc.querySelectorAll('[data-block-card=condition]')][1]; })());
+  card2.querySelector('.vrcp-systems input[value=snomed]').click(); await wait(10);
+  assert.strictEqual(card2.querySelector('[data-f=q]').placeholder, 'Search ICD-10 by name or code');
+  card2.querySelector('[data-f=q]').dispatchEvent(new t.dom.window.Event('focus')); await wait(60);
+  assert.match(card2.querySelector('.vrcp-results').textContent, /E11/); assert.match(card2.querySelector('.vrcp-results').textContent, /5 patients/);
+  card2.querySelector('[data-act=pick]').click(); await wait(200);
+  const m2 = card2.querySelector('[data-f=mode]');
+  assert.ok(m2.querySelector('option[value=descendants]').disabled && m2.querySelector('option[value=ancestors]').disabled, 'ICD-10 has no hierarchy loaded');
+  assert.match(card2.querySelector('.vrcp-match').textContent, /exact only/); assert.match(card2.querySelector('.vrcp-match').textContent, /no hierarchy loaded/);
+  assert.deepStrictEqual(t.api.getBlocks().map(b => [b.id, b.picked.sys, b.picked.concepts.map(c => c.code)]), [['condition', 'snomed', ['44054006']], ['condition', 'icd10', ['E11']]]);
+  t.api.destroy();
+});
+
+test('a lab by LOINC with a value and a unit from the data, and an RxNorm drug', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  const lab = await addAndWait(t, 'lab');
+  assert.deepStrictEqual([...lab.querySelectorAll('.vrcp-systems input')].map(x => x.value), ['loinc']);
+  lab.querySelector('[data-f=q]').dispatchEvent(new t.dom.window.Event('focus')); await wait(60);
+  lab.querySelector('[data-act=pick]').click(); await wait(250);
+  const op = lab.querySelector('[data-f=vop]'); op.value = '>='; op.dispatchEvent(new t.dom.window.Event('change'));
+  const v = lab.querySelector('[data-f=v]'); v.value = '8'; v.dispatchEvent(new t.dom.window.Event('input'));
+  const unit = lab.querySelector('[data-f=unit]'); assert.deepStrictEqual([...unit.options].map(o => o.value), ['', '%', 'mmol/mol']);
+  unit.value = '%'; unit.dispatchEvent(new t.dom.window.Event('change'));
+  assert.match(lab.textContent, /3 results in another or no unit will not be compared/);
+  const b = t.api.getBlocks()[0]; assert.deepStrictEqual(b.picked.value, { op: '>=', v: '8', v2: '', unit: '%' });
+  assert.ok(!lab.querySelector('[data-param=pick]') && !lab.querySelector('[data-param=abnormal]'), 'pick and abnormal wait for P5c');
+  assert.ok(!lab.querySelector('[data-param=window_days]'), 'the window needs dates (V4, V5)');
+  const rx = await addAndWait(t, 'medication');
+  rx.querySelector('[data-f=q]').dispatchEvent(new t.dom.window.Event('focus')); await wait(60);
+  rx.querySelector('[data-act=pick]').click(); await wait(200);
+  assert.match(rx.textContent, /Metformin 500 MG/); assert.match(rx.querySelector('.vrcp-match').textContent, /exact only/); assert.match(rx.textContent, /Matches 1 code/);
+  assert.ok(rx.querySelector('[data-f=status]'), 'drugs have the active-only status');
+  t.api.destroy();
+});
+
+test('a dictionary that is not built, or is stale, says "Build dictionary first" and the button builds it', { skip: !JSDOM }, async () => {
+  const t = setup({ dictOver: { dx: { stale: true, staleReason: 'the cohort changed after the build' } } }); await t.api.load();
+  const dx = await addAndWait(t, 'condition');
+  assert.match(dx.querySelector('[data-pb=build-first]').textContent, /Build dictionary first\. The conditions dictionary is stale: the cohort changed after the build\./);
+  assert.ok(!dx.querySelector('[data-vrcp]'), 'no picker on a stale dictionary');
+  const pr = await addAndWait(t, 'procedure');
+  assert.match(pr.querySelector('[data-pb=build-first]').textContent, /Build dictionary first\. The procedures dictionary has not been built/);
+  pr.querySelector('[data-act=build-dict]').click(); await wait(80);
+  const post = t.calls.find(c => c.url === '/api/snomed/dictionary/build'); assert.deepStrictEqual(post.body, { domains: ['pr'], batchId: 'b1' });
+  assert.ok(t.doc.querySelector('[data-block-card=procedure] [data-vrcp]'), 'after the build the picker appears');
+  assert.match(t.doc.body.textContent, /Built: Procedures \(5 concepts, 2 in data\)/);
+  t.api.destroy();
+});
+
+test('the person\'s saved system choice wins over the block default', { skip: !JSDOM }, async () => {
+  const t = setup(); t.dom.window.localStorage.setItem('vr.pb.sys.dx', JSON.stringify(['icd10'])); await t.api.load();
+  const card = await addAndWait(t, 'condition');
+  assert.deepStrictEqual([...card.querySelectorAll('.vrcp-systems input')].map(x => x.value + ':' + x.checked), ['snomed:false', 'icd10:true']);
+  card.querySelector('.vrcp-systems input[value=snomed]').click(); await wait(10);
+  assert.deepStrictEqual(JSON.parse(t.dom.window.localStorage.getItem('vr.pb.sys.dx')).sort(), ['icd10', 'snomed']);
+  t.api.destroy();
+});
+
+test('the method decides which blocks apply: no visits block in V1, and the parameter form follows the bounds', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  assert.ok(!t.doc.querySelector('[data-block=utilization]').disabled, 'V2');
+  t.doc.querySelector('input[name=pbMode][value=v1]').checked = true; t.doc.querySelector('input[name=pbMode][value=v1]').dispatchEvent(new t.dom.window.Event('change', { bubbles: true }));
+  assert.ok(t.doc.querySelector('[data-block=utilization]').disabled && /Not available in V1/.test(t.doc.querySelector('[data-block=utilization]').title));
+  assert.ok(!t.doc.querySelector('[data-block=condition]').disabled, 'coded blocks work in V1');
+  t.doc.querySelector('input[name=pbMode][value=v2]').checked = true; t.doc.querySelector('input[name=pbMode][value=v2]').dispatchEvent(new t.dom.window.Event('change', { bubbles: true }));
+  const u = await addAndWait(t, 'utilization');
+  const n = u.querySelector('[data-param=count]'); assert.strictEqual(n.max, '1000');
+  n.value = '99999'; n.dispatchEvent(new t.dom.window.Event('input')); assert.strictEqual(t.api.getBlocks()[0].values.count, 1000, 'clamped to the catalog bound');
+  assert.ok(!u.querySelector('[data-param=window_days]'), 'the window needs dates (V4, V5)');
+  t.api.destroy();
+});
+
+test('the picker accepts the real status shape (systems as objects) and a plain string list', { skip: !JSDOM }, async () => {
+  const dom = new JSDOM('<div id="t"></div>', { url: 'http://localhost/' }), P = require('./code-picker-ui.js');
+  for (const systems of [[{ sys: 'snomed' }, { sys: 'icd10' }], ['snomed', 'icd10']]) {
+    const st = Object.assign({}, STATUS, { domains: { dx: { label: 'Conditions', built: true, systems } } });
+    const host = dom.window.document.createElement('div'); dom.window.document.body.append(host);
+    const p = P.mount(host, { domain: 'dx', status: st, scope: { batchId: 'b' }, systems: ['snomed', 'icd10'], defaultOn: ['snomed'], fetchFn: async () => ({ ok: true, status: 200, json: async () => ({ success: true }) }) });
+    assert.deepStrictEqual([...host.querySelectorAll('.vrcp-systems input')].map(x => x.value + ':' + x.checked), ['snomed:true', 'icd10:false']);
+    p.destroy();
+  }
+});

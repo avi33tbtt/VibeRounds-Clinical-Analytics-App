@@ -89,7 +89,8 @@ function build(panel) {
   const box = node('div', undefined, 'border:1px solid #ddd;border-radius:8px;padding:10px 14px;margin:10px 0;'); box.id = 'pbDict';
   const tbox = document.createElement('details'); tbox.id = 'pbTerm'; tbox.style.cssText = 'border:1px solid #ddd;border-radius:8px;padding:10px 14px;margin:10px 0;';
   const mbox = node('div', undefined, 'border:1px solid #ddd;border-radius:8px;padding:10px 14px;margin:10px 0;'); mbox.id = 'pbMode';
-  panel.append(head, bar, refresh, mbox, box, tbox, node('div', 'Blocks, logic and results come in the next tasks.', 'color:#666;font-size:13px;'));
+  const blocks = node('div'); blocks.id = 'pbBlocks';
+  panel.append(head, bar, refresh, mbox, box, tbox, blocks, node('div', 'Logic and results come in the next tasks.', 'color:#666;font-size:13px;'));
 }
 
 function paint(j, errText) {

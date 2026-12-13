@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-13: block palette on the Patterns tab (P5b)
+
+- The Patterns tab has a Blocks section: a palette grouped as Disease, Labs, Drugs, Procedures, Safety, Prevention, Demographic, Utilization, Hospital, Insurance and Outcome. Click a block to add it. Blocks the cohort has no data for (for example Insurance without coverage records) are greyed out with "needs data"; blocks that need dates are off in V1 and V2 / V3 as the catalog says.
+- Condition, lab, medication, procedure, allergy and immunization blocks use the same code picker as the Build Code Query window: system toggles (each block opens with its own systems; your choice is remembered per domain), search with patient counts and roll-ups, hierarchy badge, and "exact only" with the reason when a system has no hierarchy (it never silently downgrades). Labs take a value and a unit taken from your data. If the dictionary for a domain is not built or is out of date, the block says "Build dictionary first" and builds it from the card.
+- New: `GET /api/pbuilder/blocks`, `pattern-block-ui.js`, `defaultSystems` in `pattern-blocks.js`. Fixed: the shared picker now reads the system list the server really sends (objects), so its own system toggles work outside the modal. Checks: `npm run test:blocks`, `npm run check:pbuilder`. Blocks are kept in the page only for now; saving and running come in P6 to P8. Not tested in a real browser. Demo code lists, not clinical advice.
+
 ## 2026-12-13: your own drug pair in Polypharmacy (U7)
 
 - Polypharmacy can check one pair of your own: choose drug A and drug B from the data, or type RxNorm code(s) for each side (at most 50 per side; no code on both sides). V2 to V5; V1 refuses.
