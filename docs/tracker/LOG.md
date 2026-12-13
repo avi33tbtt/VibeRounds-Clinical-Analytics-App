@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 U6 DONE. Own event/outcome (diagnosis or procedure code) in kaplan_meier, equity_check, pico_study and peco_study; check section, unknown code says so, no silent default in PICO. Hand-computed cases pass on PGlite; PICO dx = PECO dx. Not: browser form, real Postgres.
+
 - 2026-12-13 U5 DONE. allergy_profile: own allergen (code from the data or typed) against own RxNorm drug code(s), V2-V5, extra check and custom sections; built-in penicillin/amoxicillin unchanged and matched by custom on PGlite (6 planted). V1 refuses. Not: browser form, real Postgres.
 
 - 2026-12-13 U4 DONE. vaccination_coverage: custom vaccine (CVX code from the data or typed, sex, whole-year age range, condition), V2-V5, check section, small groups hidden. Matches built-in influenza on PGlite (9 planted; min age 1 = built-in 6 months); unknown code says so. Not: browser form, real Postgres.

@@ -75,6 +75,32 @@ const drugCheck = (c, codes) => [{ name: 'check', title: 'Drug code(s) chosen', 
     FROM rx WHERE code = ANY(${q.add(codes, 'text[]')})` }];
 const U2_MIN = () => Math.max(1, Math.floor(Number(require('./pathways').MIN_CELL_FLOOR) || 5));   // groups under this many patients are left out of custom-drug tables
 
+// ---- U6: shared custom event / outcome (diagnosis or procedure code) ---------------------------------------------------------
+// `evitem` is a "kind|code" picked from the data (dx or pr); `evcodes` is typed and wins; `evkind` says what typed codes are. Returns null when neither is given.
+// Dates: dx = onset_date, pr = performed_date. Codes reach SQL only through q.add(). No fallback to another event.
+const EV_KINDS = { dx: ['dx', 'onset_date'], pr: ['pr', 'performed_date'] };
+const evParams = (modes, extra = {}) => [
+  { name: 'evitem', label: 'Your event: diagnosis or procedure in the data', type: 'select', fromData: 'evt', modes, ...extra },
+  { name: 'evcodes', label: 'or typed code(s), comma separated', type: 'text', modes, ...extra },
+  { name: 'evkind', label: 'Kind of typed code(s)', type: 'select', default: 'dx', options: [{ value: 'dx', label: 'Diagnosis' }, { value: 'pr', label: 'Procedure' }], modes, ...extra }
+];
+function evPlan(a) {
+  const typed = parseCodeList(a.evcodes, 'event');
+  let kind, codes;
+  if (typed.length) { kind = a.evkind === undefined || a.evkind === null || a.evkind === '' ? 'dx' : String(a.evkind); codes = typed; }
+  else {
+    const it = a.evitem === undefined || a.evitem === null ? '' : String(a.evitem).trim(); if (!it) return null;
+    const i = it.indexOf('|'); kind = i < 0 ? '' : it.slice(0, i); codes = parseCodeList(i < 0 ? it : it.slice(i + 1), 'event');
+    if (!codes.length) return null;
+  }
+  if (!Object.hasOwn(EV_KINDS, kind)) throw Object.assign(new Error('Kind of event code must be diagnosis or procedure'), { status: 400 });
+  return { kind, codes, view: EV_KINDS[kind][0], date: EV_KINDS[kind][1] };
+}
+// A section saying how many records carry the chosen event code(s); an unknown code says so.
+const evCheck = (c, ev) => ({ name: 'event_check', title: 'Event code(s) chosen', sql: q => `${c.with}
+  SELECT count(*)::int AS records, count(DISTINCT patient_id)::int AS patients_with_record, CASE WHEN count(*) = 0 THEN 'No results for this code' ELSE '' END AS note
+  FROM ${ev.view} WHERE code = ANY(${q.add(ev.codes, 'text[]')})` });
+
 // ======================================================================
 // SECTION: Custom analytic in plain English  (was custom-analytic.js)
 // ======================================================================
@@ -1093,32 +1119,41 @@ module.exports = function extend(k) {
   STRAT.housing = `COALESCE(${ext('housing-instability', 'valueBoolean')}, 'Unknown')`;
   STRAT.food = `COALESCE(${ext('food-insecurity', 'valueBoolean')}, 'Unknown')`;
   const EVENT = { ed: `en.cls = 'EMER'`, imp: `en.cls = 'IMP'` };
-  const equityB = (a, c, extra) => {
-    const g = STRAT[a.by] || STRAT.race, ev = EVENT[a.event] || EVENT.ed;
+  // U6: event = custom -> a diagnosis or procedure code. `window` is the 12-month limit (V4) or empty; it is written for en.start_date, so it is rebuilt per table.
+  const equityB = (a, c, extra, q) => {
+    const g = STRAT[a.by] || STRAT.race;
+    if (a.event === 'custom') {
+      const ev = evPlan(a); if (!ev) throw bad400('Choose the event from the list, or type its code(s)');
+      const win = extra ? ` AND x.${ev.date} > (SELECT d FROM ref) - interval '12 months'` : '';
+      return `${c.with},
+      b AS (SELECT p.patient_id, ${g} AS grp, EXISTS (SELECT 1 FROM ${ev.view} x WHERE x.patient_id = p.patient_id AND x.code = ANY(${q.add(ev.codes, 'text[]')})${win}) AS hit FROM p)`;
+    }
+    const e = EVENT[a.event] || EVENT.ed;
     return `${c.with},
-      b AS (SELECT p.patient_id, ${g} AS grp, EXISTS (SELECT 1 FROM en WHERE en.patient_id = p.patient_id AND ${ev} ${extra}) AS hit FROM p)`;
+      b AS (SELECT p.patient_id, ${g} AS grp, EXISTS (SELECT 1 FROM en WHERE en.patient_id = p.patient_id AND ${e} ${extra}) AS hit FROM p)`;
   };
   // drill-down: the patients behind each group's `patients` count
-  const equityDrill = (a, c, extra) => ({ keys: ['group'], sql: () => `${equityB(a, c, extra)} SELECT grp AS "group", ${DD_AGG()} FROM b GROUP BY grp` });
-  const equity = (a, c, extra) => {
-    return `${equityB(a, c, extra)},
+  const equityDrill = (a, c, extra) => ({ keys: ['group'], sql: q => `${equityB(a, c, extra, q)} SELECT grp AS "group", ${DD_AGG()} FROM b GROUP BY grp` });
+  const equity = (a, c, extra, q) => {
+    return `${equityB(a, c, extra, q)},
       g AS (SELECT grp, count(*)::int AS patients, count(*) FILTER (WHERE hit)::int AS with_event FROM b GROUP BY grp),
       rf AS (SELECT with_event::numeric / patients AS rate FROM g ORDER BY patients DESC LIMIT 1)
       SELECT grp AS "group", patients, with_event, ${pct('with_event', 'patients')} AS rate_pct,
         round(((with_event::numeric / patients) / NULLIF((SELECT rate FROM rf), 0))::numeric, 2)::float8 AS rate_ratio_vs_largest,
         CASE WHEN patients < 30 THEN 'small group - unstable' END AS note
-      FROM g ORDER BY patients DESC`;
+      FROM g${a.event === 'custom' ? ` WHERE patients >= ${U2_MIN()}` : ''} ORDER BY patients DESC`;
   };
 
   def({
     id: 'equity_check', category: 'Equity', title: 'Equity check (disparity ratios)',
-    description: 'Share of patients with at least one ED visit or inpatient stay, by group, with the rate ratio versus the largest group (ratio 1.00). V2: all time. V4: only the last 12 months before the as-of date. Groups under 30 patients are flagged as unstable.',
+    description: 'Share of patients with at least one ED visit or inpatient stay, by group, with the rate ratio versus the largest group (ratio 1.00). V2: all time. V4: only the last 12 months before the as-of date. Groups under 30 patients are flagged as unstable. Custom event (V2-V5): any diagnosis or procedure code(s) as the event (V4: recorded in the last 12 months); groups under the minimum cell size are not shown. Your settings are not clinical advice.',
     params: [
       { name: 'by', label: 'Stratify by', type: 'select', default: 'race', options: [{ value: 'race', label: 'Race' }, { value: 'ethnicity', label: 'Ethnicity' }, { value: 'gender', label: 'Gender' }, { value: 'payer', label: 'Payer' }, { value: 'income', label: 'Income band' }, { value: 'housing', label: 'Housing instability' }, { value: 'food', label: 'Food insecurity' }] },
-      { name: 'event', label: 'Event', type: 'select', default: 'ed', options: [{ value: 'ed', label: 'ED visit' }, { value: 'imp', label: 'Inpatient stay' }] }
+      { name: 'event', label: 'Event', type: 'select', default: 'ed', options: [{ value: 'ed', label: 'ED visit' }, { value: 'imp', label: 'Inpatient stay' }, { value: 'custom', label: 'Custom event (diagnosis or procedure code)' }] },
+      ...evParams(['v2', 'v3', 'v4', 'v5'], { showWhen: { event: 'custom' } })
     ],
-    v3: (a, c) => [S('disparity', 'Rate by group (all time)', () => equity(a, c, ''), equityDrill(a, c, ''))],
-    v4: (a, c) => [S('disparity', 'Rate by group (last 12 months)', () => equity(a, c, `AND en.start_date > (SELECT d FROM ref) - interval '12 months'`), equityDrill(a, c, `AND en.start_date > (SELECT d FROM ref) - interval '12 months'`))]
+    v3: (a, c) => [...(a.event === 'custom' ? [evCheck(c, evPlan(a) || (() => { throw bad400('Choose the event from the list, or type its code(s)'); })())] : []), S('disparity', 'Rate by group (all time)', q => equity(a, c, '', q), equityDrill(a, c, ''))],
+    v4: (a, c) => { const W = `AND en.start_date > (SELECT d FROM ref) - interval '12 months'`; return [...(a.event === 'custom' ? [evCheck(c, evPlan(a) || (() => { throw bad400('Choose the event from the list, or type its code(s)'); })())] : []), S('disparity', 'Rate by group (last 12 months)', q => equity(a, c, W, q), equityDrill(a, c, W))]; }
   });
 
   // ---- Step D.4: chronic candidates from recurrence (V4) ---------------------------------------
@@ -2148,6 +2183,7 @@ module.exports = function extend(k) {
     for (const x of list) if (!PICO_CODE.test(x)) throw new Error(`${label}: "${x.slice(0, 30)}" is not a valid code (letters, digits, dot or dash, up to 20 characters)`);
     return list;
   };
+  const PICO_CUSTOM = ['dx', 'pr'];   // U6: outcome = a diagnosis or procedure code
   const PICO_OUT = { ed: 'EMER', imp: 'IMP' }; // outcome -> encounter class (server-defined, never user text)
   const picoParse = (a, peco) => {
     const cond = pickCondition(a), concept = cond.key; // absent = default (smoke test); '' = the user picked nothing
@@ -2161,12 +2197,15 @@ module.exports = function extend(k) {
     if (etype === 'dx' && [...iv, ...(cmp || [])].some(x => cond.codes.includes(x))) throw new Error('The exposure or comparison code cannot be the index condition itself');
     const days = Math.round(Math.min(Math.max(num(a.days, 365), 30), 1825));
     const outcome = a.outcome === undefined || a.outcome === '' ? (peco ? 'dx' : 'ed') : String(a.outcome);
-    if (!(Object.hasOwn(PICO_OUT, outcome) || (peco && outcome === 'dx'))) throw new Error(peco ? 'Outcome must be ED visit, inpatient admission or new diagnosis' : 'Outcome must be ED visit or Inpatient admission');
+    if (!(Object.hasOwn(PICO_OUT, outcome) || PICO_CUSTOM.includes(outcome))) throw new Error(peco ? 'Outcome must be ED visit, inpatient admission, new diagnosis or procedure' : 'Outcome must be ED visit, inpatient admission, a diagnosis or a procedure');
     let ocode = null;
-    if (outcome === 'dx') {
-      ocode = picoCodes(a.ocode === undefined ? '709044004' : a.ocode, 'Outcome diagnosis code(s)');
-      if (!ocode.length) throw new Error('Enter at least one outcome diagnosis code');
-      if (ocode.some(x => cond.codes.includes(x))) throw new Error('The outcome code cannot be the index condition itself');
+    if (outcome === 'dx' || outcome === 'pr') {
+      // PECO keeps its old default diagnosis code; everything else needs a code (typed, or picked from the data as "kind|code"), never a silent default.
+      const it = blank(a.oitem) ? null : String(a.oitem), [ik, ...ir] = it ? it.split('|') : [], picked = it && ir.length ? (ik === outcome ? ir.join('|') : (() => { throw bad400('The event picked from the list is not a ' + (outcome === 'dx' ? 'diagnosis' : 'procedure')); })()) : '';
+      const typed = blank(a.ocode) ? '' : a.ocode;
+      ocode = picoCodes((peco ? (picked || typed) : (typed || picked)) || (peco && outcome === 'dx' && a.ocode === undefined ? '709044004' : ''), 'Outcome code(s)');
+      if (!ocode.length) throw bad400('Choose the outcome from the list, or type its code(s)');
+      if (outcome === 'dx' && ocode.some(x => cond.codes.includes(x))) throw new Error('The outcome code cannot be the index condition itself');
     }
     return { peco: !!peco, concept, cond, etype, iv, cmp, days, outcome, cls: PICO_OUT[outcome] || null, ocode, word: peco ? 'exposure' : 'intervention' };
   };
@@ -2186,10 +2225,11 @@ module.exports = function extend(k) {
   const picoOutcome = (pp, c, q) => {
     const W = pp.days;
     let early, late;
-    if (pp.outcome === 'dx') {
-      const oP = q.add(pp.ocode, 'text[]'), dxIn = cond => `EXISTS (SELECT 1 FROM dx x WHERE x.patient_id = a.patient_id AND x.code = ANY(${oP}) AND x.onset_date IS NOT NULL AND ${cond})`;
-      early = dxIn('x.onset_date <= a.idx + 90');
-      late = dxIn(`x.onset_date > a.idx + 90 AND x.onset_date <= a.idx + ${90 + W}`);
+    if (pp.outcome === 'dx' || pp.outcome === 'pr') {
+      const [v, dc] = pp.outcome === 'dx' ? ['dx', 'onset_date'] : ['pr', 'performed_date'];
+      const oP = q.add(pp.ocode, 'text[]'), dxIn = cond => `EXISTS (SELECT 1 FROM ${v} x WHERE x.patient_id = a.patient_id AND x.code = ANY(${oP}) AND x.${dc} IS NOT NULL AND ${cond})`;
+      early = dxIn(`x.${dc}::date <= a.idx + 90`);
+      late = dxIn(`x.${dc}::date > a.idx + 90 AND x.${dc}::date <= a.idx + ${90 + W}`);
     } else {
       const clsP = q.add(pp.cls, 'text'), evIn = cond => `EXISTS (SELECT 1 FROM en WHERE en.patient_id = a.patient_id AND en.cls = ${clsP} AND ${cond})`;
       early = evIn('en.start_date::date >= a.idx AND en.start_date::date <= a.idx + 90');
@@ -2208,8 +2248,8 @@ module.exports = function extend(k) {
       UNION ALL SELECT '5 In arm I (${pp.word} started in days 0-90)', (SELECT count(*) FROM arms WHERE arm = 'I')::int
       UNION ALL SELECT '6 In arm C (comparison)', (SELECT count(*) FROM arms WHERE arm = 'C')::int
       UNION ALL SELECT '7 In neither arm', (SELECT count(*) FROM arms WHERE arm = 'N')::int
-      UNION ALL SELECT '8 Excluded from arm I: already had the outcome ${pp.outcome === 'dx' ? 'diagnosis by day 90' : 'in days 0-90'}', (SELECT count(*) FROM ev WHERE arm = 'I' AND early)::int
-      UNION ALL SELECT '9 Excluded from arm C: already had the outcome ${pp.outcome === 'dx' ? 'diagnosis by day 90' : 'in days 0-90'}', (SELECT count(*) FROM ev WHERE arm = 'C' AND early)::int
+      UNION ALL SELECT '8 Excluded from arm I: already had the outcome ${pp.outcome === 'dx' || pp.outcome === 'pr' ? 'record by day 90' : 'in days 0-90'}', (SELECT count(*) FROM ev WHERE arm = 'I' AND early)::int
+      UNION ALL SELECT '9 Excluded from arm C: already had the outcome ${pp.outcome === 'dx' || pp.outcome === 'pr' ? 'record by day 90' : 'in days 0-90'}', (SELECT count(*) FROM ev WHERE arm = 'C' AND early)::int
     ) t ORDER BY step`;
   const picoCounts = (pp, c, q) => `${picoOutcome(pp, c, q)}
     SELECT g.label AS arm, count(o.patient_id)::int AS n, count(o.patient_id) FILTER (WHERE o.y)::int AS events,
@@ -2245,7 +2285,8 @@ module.exports = function extend(k) {
         'unadjusted, observational; confounding by indication is likely') AS note
     FROM e`;
 
-  const OUT_LABEL = { ed: 'ED visit', imp: 'inpatient admission', dx: 'new diagnosis' };
+  const picoOutCheck = (c, pp) => pp.ocode && (pp.outcome === 'pr' || !pp.peco) ? [evCheck(c, { kind: pp.outcome, codes: pp.ocode, view: pp.outcome })] : [];
+  const OUT_LABEL = { ed: 'ED visit', imp: 'inpatient admission', dx: 'new diagnosis', pr: 'procedure' };
   const picoSections = (pp, c) => [
     S('attrition', `Attrition: ${pp.cond.display}, ${pp.word} ${pp.iv.join(', ')} vs ${pp.cmp ? pp.cmp.join(', ') : `not on the ${pp.word}`}`, q => picoAttrition(pp, c, q)),
     S('counts', `Outcome counts: ${OUT_LABEL[pp.outcome]} in days 91-${90 + pp.days}`, q => picoCounts(pp, c, q)),
@@ -2253,6 +2294,7 @@ module.exports = function extend(k) {
   ];
   const CONDITION_PARAM = { name: 'concept', label: 'Condition', type: 'select', default: 'diabetes', modes: ['v4', 'v5'], fromData: 'cond' };
   const CONDITION_CODES = { ...DXCODES_PARAM, modes: ['v4', 'v5'] };
+  const picoOutParams = peco => [...(peco ? [] : [{ name: 'ocode', label: 'Outcome code(s), comma separated', type: 'text', modes: ['v4', 'v5'], showWhen: { outcome: ['dx', 'pr'] } }]), { name: 'oitem', label: 'or an outcome in the data (kind and code)', type: 'select', fromData: 'evt', modes: ['v4', 'v5'], showWhen: { outcome: ['dx', 'pr'] } }];
   const DAYS_PARAM = { name: 'days', label: 'Follow-up days after day 90 (30-1825)', type: 'number', default: 365, modes: ['v4', 'v5'] };
 
   def({
@@ -2262,10 +2304,11 @@ module.exports = function extend(k) {
       CONDITION_PARAM, CONDITION_CODES,
       { name: 'iv', label: 'Intervention RxNorm code(s), comma separated', type: 'text', default: '861007', modes: ['v4', 'v5'] },
       { name: 'cmp', label: 'Comparison code(s) (blank = not on the intervention)', type: 'text', modes: ['v4', 'v5'] },
-      { name: 'outcome', label: 'Outcome', type: 'select', default: 'ed', modes: ['v4', 'v5'], options: [{ value: 'ed', label: 'ED visit' }, { value: 'imp', label: 'Inpatient admission' }] },
+      { name: 'outcome', label: 'Outcome', type: 'select', default: 'ed', modes: ['v4', 'v5'], options: [{ value: 'ed', label: 'ED visit' }, { value: 'imp', label: 'Inpatient admission' }, { value: 'dx', label: 'Your own: diagnosis code' }, { value: 'pr', label: 'Your own: procedure code' }] },
+      ...picoOutParams(false),
       DAYS_PARAM
     ],
-    v4: (a, c) => { const pp = picoParse(a, false); return [...conditionCheck(c, pp.cond), ...picoSections(pp, c)]; }
+    v4: (a, c) => { const pp = picoParse(a, false); return [...conditionCheck(c, pp.cond), ...picoOutCheck(c, pp), ...picoSections(pp, c)]; }
   });
 
   // ---- Step 4.2: PECO variant. Same engine; the exposure can be a drug or a diagnosis, and the outcome can be a new diagnosis. ----
@@ -2277,11 +2320,12 @@ module.exports = function extend(k) {
       { name: 'etype', label: 'Exposure type', type: 'select', default: 'drug', modes: ['v4', 'v5'], options: [{ value: 'drug', label: 'Drug (RxNorm code)' }, { value: 'dx', label: 'Diagnosis (SNOMED CT code)' }] },
       { name: 'iv', label: 'Exposure code(s), comma separated', type: 'text', default: '861007', modes: ['v4', 'v5'] },
       { name: 'cmp', label: 'Comparison code(s) (blank = not exposed)', type: 'text', modes: ['v4', 'v5'] },
-      { name: 'outcome', label: 'Outcome', type: 'select', default: 'dx', modes: ['v4', 'v5'], options: [{ value: 'dx', label: 'New diagnosis' }, { value: 'ed', label: 'ED visit' }, { value: 'imp', label: 'Inpatient admission' }] },
-      { name: 'ocode', label: 'Outcome diagnosis code(s) (when outcome = new diagnosis)', type: 'text', default: '709044004', modes: ['v4', 'v5'] },
+      { name: 'outcome', label: 'Outcome', type: 'select', default: 'dx', modes: ['v4', 'v5'], options: [{ value: 'dx', label: 'New diagnosis' }, { value: 'ed', label: 'ED visit' }, { value: 'imp', label: 'Inpatient admission' }, { value: 'pr', label: 'Procedure' }] },
+      { name: 'ocode', label: 'Outcome code(s) (diagnosis or procedure)', type: 'text', default: '709044004', modes: ['v4', 'v5'] },
+      ...picoOutParams(true),
       DAYS_PARAM
     ],
-    v4: (a, c) => { const pp = picoParse(a, true); return [...conditionCheck(c, pp.cond), ...picoSections(pp, c)]; }
+    v4: (a, c) => { const pp = picoParse(a, true); return [...conditionCheck(c, pp.cond), ...picoOutCheck(c, pp), ...picoSections(pp, c)]; }
   });
   // ---- Step 5.2a: Pathway frequencies (V4). Chain per patient: step 1 -> step 2 -> step 3 (escalation / outcome). ----
   // Only the fixed kind strings below go into SQL; the pathway key is checked with Object.hasOwn; window is a clamped number.
@@ -2399,9 +2443,11 @@ module.exports = function extend(k) {
   const kmParse = (a) => {
     const pick = pickCondition(a);
     const event = a.event === undefined || a.event === null || a.event === '' ? 'death' : String(a.event);
-    if (!KM_EVENTS.includes(event)) throw new Error('Event must be death or readmission');
+    if (!KM_EVENTS.includes(event) && event !== 'code') throw new Error('Event must be death, readmission or your own code');
+    const ev = event === 'code' ? evPlan(a) : null;
+    if (event === 'code' && !ev) throw bad400('Choose the event from the list, or type its code(s)');
     const b = Math.round(num(a.bucket, 7));
-    return { concept: pick.key, pick, event, maxDays: clampInt(a.maxDays, 365, 30, 1825), bucket: [1, 7, 30].includes(b) ? b : 7 };
+    return { concept: pick.key, pick, event, ev, maxDays: clampInt(a.maxDays, 365, 30, 1825), bucket: [1, 7, 30].includes(b) ? b : 7 };
   };
   // Returns the CTE list (no WITH, no leading comma). km(patient_id, t, ev) is the frame every KM section reads.
   //   death:       origin = first dated diagnosis (not after the as-of date); event = death date on or after the origin and inside the limit.
@@ -2414,6 +2460,13 @@ module.exports = function extend(k) {
       dd AS (SELECT patient_id, CASE WHEN pj->>'deceasedDateTime' ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])' THEN left(pj->>'deceasedDateTime', 10)::date END AS dd FROM p)`;
     const lim = (src) => `lim AS (SELECT i.patient_id, i.o, d.dd, LEAST(i.o + ${kp.maxDays}, (SELECT d FROM ref)) AS lim FROM ${src} i JOIN dd d ON d.patient_id = i.patient_id
               WHERE i.o <= (SELECT d FROM ref) AND (d.dd IS NULL OR d.dd >= i.o))`;
+    if (kp.event === 'code') return `${first},
+      ${lim('idx')},
+      ra AS (SELECT l.patient_id, min(x.${kp.ev.date}::date) AS r FROM lim l JOIN ${kp.ev.view} x ON x.patient_id = l.patient_id
+             WHERE x.code = ANY(${q.add(kp.ev.codes, 'text[]')}) AND x.${kp.ev.date} IS NOT NULL AND x.${kp.ev.date}::date > l.o GROUP BY l.patient_id),
+      km AS (SELECT l.patient_id, CASE WHEN a.r IS NOT NULL AND a.r <= l.lim AND (l.dd IS NULL OR a.r <= l.dd) THEN 1 ELSE 0 END AS ev,
+                    (CASE WHEN a.r IS NOT NULL AND a.r <= l.lim AND (l.dd IS NULL OR a.r <= l.dd) THEN a.r ELSE LEAST(l.lim, COALESCE(l.dd, l.lim)) END) - l.o AS t
+             FROM lim l LEFT JOIN ra a ON a.patient_id = l.patient_id)`;
     if (kp.event === 'readmission') return `${first},
       dis AS (SELECT i.patient_id, min(e.end_date::date) AS o FROM idx i JOIN en e ON e.patient_id = i.patient_id
               WHERE e.cls = 'IMP' AND e.end_date IS NOT NULL AND e.end_date::date >= i.o GROUP BY i.patient_id),
@@ -2469,16 +2522,17 @@ module.exports = function extend(k) {
 
   def({
     id: 'kaplan_meier', category: 'Survival', title: 'Kaplan-Meier survival (time to event)',
-    description: 'V4 only. Time to death (from the first dated diagnosis of the chosen condition; uses the death date on the Patient record, Step 3.1, so on data without death dates every patient is censored) or to first inpatient readmission (from the first inpatient discharge on or after that diagnosis; the next admission starting after the discharge date; a death before readmission censors the patient). Patients are censored at the as-of date or after the chosen number of days, whichever comes first; patients who died before their first diagnosis are left out. Unadjusted, one origin per patient. Counts only, no patient ids. In synthetic data deaths follow the generator\'s assumptions, not real mortality.',
+    description: 'V4 only. Time to death (from the first dated diagnosis of the chosen condition; uses the death date on the Patient record, Step 3.1, so on data without death dates every patient is censored) or to the first record of a diagnosis or procedure code of your own (strictly after the first diagnosis; a death before it censors the patient), or to first inpatient readmission (from the first inpatient discharge on or after that diagnosis; the next admission starting after the discharge date; a death before readmission censors the patient). Patients are censored at the as-of date or after the chosen number of days, whichever comes first; patients who died before their first diagnosis are left out. Unadjusted, one origin per patient. Counts only, no patient ids. In synthetic data deaths follow the generator\'s assumptions, not real mortality.',
     params: [
       CONDITION_PARAM, CONDITION_CODES,
-      { name: 'event', label: 'Event', type: 'select', default: 'death', modes: ['v4', 'v5'], options: [{ value: 'death', label: 'Death' }, { value: 'readmission', label: 'First readmission after discharge' }] },
+      { name: 'event', label: 'Event', type: 'select', default: 'death', modes: ['v4', 'v5'], options: [{ value: 'death', label: 'Death' }, { value: 'readmission', label: 'First readmission after discharge' }, { value: 'code', label: 'Your own event (diagnosis or procedure code)' }] },
+      ...evParams(['v4', 'v5'], { showWhen: { event: 'code' } }),
       { name: 'maxDays', label: 'Follow-up horizon, days (30-1825)', type: 'number', default: 365, modes: ['v4', 'v5'] },
       { name: 'bucket', label: 'Days per table row', type: 'select', default: '7', modes: ['v4', 'v5'], options: [{ value: '1', label: '1 day' }, { value: '7', label: '7 days' }, { value: '30', label: '30 days' }] }
     ],
     v4: (a, c) => {
       const kp = kmParse(a);
-      return [...conditionCheck(c, kp.pick),
+      return [...conditionCheck(c, kp.pick), ...(kp.ev ? [evCheck(c, kp.ev)] : []),
         S('scope', 'Patients, events and censoring', q => `${c.with}, ${kmCtes(kp, q)}
           SELECT (SELECT count(*) FROM idx)::int AS patients_with_condition, count(*)::int AS in_analysis,
             count(*) FILTER (WHERE ev = 1)::int AS events, count(*) FILTER (WHERE ev = 0)::int AS censored,
@@ -3855,6 +3909,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     const optsFor = async p => {
       if (p.fromData === 'ob') return [{ value: '', label: '(type codes below)' }, ...await testOptions(scopeOpts)];
       if (p.fromData === 'rx') return [{ value: '', label: '(type codes below)' }, ...await drugOptions(scopeOpts)];
+      if (p.fromData === 'evt') return [{ value: '', label: '(type codes below)' }, ...await eventOptions(scopeOpts)];
       if (p.fromData === 'al') return [{ value: '', label: '(type codes below)' }, ...await allergenOptions(scopeOpts)];
       if (p.fromData === 'vax') return [{ value: '', label: '(type codes below)' }, ...await vaxOptions(scopeOpts)];
       if (p.fromData === 'screen') return [{ value: '', label: '(type codes below)' }, ...await screenOptions(scopeOpts)];
@@ -3943,6 +3998,19 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
       const r = await pool.query(`${ctx.with} SELECT code, mode() WITHIN GROUP (ORDER BY j->'medicationCodeableConcept'->'coding'->0->>'display') AS display, count(DISTINCT patient_id)::int AS patients
         FROM rx WHERE code IS NOT NULL GROUP BY 1 ORDER BY patients DESC, 1 LIMIT 500`);
       const list = r.rows.map(x => ({ value: x.code, label: `${x.display || x.code} (${x.code}) (${x.patients} patients)` }));
+      if (list.length) conceptCache.set(key, list);
+      return list;
+    } catch (e) { return []; }
+  }
+  // U6: diagnoses and procedures in the scope, one option per (kind, code). No data or any error = an empty list.
+  async function eventOptions(scopeOpts = {}) {
+    const key = 'evt:' + scopeKey(scopeOpts);
+    if (conceptCache.has(key)) return conceptCache.get(key);
+    try {
+      const ctx = await resolveScope(scopeOpts);
+      const part = (kind, label) => `(SELECT '${kind}' AS kind, '${label}' AS label, code, mode() WITHIN GROUP (ORDER BY ${DISPLAY}) AS display, count(DISTINCT patient_id)::int AS patients FROM ${kind} WHERE code IS NOT NULL GROUP BY code ORDER BY patients DESC, code LIMIT 300)`;
+      const r = await pool.query(`${ctx.with} ${part('dx', 'Diagnosis')} UNION ALL ${part('pr', 'Procedure')}`);
+      const list = r.rows.map(x => ({ value: `${x.kind}|${x.code}`, label: `${x.label}: ${x.display || x.code} (${x.code}) (${x.patients} patients)` }));
       if (list.length) conceptCache.set(key, list);
       return list;
     } catch (e) { return []; }
@@ -4261,6 +4329,16 @@ async function modeDispatchSelftest() {
       assert.throws(() => ps.v4({ ...ok, ...bad }, ctx), e => e.status === 400, JSON.stringify(bad).slice(0, 80));
     assert.throws(() => ps.v1(ok, ctx), e => e.status === 400);
     assert.strictEqual(ps.v4({ screen: 'mammogram' }, ctx).length, 2, 'built-in unchanged'); }
+  // U6: own event / outcome
+  { const ctx = { with: 'WITH p AS (SELECT 1)' }, bound = (secs, code) => { for (const sec of secs) { const q = new Q(), sql = sec.sql(q); for (let i = 1; i <= q.params.length; i++) assert.ok(sql.includes('$' + i), `${sec.name}: $${i}`); assert.ok(!sql.includes(`'${code}'`), 'code bound, not inlined'); } };
+    const km = CATALOG.find(a => a.id === 'kaplan_meier'), pi = CATALOG.find(a => a.id === 'pico_study'), pe = CATALOG.find(a => a.id === 'peco_study'), eq = CATALOG.find(a => a.id === 'equity_check');
+    bound(km.v4({ concept: 'diabetes', event: 'code', evcodes: '55555' }, ctx), '55555'); bound(km.v4({ concept: 'diabetes', event: 'code', evitem: 'pr|66666' }, ctx), '66666');
+    bound(pi.v4({ concept: 'diabetes', iv: '861007', outcome: 'pr', ocode: '77777' }, ctx), '77777'); bound(pe.v4({ concept: 'diabetes', iv: '861007', outcome: 'pr', oitem: 'pr|88888' }, ctx), '88888');
+    for (const fn of ['v3', 'v4']) bound(eq[fn]({ by: 'gender', event: 'custom', evcodes: '99999' }, ctx), '99999');
+    assert.strictEqual(eq.v3({ by: 'gender', event: 'ed' }, ctx).length, 1, 'built-in equity unchanged');
+    for (const f of [() => km.v4({ concept: 'diabetes', event: 'code' }, ctx), () => km.v4({ concept: 'diabetes', event: 'code', evcodes: "1'; --" }, ctx), () => km.v4({ concept: 'diabetes', event: 'code', evcodes: '1', evkind: 'zz' }, ctx),
+      () => pi.v4({ concept: 'diabetes', iv: '861007', outcome: 'pr' }, ctx), () => pi.v4({ concept: 'diabetes', iv: '861007', outcome: 'dx', oitem: 'pr|1' }, ctx), () => eq.v3({ event: 'custom' }, ctx), () => eq.v3({ event: 'custom', evcodes: 'a b' }, ctx)])
+      assert.throws(f, e => /Choose|code|kind|picked/i.test(e.message)); }
   // U5: own allergen and drugs
   { const ap = CATALOG.find(a => a.id === 'allergy_profile'), ctx = { with: 'WITH p AS (SELECT 1)' };
     const ok = { alitem: '764146007', aldrugs: '308191' };

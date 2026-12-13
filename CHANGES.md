@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-13: your own event or outcome (U6)
+
+- Kaplan-Meier, Equity check, PICO and PECO accept a diagnosis or procedure code as the event or outcome: pick one found in the data or type code(s) (at most 50; PICO and PECO at most 20).
+- Kaplan-Meier: time to the first record strictly after the first diagnosis; a death before it censors the patient. Equity check: patients with the event (V4: in the last 12 months); groups under the minimum cell size are not shown. PICO and PECO: a diagnosis or procedure outcome counted from day 91, with earlier records removed as before.
+- Each adds a check section; an unknown code says "No results for this code" and never falls back. PICO has no default outcome code (PECO keeps its old default). Built-in events and numbers are unchanged. Check: `npm run check:events` (needs `npm install --no-save @electric-sql/pglite`). Not tested in a browser or on a real Postgres. Demo values, not clinical advice.
+
 ## 2026-12-13: your own allergen and drugs in Allergy profile (U5)
 
 - Allergy profile can check any allergen against any drug: pick an allergen found in the data (or type code(s)) and type the RxNorm code(s) of the drug(s). V2 to V5; V1 has no codes and refuses.
