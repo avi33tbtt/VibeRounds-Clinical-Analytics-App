@@ -40,6 +40,8 @@ function setup(o) {
     if (url === '/api/pbuilder/blocks') out = Object.assign({ success: true, facts: state.facts }, describeCatalog(state.facts));
     else if (url === '/api/pbuilder/dictionary') out = { success: true, canBuild: true, build: { batchId: 'b1' }, domains: state.dict };
     else if (url === '/api/snomed/status') out = STATUS;
+    else if (url === '/api/pbuilder/context') out = { success: true, cohort: { id: 7, name: 'HF', updated_at: '2026-12-13T01:00:00.000Z' }, patients: 40, population: 'all' };
+    else if (url === '/api/pbuilder/run') out = o.runError ? { success: false, error: o.runError } : { success: true, mode: 'v4', enrich: [], asOf: '2026-12-01', cohort: { id: 7, name: 'HF' }, cohortSize: 40, total: body.page ? 3 : 30, percent: 75, hidden: null, page: body.page || 0, pageSize: 25, hasMore: !body.page, ids: body.page ? ['p26'] : ['p1', 'p2'], blocks: [{ id: 'n1', block: 'condition', label: 'Condition', count: 32, hidden: false }, { id: 'n2', block: 'death', label: 'Death', count: null, hidden: true }], sql: 'x', params: [], explain: 'e', warnings: ['careful'], elapsedMs: 12 };
     else if (url === '/api/pbuilder/compile') out = { success: true, explain: 'Patients with a thing.', warnings: [], sql: 'SELECT 1', params: [['44054006']] };
     else if (url.startsWith('/api/snomed/search')) { const u = new URL(url, 'http://x'); out = { success: true, concepts: ((HITS[u.searchParams.get('domain')] || {})[u.searchParams.get('system')]) || [] }; }
     else if (url === '/api/snomed/expand') out = { success: true, total: 1, extra: 0, codes: [{ code: body.codes[0].code, display: 'x', patients: 7 }], selectedNotInData: [], units: body.units ? [{ unit: '%', results: 20 }, { unit: 'mmol/mol', results: 3 }] : [] };
@@ -270,5 +272,30 @@ test('P7: Create query shows the explanation and the SQL, and they go away when 
   assert.match(sql(), /Patients with a thing\./); assert.match(sql(), /SELECT 1/); assert.match(sql(), /-- \$1 = 44054006/);
   assert.strictEqual(t.calls.find(c => c.url === '/api/pbuilder/compile').body.model.root.children[0].block, 'condition');
   await addAndWait(t, 'death'); assert.strictEqual(sql(), '');
+  t.api.destroy();
+});
+
+test('P8: Run shows total, funnel, ids that open the explorer, pages, and is cleared when the query changes', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  await pickFirst(await addAndWait(t, 'condition'));
+  t.doc.querySelector('[data-act=run-query]').click(); await wait(30);
+  const run = t.calls.find(c => c.url === '/api/pbuilder/run');
+  assert.strictEqual(run.body.model.cohortId, 7); assert.strictEqual(run.body.cohortStamp, '2026-12-13T01:00:00.000Z'); assert.strictEqual(run.body.page, 0);
+  const box = () => t.doc.querySelector('[data-pb=run]').textContent;
+  assert.match(t.doc.querySelector('[data-pb=run-total]').textContent, /30 patients \(75% of the 40 in the cohort\)/);
+  assert.match(box(), /Condition32/); assert.match(box(), /Deathfewer than the minimum, hidden/); assert.match(box(), /careful/); assert.match(box(), /V4 · data as of 2026-12-01 · 12 ms · cohort HF/);
+  let opened = null; t.doc.defaultView.peOpen = id => { opened = id; };
+  t.doc.querySelector('[data-act=open-patient]').click(); assert.strictEqual(opened, 'p1');
+  t.doc.querySelector('[data-act=run-next]').click(); await wait(30);
+  assert.strictEqual(t.calls.filter(c => c.url === '/api/pbuilder/run').pop().body.page, 1); assert.match(box(), /Page 2/); assert.ok(t.doc.querySelector('[data-act=run-next]').disabled);
+  await addAndWait(t, 'death'); assert.strictEqual(box(), '');
+  t.api.destroy();
+});
+
+test('P8: a refused run shows the server message', { skip: !JSDOM }, async () => {
+  const t = setup({ runError: 'The active cohort changed since this query was created.' }); await t.api.load();
+  await pickFirst(await addAndWait(t, 'condition'));
+  t.doc.querySelector('[data-act=run-query]').click(); await wait(30);
+  assert.match(t.doc.querySelector('[data-pb=run]').textContent, /Could not run the query: The active cohort changed/);
   t.api.destroy();
 });

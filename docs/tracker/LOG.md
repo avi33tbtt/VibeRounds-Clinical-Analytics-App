@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 P8-UI DONE. Run button on the Patterns tab: total and percent, funnel, paged ids that open the patient explorer, 409 message shown, results cleared when the query changes. jsdom tests; explorer link to check in a browser.
+
 - 2026-12-13 P8 (server) DONE. POST /api/pbuilder/run: read-only, timeout, page of ids, funnel counts, small-cell hiding, 409 when the cohort changed. Tab part is P8-UI.
 
 - 2026-12-13 P7b-b2 DONE. Long ICD-10 lists shrink to LIKE per category when the data has no other code there; abnormal lab and high cost are tested refusals (they need whole-cohort figures). P7b finished; next P8.

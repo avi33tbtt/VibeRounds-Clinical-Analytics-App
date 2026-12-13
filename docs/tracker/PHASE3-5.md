@@ -52,7 +52,7 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
 
 ### Phase 4: English to query
 
-- [ ] **P8-UI. Run on the tab**
+- [x] **P8-UI. Run on the tab** (DONE 2026-12-13; `pattern-block-ui.js`, tests in `pattern-block-ui.test.js`. Ids open the explorer through `window.peOpen` after switching to the Analytics tab and opening `#anExplorer`: not checked in a real browser, check by hand.)
   - Do: **Run** button after Create query; results panel with total, percent, hidden message, paged patient ids linking to the patient explorer (`/api/explorer/patient`), funnel of block counts, elapsed time, mode and enrich domains used; send `model.cohortId` and `cohortStamp` (from `/api/pbuilder/context`) and show the 409 message.
   - Test: jsdom check like `pattern-block-ui.test.js`; manual in the browser.
 

@@ -4,7 +4,7 @@
 // systems and default systems (the person's saved choice per domain wins). Blocks with no data say "needs data". A coded block whose dictionary is
 // not built or is stale says "Build dictionary first" with a button that runs the same build as the Dictionary panel (POST /api/snomed/dictionary/build).
 // P6: blocks sit in nested AND / OR groups, any block or group can be NOT, moved (drag, or the "Move to" list) and undone. getModel() gives the query
-// model and VRQuery (pattern-query.js) checks it on every change. The query lives in memory here; "Create query" (P7) shows the SQL the server compiles; running is P8.
+// model and VRQuery (pattern-query.js) checks it on every change. The query lives in memory here; "Create query" (P7) shows the SQL the server compiles; "Run" (P8) finds the patients.
 (function (root) {
   'use strict';
   const CODED = ['condition', 'lab', 'medication', 'procedure', 'allergy', 'immunization'];
@@ -116,17 +116,54 @@
       copy.addEventListener('click', async () => { try { await win.navigator.clipboard.writeText(text); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select the text and copy it'; } });
       d.append(copy, pre); sqlEl.append(d);
     }
+    // P8: run the query in the active cohort: total, percent, funnel (each block alone), a page of patient ids that open in the patient explorer
+    const openPatient = id => {
+      const t = doc.querySelector('.tab[data-tab="tab6"]'); if (t) t.click();
+      const b = doc.getElementById('anExplorer'); if (b) b.open = true;
+      if (typeof win.peOpen === 'function') win.peOpen(id);
+    };
+    async function runQuery(page) {
+      const model = getModel(), key = JSON.stringify(model), c = S.ctx && S.ctx.cohort ? S.ctx.cohort : null;
+      S.ran = key; runEl.textContent = 'Running…';
+      let j;
+      try { j = await http('POST', '/api/pbuilder/run', { model: c ? Object.assign({}, model, { cohortId: c.id }) : model, page: page || 0, pageSize: 25, cohortStamp: c && c.updated_at ? c.updated_at : undefined }); }
+      catch (e) { if (S.ran === key) { runEl.textContent = ''; runEl.append(node('div', 'Could not run the query: ' + e.message, 'color:#b00020;')); } return; }
+      if (S.ran !== key) return;
+      runEl.textContent = '';
+      const sum = j.hidden ? j.hidden : j.total + ' patient' + (j.total === 1 ? '' : 's') + (j.percent === null ? '' : ' (' + j.percent + '% of the ' + j.cohortSize + ' in the cohort)');
+      const head = node('div', sum, 'font-weight:600;margin:8px 0;'); head.setAttribute('data-pb', 'run-total'); runEl.append(head);
+      for (const w of j.warnings || []) runEl.append(node('div', w, 'color:#b45309;'));
+      const fun = node('table', undefined, 'border-collapse:collapse;margin:6px 0;'); fun.setAttribute('data-pb', 'funnel');
+      fun.append(node('caption', 'Patients each block matches on its own', 'text-align:left;color:#555;font-size:12px;'));
+      for (const b of j.blocks) { const tr = node('tr'); tr.append(node('td', b.label, 'padding:2px 12px 2px 0;'), node('td', b.hidden ? 'fewer than the minimum, hidden' : String(b.count), 'padding:2px 0;')); fun.append(tr); }
+      runEl.append(fun);
+      if (j.ids && j.ids.length) {
+        const ids = node('div', undefined, 'display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;'); ids.setAttribute('data-pb', 'run-ids');
+        for (const id of j.ids) { const a = node('button', id, 'padding:2px 8px;cursor:pointer;'); a.type = 'button'; a.setAttribute('data-act', 'open-patient'); a.title = 'Open in the patient explorer'; a.addEventListener('click', () => openPatient(id)); ids.append(a); }
+        runEl.append(ids);
+        const pg = node('div', undefined, 'display:flex;gap:6px;align-items:center;');
+        const prev = node('button', 'Previous', 'padding:3px 10px;cursor:pointer;'), next = node('button', 'Next', 'padding:3px 10px;cursor:pointer;');
+        prev.type = next.type = 'button'; prev.setAttribute('data-act', 'run-prev'); next.setAttribute('data-act', 'run-next');
+        prev.disabled = j.page === 0; next.disabled = !j.hasMore;
+        prev.addEventListener('click', () => runQuery(j.page - 1)); next.addEventListener('click', () => runQuery(j.page + 1));
+        pg.append(prev, node('span', 'Page ' + (j.page + 1)), next); runEl.append(pg);
+      }
+      const foot = j.mode.toUpperCase() + (j.enrich && j.enrich.length ? ' with enrichment of ' + j.enrich.join(', ') : '') + ' · data as of ' + j.asOf + ' · ' + j.elapsedMs + ' ms' + (j.cohort ? ' · cohort ' + j.cohort.name : '');
+      runEl.append(node('div', foot, 'color:#666;font-size:12px;margin-top:6px;'));
+    }
     function check() {
       checkEl.textContent = '';
       // SQL made for an older version of the query is removed as soon as the query changes
       const now = S.cat && S.root.children.length ? JSON.stringify(getModel()) : '';
       if (now !== S.compiled) { S.compiled = null; sqlEl.textContent = ''; }
+      if (now !== S.ran) { S.ran = null; runEl.textContent = ''; }   // results of an older version of the query are removed
       if (!S.cat || !S.root.children.length) return;
       const r = validate();
       if (!r) { checkEl.append(node('div', 'The query checker did not load.', 'color:#b00020;')); return; }
       if (r.ok) {
-        checkEl.append(node('div', 'The query is complete. Running it is not built yet.', 'color:#2e7d32;'));
-        const go = node('button', 'Create query', 'padding:5px 14px;cursor:pointer;margin-top:6px;'); go.type = 'button'; go.setAttribute('data-act', 'create-query'); go.addEventListener('click', createQuery); checkEl.append(go);
+        checkEl.append(node('div', 'The query is complete. Create query shows the SQL; Run finds the patients in the selected cohort.', 'color:#2e7d32;'));
+        const go = node('button', 'Create query', 'padding:5px 14px;cursor:pointer;margin-top:6px;'); go.type = 'button'; go.setAttribute('data-act', 'create-query'); go.addEventListener('click', createQuery);
+        const rn = node('button', 'Run', 'padding:5px 14px;cursor:pointer;margin:6px 0 0 6px;'); rn.type = 'button'; rn.setAttribute('data-act', 'run-query'); rn.addEventListener('click', () => runQuery(0)); checkEl.append(go, rn);
         return;
       }
       checkEl.append(node('div', 'The query is not ready:', 'color:#b45309;font-weight:600;'));
@@ -146,7 +183,8 @@
     const checkEl = node('div', undefined, 'font-size:13px;margin-top:8px;'); checkEl.setAttribute('data-pb', 'model-check'); checkEl.setAttribute('aria-live', 'polite');
     list.addEventListener('input', () => check()); list.addEventListener('change', () => check());
     const sqlEl = node('div', undefined, 'font-size:13px;'); sqlEl.setAttribute('data-pb', 'sql');
-    box.append(head, msg, palette, tools, list, checkEl, sqlEl); el.appendChild(box);
+    const runEl = node('div', undefined, 'font-size:13px;margin-top:8px;'); runEl.setAttribute('data-pb', 'run'); runEl.setAttribute('aria-live', 'polite');
+    box.append(head, msg, palette, tools, list, checkEl, sqlEl, runEl); el.appendChild(box);
 
     function say(t, bad) { msg.textContent = t || ''; msg.style.color = bad ? '#b00020' : ''; }
 
@@ -372,9 +410,9 @@
     async function load(keepBlocks) {
       const my = ++S.token;
       try {
-        const [cat, dict, status] = await Promise.all([http('GET', '/api/pbuilder/blocks'), http('GET', '/api/pbuilder/dictionary'), http('GET', '/api/snomed/status')]);
+        const [cat, dict, status, ctx] = await Promise.all([http('GET', '/api/pbuilder/blocks'), http('GET', '/api/pbuilder/dictionary'), http('GET', '/api/snomed/status'), http('GET', '/api/pbuilder/context').catch(() => null)]);
         if (my !== S.token) return;
-        S.cat = cat; S.dict = dict; S.status = status; S.error = '';
+        S.ctx = ctx; S.cat = cat; S.dict = dict; S.status = status; S.error = '';
         // saved picks survive a refresh of the status; pickers are remounted against the new status
         say('');
       } catch (e) { if (my !== S.token) return; S.cat = null; S.error = e.message; say('Could not load the blocks: ' + e.message, true); palette.textContent = ''; return; }
