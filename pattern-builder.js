@@ -3,6 +3,34 @@
 // analytics.js resolveScope (engine.resolveScope). No cohort active is not an error: { cohort: null, patients: <all in scope> }.
 // Later tasks add routes here (dictionary, blocks, run). Self-test, no database:  node pattern-builder.js --selftest
 'use strict';
+const POPK = require('./population');
+const DOMAIN_ORDER = ['dx', 'rx', 'ob', 'pr', 'al', 'im'];   // checklist order; labels come from knowledge.js DOMAINS
+
+// Pure: how to call the existing dictionary build for a population key ('batch:x', 'group:x', or none).
+// knowledge.js builds one population at a time and refuses "all", so no key means building is blocked with a clear reason.
+function buildArgs(populationKey) {
+  const p = POPK.parse(populationKey);
+  if (!p) return { canBuild: false, build: null, blockedReason: 'The dictionary is built for one population (a batch or a group of batches). Select an active cohort that is bound to a population on the Analytics tab first.' };
+  return { canBuild: true, build: p.type === 'group' ? { batchGroup: p.name } : { batchId: p.name }, blockedReason: null };
+}
+
+// Pure: one row per domain from snomed_dictionary_meta rows. stale says why (or null).
+function dictionaryRows(labels, meta, hierVersion, scopeKey, cohortUpdatedAt) {
+  const cu = cohortUpdatedAt ? new Date(cohortUpdatedAt).getTime() : null;
+  return DOMAIN_ORDER.filter(k => labels[k]).map(k => {
+    const m = (meta || []).find(x => x.domain === k);
+    const built = !!(m && Number(m.concepts) > 0);
+    let staleReason = null;
+    if (m) {
+      if (scopeKey && m.scope_key !== scopeKey) staleReason = 'built for another population';
+      else if (hierVersion != null && m.hier_version != null && Number(m.hier_version) !== Number(hierVersion)) staleReason = 'the hierarchy changed after the build';
+      else if (cu !== null && m.built_at && new Date(m.built_at).getTime() < cu) staleReason = 'the cohort changed after the build';
+    }
+    return { key: k, label: labels[k], built, concepts: m ? Number(m.concepts) || 0 : 0, inData: m ? Number(m.in_data) || 0 : 0,
+      builtAt: m && m.built_at ? (m.built_at instanceof Date ? m.built_at.toISOString() : String(m.built_at)) : null,
+      scope: m ? m.scope || null : null, stale: staleReason !== null, staleReason };
+  });
+}
 
 // Pure: turn what resolveScope returned (and the cohort row, for the time stamp) into the shape the page shows.
 function contextShape(scope, row) {
@@ -30,10 +58,36 @@ function register(app, pool, engine, { fail }) {
       fail(res, 'Pattern Builder context', err);
     }
   });
+
+  // GET /api/pbuilder/dictionary: read-only status of the six domain dictionaries for the active cohort's population, with stale flags.
+  // Building and the demo hierarchy use the existing routes (POST /api/snomed/dictionary/build, POST /api/snomed/hierarchy/load).
+  app.get('/api/pbuilder/dictionary', async (req, res) => {
+    try {
+      const scope = await engine.resolveScope({});
+      const ba = buildArgs(scope.population);
+      let cohortUpdated = null;
+      if (scope.cohort) { const r = (await pool.query('SELECT updated_at FROM cohorts WHERE id = $1', [scope.cohort.id])).rows[0]; cohortUpdated = r && r.updated_at; }
+      let meta = [], hier = null, links = 0;
+      try {   // the dictionary tables are made on first use of the SNOMED builder: before that, nothing is built (not an error)
+        meta = (await pool.query('SELECT domain, scope, scope_key, concepts, in_data, built_at, hier_version FROM snomed_dictionary_meta')).rows;
+        const h = (await pool.query('SELECT version FROM snomed_hier_meta WHERE id = 1')).rows[0]; hier = h ? h.version : null;
+        links = Number((await pool.query('SELECT count(*) AS n FROM snomed_isa')).rows[0].n);
+      } catch (e) { meta = []; }
+      const labels = {}; for (const [k, d] of Object.entries(require('./knowledge').snomedQuery.DOMAINS)) labels[k] = d.label;
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, population: scope.population || null, cohort: scope.cohort ? { id: scope.cohort.id, name: scope.cohort.name } : null, hasHierarchy: links > 0, ...ba,
+        domains: dictionaryRows(labels, meta, hier, scope.population ? POPK.toKey(scope.population) : null, cohortUpdated) });
+    } catch (err) {
+      if (err && (err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message });
+      fail(res, 'Pattern Builder dictionary', err);
+    }
+  });
 }
 
 module.exports = register;
 module.exports.contextShape = contextShape;
+module.exports.buildArgs = buildArgs;
+module.exports.dictionaryRows = dictionaryRows;
 
 module.exports.selftest = async () => {
   const assert = require('assert');
@@ -57,6 +111,30 @@ module.exports.selftest = async () => {
   r = await call(); assert.strictEqual(r.status, 409); assert.ok(/not bound/.test(r.body.error));
   mk({ resolveScope: async () => { throw new Error('boom'); } }, []);
   r = await call(); assert.strictEqual(r.status, 500);
+  // P2: build arguments
+  assert.deepStrictEqual(buildArgs('batch:demo_1'), { canBuild: true, build: { batchId: 'demo_1' }, blockedReason: null });
+  assert.deepStrictEqual(buildArgs('group:demo'), { canBuild: true, build: { batchGroup: 'demo' }, blockedReason: null });
+  for (const k of [null, 'all', '']) { const b = buildArgs(k); assert.strictEqual(b.canBuild, false); assert.strictEqual(b.build, null); assert.ok(b.blockedReason); }
+  // P2: dictionary rows and stale flags
+  const L = { dx: 'Conditions', rx: 'Medications', ob: 'Labs', pr: 'Procedures', al: 'Allergies', im: 'Immunizations' };
+  const t1 = '2026-12-13T10:00:00Z', t0 = '2026-12-12T10:00:00Z';
+  const m = d => ({ domain: d, scope: 'x', scope_key: 'batch:a', concepts: 10, in_data: 4, built_at: new Date(t1), hier_version: 5 });
+  let rows = dictionaryRows(L, [m('dx')], 5, 'batch:a', t0);
+  assert.deepStrictEqual(rows.map(r => r.key), ['dx', 'rx', 'ob', 'pr', 'al', 'im']);
+  assert.ok(rows[0].built && !rows[0].stale && rows[0].concepts === 10 && rows[0].inData === 4);
+  assert.ok(!rows[1].built && !rows[1].stale && rows[1].builtAt === null);   // never built is not stale
+  assert.strictEqual(dictionaryRows(L, [m('dx')], 5, 'batch:b', t0)[0].staleReason, 'built for another population');
+  assert.strictEqual(dictionaryRows(L, [m('dx')], 6, 'batch:a', t0)[0].staleReason, 'the hierarchy changed after the build');
+  assert.strictEqual(dictionaryRows(L, [m('dx')], 5, 'batch:a', '2026-12-14T00:00:00Z')[0].staleReason, 'the cohort changed after the build');
+  assert.strictEqual(dictionaryRows(L, [m('dx')], 5, 'batch:a', null)[0].stale, false);   // no cohort: only population and hierarchy can make it stale
+  // P2: route with a mock pool (tables present, tables missing)
+  const route2 = async (pool, scope) => { Object.keys(routes).forEach(k => delete routes[k]); register(app, pool, { resolveScope: async () => scope }, { fail: (res, w, e) => res.status(500).json({ error: e.message }) });
+    let out = {}; await routes['/api/pbuilder/dictionary']({}, { set() {}, status(c) { out.status = c; return this; }, json(b) { out.body = b; return this; } }); return out; };
+  const q = (map) => ({ query: async sql => { for (const [k, v] of Object.entries(map)) if (sql.includes(k)) { if (v instanceof Error) throw v; return { rows: v }; } return { rows: [] }; } });
+  let o = await route2(q({ 'FROM cohorts': [{ updated_at: new Date(t0) }], snomed_dictionary_meta: [m('dx')], snomed_hier_meta: [{ version: 5 }], 'count(*)': [{ n: 3 }] }), { cohort: { id: 1, name: 'C' }, population: 'batch:a', patients: 9 });
+  assert.ok(o.body.success && o.body.canBuild && o.body.hasHierarchy && o.body.build.batchId === 'a' && o.body.domains[0].built && !o.body.domains[0].stale);
+  o = await route2(q({ snomed_dictionary_meta: new Error('relation does not exist') }), { cohort: null, population: null, patients: 4 });
+  assert.ok(o.body.success && !o.body.canBuild && !o.body.hasHierarchy && o.body.domains.every(d => !d.built && !d.stale), 'missing tables: nothing built, no error');
   console.log('pattern-builder.js self-test: all checks passed');
 };
 if (require.main === module && process.argv.includes('--selftest')) module.exports.selftest().catch(e => { console.error(e); process.exit(1); });
