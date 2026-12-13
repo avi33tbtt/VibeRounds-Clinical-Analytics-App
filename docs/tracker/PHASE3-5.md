@@ -64,7 +64,8 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Done when: the new cohort shows in Cohorts, activating it gives the same patient count in the Analytics tab and in the patient explorer, `GET /api/cohorts/:id/specs` works, and Open in Pattern Builder restores the same blocks.
   - Test: `pattern-builder-check.js` end to end (run, create, resolve through `resolveScope`, counts equal), `node --test cohort-specs-routes.test.js`.
 
-- [ ] **P9. English to query model (LLM)**
+- [x] **P9. English to query model (LLM)** (DONE 2026-12-13; UI is P10)
+  - **Result.** `pattern-ask.js` (route in `pattern-builder.js`). Candidates: names matching the question first, then the most common codes per domain (capped), so drug classes can be resolved; only domain, system, code, name are sent. Unknown codes are dropped and reported; one repair try; 422 if still unusable. Needs a dictionary built for the population. Tested with a mocked model only.
   - Files: `pattern-builder.js`, `pattern-query.js` (schema), maybe a small `pattern-llm.js`.
   - Do: `POST /api/pbuilder/ask { question, mode, enrich }`:
     1. Clean the question (length and character limits, same helper as `cleanQuestion`).

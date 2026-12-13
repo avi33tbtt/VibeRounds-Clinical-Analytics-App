@@ -188,5 +188,12 @@ module.exports = async PGlite => {
   const post = async (p, body) => { let code = 200, o; await P[p]({ body }, { set() {}, status(c) { code = c; return this; }, json(j) { o = j; return this; } }); return { code, o }; };
   let hr = await post('/api/pbuilder/cohort/preview', mb([DM])); assert.strictEqual(hr.code, 200, JSON.stringify(hr.o));
   hr = await post('/api/pbuilder/cohort', mb([DM])); assert.strictEqual(hr.code, 400);
+  // ---- P9: English to query on the real dictionary and compiler, with a mocked model ----
+  const R9 = {}; let prompt = '';
+  PB({ locals: { vrExpand: deps.expand }, get() {}, post: (p, h) => { R9[p] = h; } }, pool, engine, { fail: () => {}, getConfig: async () => ({ apiKey: 'k', model: 'm/x' }),
+    askModel: async (cfg, messages) => { prompt = messages[0].content; return JSON.stringify({ root: { op: 'and', children: [{ block: 'condition', codes: [{ sys: 'snomed', code: '44054006' }] }] } }); } });
+  let c9 = 200, o9; await R9['/api/pbuilder/ask']({ body: { question: 'people with type 2 diabetes', mode: 'v4' } }, { set() {}, status(c) { c9 = c; return this; }, json(j) { o9 = j; return this; } });
+  assert.strictEqual(c9, 200, JSON.stringify(o9)); assert.ok(prompt.includes('dx | snomed | 44054006 |')); assert.match(o9.explain, /44054006/);
+  assert.ok((await PB.runModel(deps2, { model: o9.model })).total >= 1, 'the built query runs');
   console.log('pattern-compile-check.js: all checks passed');
 };

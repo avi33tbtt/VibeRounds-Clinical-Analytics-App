@@ -299,7 +299,23 @@ async function saveCohort(deps, body) {
   return { cohort: out.body.cohort };
 }
 
-function register(app, pool, engine, { fail, readPool }) {
+function register(app, pool, engine, { fail, readPool, askModel, getConfig, fetchImpl }) {
+  // POST /api/pbuilder/ask { question, mode, enrich } -> a query model built from English (P9, pattern-ask.js). Nothing is run.
+  if (app.post) app.post('/api/pbuilder/ask', async (req, res) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const evidence = () => require('./evidence');
+      const out = await require('./pattern-ask').askPatterns({ pool, engine, askModel: askModel || evidence().askModel, getConfig: getConfig || evidence().getConfig, fetchImpl,
+        cleanQuestion: require('./analytics').sections.customAnalytic.cleanQuestion, modeArgs, countFacts,
+        compile: async model => (await compileModel({ pool, engine, expand: app.locals && app.locals.vrExpand }, model)).out }, req.body || {});
+      res.json({ success: true, ...out });
+    } catch (err) {
+      if (err && err.status) return res.status(err.status).json({ success: false, error: err.message });
+      console.error('Pattern Builder ask failed:', err && (err.code || 'error'));   // never the key or the question
+      res.status(500).json({ success: false, error: 'Building the query from English failed' });
+    }
+  });
+
   // POST /api/pbuilder/cohort/preview { model, scope, cohortStamp? } and POST /api/pbuilder/cohort { model, scope, name, description, expected? } (P8b)
   const cohortRoute = (path, fn, what) => { if (app.post) app.post(path, async (req, res) => {
     try {
@@ -566,6 +582,7 @@ module.exports.selftest = async () => {
     register(app, { query: async () => { throw new Error('relation does not exist'); } }, {}, { fail: (res, w, e) => res.status(500).json({ error: e.message }) });
     o2 = await get(); assert.ok(o2.success && o2.systems.every(x => !x.hierarchy && x.names === 0), 'missing tables: nothing loaded, no error');
     if (keep !== undefined) process.env.VR_ONLINE_TERMINOLOGY = keep; }
+  await require('./pattern-ask').selftest();
   console.log('pattern-builder.js self-test: all checks passed');
 };
 if (require.main === module && process.argv.includes('--selftest')) module.exports.selftest().catch(e => { console.error(e); process.exit(1); });

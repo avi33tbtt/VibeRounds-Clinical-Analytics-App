@@ -654,6 +654,7 @@ const RULES = [
   ['DELETE', /^\/api\/batches\/([^/]+)$/, 'batch.delete', 'data'],
   ['DELETE', /^\/api\/batch-groups\/([^/]+)$/, 'batch.group_delete', 'data'],
   ['POST',   /^\/api\/cohorts$/, 'cohort.create', 'cohort', { capture: 'cohort' }],
+  ['POST',   /^\/api\/pbuilder\/(ask)$/, 'ai.request', 'external'],                              // Pattern Builder English box: the question text goes to an external model
   ['POST',   /^\/api\/pbuilder\/cohort$/, 'cohort.create', 'cohort'],                             // Pattern Builder: Create cohort (P8b)
   ['PUT',    /^\/api\/cohorts\/([^/]+)$/, 'cohort.update', 'cohort', { capture: 'cohort' }],
   ['DELETE', /^\/api\/cohorts\/([^/]+)$/, 'cohort.delete', 'cohort'],

@@ -1,3 +1,5 @@
+- 2026-12-13 P9 DONE. pattern-ask.js, POST /api/pbuilder/ask (validated model, unknown codes dropped, one repair, audit ai.request). Selftest and PGlite with a mocked model; no real LLM call. No UI (P10).
+
 - 2026-12-13 P8b DONE. Create cohort from a run (narrow or whole population, ⓘ explains), count checked before save, source_query + Open in Pattern Builder. PGlite, jsdom; Chromium on Postgres 16 (150 synthetic: 16 = 16).
 
 # Patterns tracker: progress log (newest first)
