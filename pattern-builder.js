@@ -217,6 +217,7 @@ SELECT (SELECT count(*)::int FROM res) AS total, (SELECT count(*)::int FROM p) A
   const hide = small(total);
   return {
     mode: r.model.mode, enrich: r.model.enrich, asOf: r.scope.asOf, cohort: r.scope.cohort, cohortSize,
+    population: (r.scope && r.scope.population) || null, caseApp: !!require('./case-handoff-link').baseUrl(process.env),   // L3c: scope key for the Open in Case app link; caseApp = the address is set
     total: hide ? null : total, percent: hide || !cohortSize ? null : Math.round(1000 * total / cohortSize) / 10,
     hidden: hide ? `Fewer than ${floor} patients match, so the count and the patient ids are not shown.` : null,
     page, pageSize: size, hasMore: !hide && offset + size < Math.min(total, RUN.maxOffset + size), ids: hide ? [] : (typeof row.ids === 'string' ? JSON.parse(row.ids) : row.ids),

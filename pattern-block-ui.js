@@ -141,6 +141,12 @@
         const ids = node('div', undefined, 'display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;'); ids.setAttribute('data-pb', 'run-ids');
         for (const id of j.ids) { const a = node('button', id, 'padding:2px 8px;cursor:pointer;'); a.type = 'button'; a.setAttribute('data-act', 'open-patient'); a.title = 'Open in the patient explorer'; a.addEventListener('click', () => openPatient(id)); ids.append(a); }
         runEl.append(ids);
+        if (j.caseApp && j.population) {   // L3c: the same Open in Case app link as the explorer (POST /api/explorer/case-link); at most 20 patients, here the first 20 of this page
+          const n = Math.min(20, j.ids.length), ob = node('button', 'Open in Case app (' + (j.ids.length > 20 ? 'first ' : '') + n + ')', 'padding:3px 10px;cursor:pointer;margin:2px 0 6px;'); ob.type = 'button'; ob.setAttribute('data-act', 'open-case');
+          ob.title = 'Opens these patients (at most 20) in the Case app, in a new tab. Only the batch name and patient ids go in the link.';
+          ob.addEventListener('click', async () => { try { const r = await http('POST', '/api/explorer/case-link', { scope: j.population, ids: j.ids.slice(0, 20) }); win.open(r.url, '_blank', 'noopener'); } catch (e) { ob.textContent = 'Could not open: ' + e.message; } });
+          runEl.append(ob);
+        }
         const pg = node('div', undefined, 'display:flex;gap:6px;align-items:center;');
         const prev = node('button', 'Previous', 'padding:3px 10px;cursor:pointer;'), next = node('button', 'Next', 'padding:3px 10px;cursor:pointer;');
         prev.type = next.type = 'button'; prev.setAttribute('data-act', 'run-prev'); next.setAttribute('data-act', 'run-next');
