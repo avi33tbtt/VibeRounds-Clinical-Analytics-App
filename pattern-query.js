@@ -344,12 +344,11 @@
   // every block is an EXISTS / count over the plain `fhir_<type>` tables (never the dx / ob views), code lists are literal (hierarchy already expanded),
   // AND / OR / NOT map one to one. `asOf` (YYYY-MM-DD, the scope's data date) is written in as a literal: windows are fixed when the cohort is created.
   // Refused with a message that names the block (status 400, .errors): lab "outside the reference range" (P7b-b), high-cost percent (it ranks the whole cohort,
-  // so it cannot be a per-patient test), time relations that need death, first / last / mean results, or reference ranges; V3 / V5 (P7b-b).
+  // so it cannot be a per-patient test), time relations that need death, first / last / mean results, or reference ranges.
   function compileCriteria(model, opts) {
     opts = opts || {};
     const K = require('./knowledge').snomedQuery._test, blocksList = require('./pattern-blocks').BLOCKS;
     const refuse = (n, why) => { const b = blocksList.find(x => x.id === n.block), label = b ? b.label : n.block; const m = 'Cannot make cohort criteria from the "' + label + '" block: ' + why; throw Object.assign(new Error(m), { status: 400, errors: [{ id: n.id, message: m }] }); };
-    if (ENRICHED.includes(model.mode)) throw Object.assign(new Error('Cohort criteria for V3 and V5 (enrichment) are not built yet. Use V1, V2 or V4.'), { status: 400, errors: [] });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(opts.asOf || ''))) throw Object.assign(new Error('The data date of the cohort is not known.'), { status: 400, errors: [] });
     const lit = v => "'" + String(v).replace(/\u0000/g, '').replace(/'/g, "''") + "'";
     const nl = v => { const x = Number(v); if (!Number.isFinite(x)) throw Object.assign(new Error('A number in the query is not valid.'), { status: 400, errors: [] }); return String(x); };
@@ -375,6 +374,13 @@
         } else {
           const by = new Map(); for (const c of list) { if (!by.has(c.sys)) by.set(c.sys, []); by.get(c.sys).push(c.code); }
           match = '(' + [...by].map(([sys, codes]) => '(' + code + ' IN (' + [...new Set(codes)].map(lit).join(', ') + ') AND ' + K.sysCase(view, code, sysExpr) + ' = ' + lit(sys) + ')').join(' OR ') + ')';
+          if (ENRICHED.includes(model.mode) && (model.enrich || []).includes(view) && opts.enrichTable !== false) {   // V3 / V5: a record with no source code takes the approved code of its normalized text (code_enrichment, plain SQL)
+            const E = require('./analytics').enrich, D = E.ENRICH_DOMAINS[view], colOf = view === 'al' ? null : CODECOL[view];
+            const at = x => x.replace(/\bj\b/g, j).replace(/\bsubstance\b/g, a + '.substance').replace(/\(code\)/g, '(' + (colOf ? a + '.' + colOf : code) + ')');
+            const ok = E.ENRICH_OK.replace(/\b(status|assertion|code)\b/g, 'e.$1');
+            const by2 = [...by].map(([sys, codes]) => '(btrim(e.code) IN (' + [...new Set(codes)].map(lit).join(', ') + ') AND ' + K.sysCase(view, 'btrim(e.code)', 'e.system') + ' = ' + lit(sys) + ')').join(' OR ');
+            match = '(' + match + ' OR (' + at(D.src) + ' IS NULL AND EXISTS (SELECT 1 FROM code_enrichment e WHERE e.domain = ' + lit(view) + ' AND e.text_key = ' + E.normSql(at(D.name)) + ' AND ' + ok + ' AND (' + by2 + '))))';
+          }
         }
         const where = [match];
         if (n.status === 'active') { const st = K.STATUS[view]; where.push('COALESCE(lower(' + st.path.replace('json_content', j) + "), 'active') IN (" + st.active.map(lit).join(', ') + ')'); }
@@ -590,7 +596,7 @@
     const refused = (m, o, re) => assert.throws(() => compileCriteria(good(m), o), e => e.status === 400 && re.test(e.message));
     refused(q([{ block: 'high_cost', percent: 10 }]), { asOf: '2025-12-20' }, /"High-cost[^"]*" block/);
     refused(q([Object.assign({}, lab, { value: undefined, abnormal: true })]), { asOf: '2025-12-20' }, /reference range/);
-    refused(q([dm], 'v3'), { asOf: '2025-12-20' }, /V3 and V5/); refused(q([dm]), {}, /data date/);
+    refused(q([dm]), {}, /data date/);
     console.log('pattern-query selftest OK');
   }
 

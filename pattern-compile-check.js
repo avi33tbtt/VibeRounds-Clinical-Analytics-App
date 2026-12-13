@@ -61,7 +61,7 @@ module.exports = async PGlite => {
     const r = await compile(children, mode, op);
     let got; try { got = (await q(r.full, r.out.params)).rows.map(x => x.patient_id).join(''); } catch (e) { throw new Error(name + ': ' + e.message + '\n' + r.out.sql); }
     assert.strictEqual(got, want, name + ' -> ' + got + '\n' + r.out.sql + '\n' + JSON.stringify(r.out.params));
-    if (['v1', 'v2', 'v4'].includes(r.model.mode) && !SKIP_CRITERIA.has(name)) {   // P7b: the cohort criteria on the plain tables match the same patients
+    if (!SKIP_CRITERIA.has(name)) {   // P7b: the cohort criteria on the plain tables match the same patients
       const k = await PB.compileModel(deps, { mode: mode || 'v4', enrich: ['dx'], root: { op: op || 'and', children } }, { target: 'criteria' });
       const sql = 'SELECT patient_id FROM fhir_patient_q WHERE (' + k.criteria.replace(/\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization|coverage|eob)\b(?!_)/g, 'fhir_$1_q') + ') ORDER BY patient_id';
       let got2; try { got2 = (await q(sql)).rows.map(x => x.patient_id).join(''); } catch (e) { throw new Error(name + ' (criteria): ' + e.message + '\n' + k.criteria); }
@@ -125,7 +125,6 @@ module.exports = async PGlite => {
   const kc = (children, mode) => PB.compileModel(deps, { mode: mode || 'v4', enrich: ['dx'], root: { op: 'and', children } }, { target: 'criteria' });
   await assert.rejects(() => kc([{ block: 'high_cost', percent: 50 }]), e => e.status === 400 && /"High-cost[^"]*" block/.test(e.message));
   await assert.rejects(() => kc([lab({ abnormal: true })]), e => e.status === 400 && /reference range/.test(e.message));
-  await assert.rejects(() => kc([DM], 'v3'), e => e.status === 400 && /V3 and V5/.test(e.message));
   await assert.rejects(() => kc([cond('44054006', 'x', { code: 'x' })].concat(Array(1).fill({ block: 'condition', codes: Array.from({ length: 150 }, (_, i) => ({ sys: 'snomed', code: String(100000 + i) + 'x'.repeat(130) })) }))), e => e.status === 400 && /too long/.test(e.message));
   // warnings and refusals
   const w = await compile([lab({ value: gte8 }), { block: 'claim_count' }]); assert.deepStrictEqual(w.out.warnings, []);

@@ -33,8 +33,10 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Decisions: windows, ages and "now" use the scope's data date (`asOf`) written in as a literal, so a cohort's windows do not move; descendants are written as literal code lists; a patient's records are read from the same batch table as the patient (a record in another batch for the same id is not seen, unlike the views). Scalar tests are wrapped in `COALESCE(..., FALSE)` so NOT groups behave like the run. A list that is too long is refused with a message (no automatic shortening yet).
   - Refused with a message naming the block: high-cost percent (it ranks the whole cohort), time relation with first / last / mean or with death, V3 / V5.
 
-- [ ] **P7b-b. Criteria target, remaining parts**
-  - Do: lab "outside the reference range" (needs the Reference ranges logic as plain SQL), V3 / V5 (decide with a test whether the approved `code_enrichment` text keys can be written as plain SQL inside EXISTS; if not, snapshot cohort or disabled button, log it), shorten long code lists (ICD-10 families as `LIKE`, only when the result is identical on the data), `high_cost` only if a per-patient form is found (otherwise keep the refusal and say so in the UI).
+- [x] **P7b-b1. Criteria for V3 / V5** (DONE 2026-12-13). Decision: YES, approved `code_enrichment` text keys are plain SQL inside EXISTS (`normSql` of the record name = `text_key`, `ENRICH_OK` rule, source code wins). Tested: V3 and V5 cases in `pattern-compile-check.js` return the same patients as the run (planted record D). The cohort stays live, so it changes when decisions are approved later; if `code_enrichment` does not exist the criteria are written without it.
+
+- [ ] **P7b-b2. Criteria target, remaining parts**
+  - Do: lab "outside the reference range" (needs the Reference ranges logic as plain SQL), shorten long code lists (ICD-10 families as `LIKE`, only when the result is identical on the data), `high_cost` only if a per-patient form is found (otherwise keep the refusal and say so in the UI).
   - Done when: the same parity check passes for these cases or each one has a logged, tested refusal.
   - Test: `node pattern-builder-check.js`.
 

@@ -153,7 +153,7 @@ async function compileModel({ pool, engine, expand }, body, opts) {
     if (x.noHierarchy.length) warnings.push(x.noHierarchy.map(s => s.label).join(', ') + ' has no hierarchy loaded, so its codes are matched exactly.');
   }
   if (target === 'criteria') {   // P7b: the same model as one WHERE expression for a cohort (fhir_* tables, literal code lists, no views)
-    const c = Q.compileCriteria(model, { codes, asOf: scope.asOf }), r = require('./security').sqlGuard.prepareCriteria(c.criteria);
+    const enrichTable = !!(scope.enrich && scope.enrich.table), c = Q.compileCriteria(model, { codes, asOf: scope.asOf, enrichTable }), r = require('./security').sqlGuard.prepareCriteria(c.criteria);
     if (!r.ok) throw httpBad('These cohort criteria cannot be saved: ' + r.error + (/too long/.test(r.error) ? ' Use fewer codes, or "exact" instead of "descendants" on the blocks with long code lists.' : ''));
     return { model, scope, criteria: r.sql, out: { criteria: r.sql, explain: c.explain, warnings: [...new Set(warnings)], mode: model.mode, asOf: scope.asOf, cohort: scope.cohort, patientsInScope: scope.patients } };
   }
