@@ -2488,6 +2488,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 const peNone = t => `<div style="padding:8px 0; font-size:13px;">No ${t} imported for this patient.</div>`;
                 const peTable = (head, rows) => `<div style="overflow-x:auto;"><table class="data-table" style="font-size:12.5px;"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
                 const peD = d => escapeHtml(d || 'undated');
+                const peD2 = d => escapeHtml(d || '–');   // an optional date column: a dash when there is none, never "undated"
                 // Active vs not active, from the record's own status text (FHIR clinicalStatus for conditions, status for medications).
                 // Resolved, inactive, remission, completed, stopped and similar count as not active; a missing or unknown status counts as active.
                 const peInactiveSet = new Set(['resolved', 'inactive', 'remission', 'remitted', 'abated', 'completed', 'stopped', 'ended', 'finished', 'discontinued', 'cancelled', 'canceled', 'not-taken', 'entered-in-error', 'refuted']);
@@ -2501,8 +2502,8 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 const peGroupHead = (t, n) => `<div class="pe-year" style="margin-top:16px; color:var(--ink-2, #333);">${escapeHtml(t)} <span class="pe-note">${n}</span></div>`;
                 function peTimeline(r) {
                     const ev = [];
-                    r.conditions.forEach(x => ev.push({ d: x.date, k: 'condition', g: peIsActive(x.status) ? 'a' : 'r', t: x.display + (x.status && x.status !== 'active' ? ` (${x.status})` : '') }));
-                    r.medications.forEach(x => ev.push({ d: x.date, k: 'medication', g: peIsActive(x.status) ? 'a' : 'r', t: x.display + (x.dosage ? ' – ' + x.dosage : '') + (x.status && x.status !== 'active' ? ` (${x.status})` : '') }));
+                    r.conditions.forEach(x => ev.push({ d: x.date, k: 'condition', g: peIsActive(x.status) ? 'a' : 'r', t: x.display + (x.status && x.status !== 'active' ? ` (${x.status})` : '') + (x.resolved_date ? ` (resolved ${x.resolved_date})` : '') }));
+                    r.medications.forEach(x => ev.push({ d: x.date, k: 'medication', g: peIsActive(x.status) ? 'a' : 'r', t: x.display + (x.dosage ? ' – ' + x.dosage : '') + (x.status && x.status !== 'active' ? ` (${x.status})` : '') + (x.end_date ? ` (ends ${x.end_date})` : '') }));
                     r.procedures.forEach(x => ev.push({ d: x.date, k: 'procedure', t: x.display }));
                     r.encounters.forEach(x => ev.push({ d: x.start, k: 'encounter', t: [x.type || x.class, x.reason].filter(Boolean).join(': ') + (x.end && x.end !== x.start ? ` (until ${x.end})` : '') }));
                     r.immunizations.forEach(x => ev.push({ d: x.date, k: 'vaccine', t: x.display || x.code }));
@@ -2536,11 +2537,11 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 }
                 function peConditions(r) {
                     if (!r.conditions.length) return peNone('conditions');
-                    return peViewBar() + peTable(['Onset', 'Condition', 'Code', 'Status', 'Narrative'], peStatusRows(r.conditions, 5, x => `<tr><td>${peD(x.date)}</td><td>${escapeHtml(x.display)}</td><td class="pe-note">${escapeHtml(x.code || '')}</td><td>${escapeHtml(x.status || '–')}</td><td class="pe-note">${escapeHtml(x.note || '')}</td></tr>`));
+                    return peViewBar() + peTable(['Onset', 'Condition', 'Code', 'Status', 'Resolved', 'Narrative'], peStatusRows(r.conditions, 6, x => `<tr><td>${peD(x.date)}</td><td>${escapeHtml(x.display)}</td><td class="pe-note">${escapeHtml(x.code || '')}</td><td>${escapeHtml(x.status || '–')}</td><td>${peD2(x.resolved_date)}</td><td class="pe-note">${escapeHtml(x.note || '')}</td></tr>`));
                 }
                 function peMeds(r) {
                     if (!r.medications.length) return peNone('medications');
-                    return peViewBar() + peTable(['Prescribed', 'Medication', 'Code', 'Status', 'Dosage'], peStatusRows(r.medications, 5, x => `<tr><td>${peD(x.date)}</td><td>${escapeHtml(x.display)}</td><td class="pe-note">${escapeHtml(x.code || '')}</td><td>${escapeHtml(x.status || '–')}</td><td class="pe-note">${escapeHtml(x.dosage || '')}</td></tr>`));
+                    return peViewBar() + peTable(['Prescribed', 'Medication', 'Code', 'Status', 'Ends / ended', 'Dosage'], peStatusRows(r.medications, 6, x => `<tr><td>${peD(x.date)}</td><td>${escapeHtml(x.display)}</td><td class="pe-note">${escapeHtml(x.code || '')}</td><td>${escapeHtml(x.status || '–')}</td><td>${peD2(x.end_date)}</td><td class="pe-note">${escapeHtml(x.dosage || '')}</td></tr>`));
                 }
                 function peProcs(r) {
                     if (!r.procedures.length) return peNone('procedures');
@@ -2581,7 +2582,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                     const sec = (title, n, unit, body) => `<div class="pa-sec"><h4>${title} <span class="pe-note">${n} ${unit}</span></h4>${body}</div>`;
                     const range = ds => { const d = ds.filter(Boolean).sort(); return d.length ? (d[0] === d[d.length - 1] ? d[0] : d[0] + ' → ' + d[d.length - 1]) : 'undated'; };
 
-                    const dxText = x => x.display + (x.code ? ` [${x.code}]` : '') + (x.status && x.status !== 'active' ? ` (${x.status})` : '');
+                    const dxText = x => x.display + (x.code ? ` [${x.code}]` : '') + (x.status && x.status !== 'active' ? ` (${x.status})` : '') + (x.resolved_date ? ` (resolved ${x.resolved_date})` : '');
                     const dxAct = r.conditions.filter(x => peIsActive(x.status)), dxRes = r.conditions.filter(x => !peIsActive(x.status));
                     const dx = sec('Diagnoses', r.conditions.length, r.conditions.length === 1 ? 'record' : 'records', PE.view === 'time' ? list(r.conditions, 'condition', dxText)
                         : (dxAct.length ? peGroupHead('Active', dxAct.length) + list(dxAct, 'condition', dxText) : '') + (dxRes.length ? peGroupHead('Resolved / not active', dxRes.length) + list(dxRes, 'condition', dxText) : '') || list([], 'condition', dxText));

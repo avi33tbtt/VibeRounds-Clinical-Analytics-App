@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-13: resolved date and end date in the patient data explorer
+
+- **Conditions** now show a **Resolved** column: the FHIR abatement date (`abatementDateTime`, `abatementDate`, or the end of `abatementPeriod`). The Timeline and All records views add "(resolved YYYY-MM-DD)" to a condition that has one. A partial date such as `2021-06` is shown as it is; free text (`abatementString`) is never shown as a date. A dash means no resolved date in the record.
+- **Medications** show an **Ends / ended** column from the dosage bounds end (`timing.repeat.boundsPeriod.end`) or the dispense validity end. Medications have no real "resolved" date in FHIR, so this is the planned or recorded end, not a confirmed stop; the Status column still says whether it was stopped.
+- Read from the same row as before (`evidence.js` `detailSql`); no schema change and no new route. Check: `node evidence.js --selftest`, `npm run check:explorer` (PGlite; planted date shapes). Not looked at in a real browser. The synthetic data has no resolved conditions, so the new column shows a dash there; load FHIR with abatement dates to see it filled.
+
 ## 2026-12-13: docs and cleanup for the Pattern Builder (P14)
 
 - **Docs:** README section "Pattern Builder" replaces the "Patterns tab" placeholder (steps, routes, safety, checks, known gaps). `about.html` no longer describes the removed pattern library (draft, reviewed, active, retired); it now explains the block builder, Run, Compare, Create cohort, saved queries and the English box. ARCHITECTURE lists the `pattern-*.js` and `terminology-files.js` modules and where to look.

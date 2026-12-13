@@ -5,8 +5,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node population.js --selftest && node security.js --selftest && node knowledge.js --selftest && node snomed-scope.test.js && node analytics.js --selftest && node evidence.js --selftest && node synthetic.js --selftest && node research.js --selftest && node pathways.js --selftest && node disease-module.js --selftest && node synthetic-disease.js --selftest && node pattern-builder.js --selftest && node pattern-blocks.js --selftest && node pattern-query.js --selftest && node pattern-saved.js --selftest && node terminology-files.js --selftest && node --test http-limits.test.js && node pattern-builder-check.js && node --test market-rules-pack-parity.test.js",
+    "test": "node population.js --selftest && node security.js --selftest && node knowledge.js --selftest && node snomed-scope.test.js && node analytics.js --selftest && node evidence.js --selftest && node synthetic.js --selftest && node research.js --selftest && node pathways.js --selftest && node disease-module.js --selftest && node synthetic-disease.js --selftest && node pattern-builder.js --selftest && node pattern-blocks.js --selftest && node pattern-query.js --selftest && node pattern-saved.js --selftest && node terminology-files.js --selftest && node --test http-limits.test.js && node pattern-builder-check.js && node explorer-resolved-check.js && node --test market-rules-pack-parity.test.js",
     "check:pbuilder": "node pattern-builder-check.js",
+    "check:explorer": "node explorer-resolved-check.js",
     "check:modal": "bash code-picker-modal.check.sh",
     "check:terminology": "node terminology-files-check.js",
     "smoke": "node evidence.js --smoke",

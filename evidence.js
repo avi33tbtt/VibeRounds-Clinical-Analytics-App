@@ -1804,6 +1804,11 @@ function listSql(ctx, f) {
   return { countSql, pageSql, params: P, countParams: P.slice(0, P.length - 2) };
 }
 
+// FHIR dates may be partial ("2020", "2020-03"); keep the text up to 10 characters, and only when it starts like a year (free text is never shown as a date).
+const fhirDay = expr => `(CASE WHEN ${expr} ~ '^[0-9]{4}' THEN left(${expr}, 10) END)`;
+const RESOLVED_DX = fhirDay(`coalesce(nullif(dx.j->>'abatementDateTime', ''), nullif(dx.j->>'abatementDate', ''), nullif(dx.j->'abatementPeriod'->>'end', ''))`);
+const ENDED_RX = fhirDay(`coalesce(nullif(rx.j->'dosageInstruction'->0->'timing'->'repeat'->'boundsPeriod'->>'end', ''), nullif(rx.j->'dispenseRequest'->'validityPeriod'->>'end', ''))`);
+
 function detailSql(ctx) {
   const agg = sub => `(SELECT coalesce(json_agg(t), '[]'::json) FROM (${sub} LIMIT ${MAX_ROWS + 1}) t)`;
   const text = col => `left(regexp_replace(regexp_replace(coalesce(${col}, ''), '<[^>]*>', ' ', 'g'), '\\s+', ' ', 'g'), 400)`;
@@ -1811,9 +1816,9 @@ function detailSql(ctx) {
     SELECT
       (SELECT row_to_json(t) FROM (SELECT p.patient_id AS id, ${NAME} AS name, p.gender, ${D('p.birth_date')} AS birth_date,
          date_part('year', age(ref.d, p.birth_date))::int AS age, ref.d::text AS as_of, p.pj AS resource FROM p, ref WHERE p.patient_id = $1) t) AS patient,
-      ${agg(`SELECT dx.code, dx.code_system AS system, ${DISP.dx} AS display, ${D('dx.onset_date')} AS date, dx.j->'clinicalStatus'->'coding'->0->>'code' AS status,
+      ${agg(`SELECT dx.code, dx.code_system AS system, ${DISP.dx} AS display, ${D('dx.onset_date')} AS date, dx.j->'clinicalStatus'->'coding'->0->>'code' AS status, ${RESOLVED_DX} AS resolved_date,
                ${text(`dx.j->'text'->>'div'`)} AS note FROM dx WHERE dx.patient_id = $1 ORDER BY dx.onset_date NULLS LAST, dx.code`)} AS conditions,
-      ${agg(`SELECT rx.code, ${DISP.rx} AS display, ${D('rx.prescribed_date')} AS date, rx.j->>'status' AS status, rx.j->'dosageInstruction'->0->>'text' AS dosage,
+      ${agg(`SELECT rx.code, ${DISP.rx} AS display, ${D('rx.prescribed_date')} AS date, rx.j->>'status' AS status, ${ENDED_RX} AS end_date, rx.j->'dosageInstruction'->0->>'text' AS dosage,
                ${text(`rx.j->'text'->>'div'`)} AS note FROM rx WHERE rx.patient_id = $1 ORDER BY rx.prescribed_date NULLS LAST, rx.code`)} AS medications,
       ${agg(`SELECT ob.code, ob.code_system AS system, ${DISP.ob} AS display, ob.value, ob.unit, ${D('ob.effective_date')} AS date,
                ob.j->'interpretation'->0->'coding'->0->>'code' AS interp, ob.j->'referenceRange'->0->'high'->>'value' AS hi, ob.j->'referenceRange'->0->'low'->>'value' AS lo,
@@ -1880,7 +1885,7 @@ function register(app, pool, engine, { fail }) {
 }
 
 module.exports = register;
-module.exports.pure = { stripHtml, likeEsc, labFlag, listSql, detailSql, shapeDetail };
+module.exports.pure = { fhirDay, RESOLVED_DX, ENDED_RX, stripHtml, likeEsc, labFlag, listSql, detailSql, shapeDetail };
 
 // ---- self-test ----------------------------------------------------------------------------------------------
 module.exports.selftest = () => {
@@ -1904,6 +1909,7 @@ module.exports.selftest = () => {
   const s2 = listSql(ctx, { gender: null, ageMin: null, ageMax: null, q: '', concept: '', sort: 'bogus', limit: 10, offset: 0 });
   assert.deepStrictEqual(s2.params, [10, 0]); assert.ok(!/WHERE lower/.test(s2.pageSql));
   assert.ok(/\$1/.test(detailSql(ctx)));
+  assert.ok(/abatementDateTime/.test(detailSql(ctx)) && /AS resolved_date/.test(detailSql(ctx)) && /AS end_date/.test(detailSql(ctx)), 'detail query reads the resolved and end dates');
   // shapeDetail
   const big = Array.from({ length: MAX_ROWS + 1 }, (_, i) => ({ code: 'c' + i, display: null, note: '<div>x</div>' }));
   const sh = shapeDetail({ patient: { id: 'p1' }, conditions: big, medications: [], labs: [{ code: hb.code, display: 'HbA1c', value: String(hb.thr + 2), unit: hb.unit, date: '2024-01-01' }, { code: 'z', value: null, text_value: 'positive' }],
