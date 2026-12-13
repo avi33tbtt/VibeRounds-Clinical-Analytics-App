@@ -96,7 +96,7 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Do: audit actions `pbuilder.compile`, `pbuilder.run`, `pbuilder.ask` in `security.js` (details: counts and ids only, never the question text or patient rows); permissions as `app:access`; body size limits in `http-limits.js` for `/api/pbuilder/ask`; confirm the read-only lock still applies. Add selftest rows to `security.js`.
   - Test: `node security.js --selftest`.
 
-- [ ] **P14. Docs and cleanup**
+- [x] **P14. Docs and cleanup**
   - Do: README section "Pattern Builder", ARCHITECTURE and about page text, CHANGES entry, add `npm run check:pbuilder` and the new selftests to the `test` script, update this tracker's snapshot.
   - Test: `npm test`.
 

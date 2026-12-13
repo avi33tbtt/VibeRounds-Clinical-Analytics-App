@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: P13 (see LOG; audit actions, body limits, saved queries closed to the read-only role)
-- Next task: P14 (docs and cleanup); P5d (needs real Loinc.csv and clinician review) and P5e can run in parallel
+- Last task delivered: P14 (see LOG; README, about page, ARCHITECTURE, CHANGES, `npm test` additions)
+- Next task: P5d (needs real Loinc.csv and clinician review) and P5e; all other Pattern Builder tasks are done
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -57,7 +57,7 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [x] | P11 | Save, load, export, import queries | PHASE3-5 |
 | [x] | P12 | Compare modes (V2/V3, V4/V5) | PHASE3-5 |
 | [x] | P13 | Security, audit, limits | PHASE3-5 |
-| [ ] | P14 | Docs and cleanup | PHASE3-5 |
+| [x] | P14 | Docs and cleanup | PHASE3-5 |
 | [x] | C1 | Chronic disease control: custom LOINC measure (value, unit, tracking) | PHASE-C-CONTROL |
 | [x] | S1 | Preventive screening: custom code, eligibility, interval | PHASE-S-SCREENING |
 | [x] | U1-U7 | Choose by code in other analytics | PHASE-U-CODES |

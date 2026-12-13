@@ -1,5 +1,12 @@
 # Changes
 
+## 2026-12-13: docs and cleanup for the Pattern Builder (P14)
+
+- **Docs:** README section "Pattern Builder" replaces the "Patterns tab" placeholder (steps, routes, safety, checks, known gaps). `about.html` no longer describes the removed pattern library (draft, reviewed, active, retired); it now explains the block builder, Run, Compare, Create cohort, saved queries and the English box. ARCHITECTURE lists the `pattern-*.js` and `terminology-files.js` modules and where to look.
+- **Tests:** `npm test` now also runs `http-limits.test.js` and `check:pbuilder` (planted data in PGlite; it prints a skip message and passes if `@electric-sql/pglite` is not installed). They run before `market-rules-pack-parity.test.js`.
+- **Found, not fixed (outside this task):** `market-rules-pack-parity.test.js` fails: `disease-modules/htn.json` changed (S12.11a) after the Marketplace rules pack was built. The pack has to be rebuilt in the Marketplace repo; the module file was not touched.
+- Open: P5d (LOINC groups) and P5e (cross-walk, drug classes) need the real `Loinc.csv` and a clinician review.
+
 ## 2026-12-13: security, audit and limits for the Pattern Builder (P13)
 
 - **Audit:** Ask, Compile, Run and Compare are recorded as `pbuilder.ask` (category external; it used to be `ai.request`), `pbuilder.compile`, `pbuilder.run` and `pbuilder.compare`, with counts only: mode, number of blocks, cohort id, totals, how many ids were returned. Never the question text, SQL, code lists, block settings or patient ids. A count under the minimum cell size is not logged (only "hidden"). A refused request records no details. A run without sign-in is recorded as denied.

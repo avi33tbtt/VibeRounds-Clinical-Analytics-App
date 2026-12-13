@@ -1,3 +1,5 @@
+- 2026-12-13 P14 DONE. README "Pattern Builder", about page rewritten (old library text removed), ARCHITECTURE modules, CHANGES; npm test adds http-limits, pattern-builder-check. Found: market-rules-pack-parity fails (htn.json changed after pack build), untouched.
+
 - 2026-12-13 P13 DONE. Audit pbuilder.ask/compile/run/compare (counts only, no question/SQL/codes/ids); 16 KB limit on ask, 1 MB on other builder routes; pattern_queries closed to the read-only role (lock list, db-readonly.sql, lock after lazy create, SQL guard). All app:access.
 
 - 2026-12-13 P12 DONE. compareModes + POST /api/pbuilder/compare (v2v3, v4v5; no enrichment vs ticked domains, all six if none ticked, small cells hide the difference); Compare button and side-by-side table on the tab. Planted enrichment row (PGlite), jsdom.

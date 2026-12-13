@@ -361,9 +361,33 @@ Routes: `GET /login`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api
 
 `AUTH_DISABLED=true` turns the gate off for local development only; it is ignored when `NODE_ENV=production`.
 
-## Patterns tab
+## Pattern Builder (Patterns tab)
 
-The old pattern encyclopedia was removed (task P0b). The tab shows a placeholder while the new Pattern Builder is built; the plan is in `PATTERNS_TRACKER.md`. The old tables (`patterns`, `pattern_history`, `pattern_runs`) are not dropped; `drop-pattern-tables.sql` drops them and is never run automatically.
+Prototype. Synthetic or de-identified data only. Not for clinical use. Every code list and threshold shipped in a block is a **demo value** until a named clinician reviews it. The plan and task history are in `PATTERNS_TRACKER.md` and `docs/tracker/`.
+
+The Patterns tab answers one question on the **selected cohort**: *how many patients match this combination of conditions, labs, drugs, visits and outcomes?* You build the combination from blocks on a canvas; the server turns it into one read-only SQL query. A model never writes SQL.
+
+**Steps**
+1. **Cohort and method.** The tab shows the selected cohort. Pick a method, V1 to V5 (text, codes, enriched codes, codes with time, enriched codes with time). Blocks a method cannot use are greyed out with the reason.
+2. **Dictionary and terminology.** *Build / refresh dictionary* lists the codes found in the data (stale dictionaries are flagged). The *Terminology setup* panel loads real code files (SNOMED CT, LOINC, RxNorm, CVX and ICD-10; `.txt .csv .tsv .rrf .gz .zip`) that you upload or put in the terminology folder (`VR_TERMINOLOGY_DIR`, default `./terminology-files`; no file is bundled and a path outside it is refused). A `.zip` is read with the system `unzip`, a `.gz` with a stream; no `yauzl`. WHO ICD-10 goes in through the generic `code,name,parent` CSV. Online servers (`tx.fhir.org`, NLM Clinical Tables, NLM RxNav) are optional code suggestions, off by default; `VR_ONLINE_TERMINOLOGY=off` forbids them for the whole server. ICD-10 here means **WHO ICD-10**, not ICD-10-CM.
+3. **Blocks.** 19 blocks in 11 groups (`pattern-blocks.js`): Condition, Lab result, Medication, Procedure, Allergy, Immunization, Age and sex, Visits in a window, Length of stay, ICU stay, Readmission within N days, Discharge disposition, Payer type, Coverage gap, Claim amount, Claim count, High-cost patient, Death, Last-seen gap. Coded blocks use the shared code picker. The Lab block needs a unit; results in another unit are never compared. The block palette shows how many patients in the cohort have data for each block.
+4. **Canvas.** Nest AND / OR / NOT, use *between*, *at least N*, and a time relation (B within N days after A) in V4 and V5. Move, undo, clear.
+5. **Create query.** Shows the SQL in plain words and a plan check, and the cohort criteria for the same logic. A few blocks are refused as cohort criteria and the reason is shown (abnormal lab, high cost).
+6. **Run.** Total, percent of the cohort, a funnel (patients left after each block), and paged patient ids that open in the explorer. Counts under the minimum cell size (`PATHWAY_MIN_CELL`, default 5) are hidden. A run, compile or compare for a cohort that is no longer the active one is refused with a message to run again.
+7. **Compare.** *Compare V2 and V3* or *V4 and V5* runs the same blocks without and with approved enrichment and shows both counts and the difference (counts only).
+8. **Create cohort.** Turns a run into a new cohort, which becomes **active at once** (the button says so). The count is checked before saving.
+9. **English box.** Type a question; an external model (OpenRouter settings as elsewhere) proposes blocks from the codes in your dictionary. Unknown codes are dropped, blocks stay editable, Undo restores the canvas. The model never sees patient rows or counts.
+10. **Saved queries.** Save, open, update, export (`.pattern-query.json`), import and delete, per person (limit 200). A saved query holds blocks and settings only, never patient data or a cohort id; opening it warns if the cohort changed since saving.
+
+**Routes** (all need only `app:access`; builder routes in `pattern-builder.js`, saved queries in `pattern-saved.js`): `GET /api/pbuilder/context | blocks | dictionary | terminology`, `POST /api/pbuilder/mode | ask | compile | run | compare | cohort | cohort/preview`, `GET/POST /api/pbuilder/queries`, `GET/DELETE /api/pbuilder/queries/:id`, `GET /api/pbuilder/queries/:id/export`, `POST /api/pbuilder/queries/import`. Terminology files: `/api/terminology/*`.
+
+**Safety.** Runs, compiles and compares read through the read-only pool in a READ ONLY transaction; the saved-queries table `pattern_queries` is closed to the read-only role. The audit log records `pbuilder.ask` (category external), `pbuilder.compile`, `pbuilder.run`, `pbuilder.compare` with counts and ids only, never question text, SQL, codes or patient rows. Body limits: 16 KB for `ask` (`PBUILDER_ASK_MAX_BYTES`), 1 MB for the other builder routes (`PBUILDER_MAX_BYTES`), `TERMINOLOGY_MAX_BYTES` (2 GB) for uploads.
+
+**Checks.** `npm test` runs the pure and mock-route selftests (`pattern-blocks.js`, `pattern-query.js`, `pattern-builder.js`, `pattern-ask.js`, `pattern-saved.js`, `terminology-files.js`) and `http-limits.test.js`. `npm run check:pbuilder` runs the SQL checks on planted data in PGlite (`npm install --no-save @electric-sql/pglite`; skipped with a message if it is missing). `npm run test:blocks` and `npm run test:picker` need `jsdom`. Not yet tested in a real browser on every path, nor on a real Postgres with the real `vibe_readonly` role.
+
+**Known gaps.** LOINC grouping, cross-walks and drug classes (P5d, P5e) are open and need the real `Loinc.csv` and a clinician review. A pattern is an association in the record, not a cause, and a run is a descriptive count in one cohort.
+
+**Old Patterns tab.** The old pattern encyclopedia was removed (task P0b). Its tables (`patterns`, `pattern_history`, `pattern_runs`) are not dropped; `drop-pattern-tables.sql` drops them and is never run automatically.
 
 ## Reference ranges (Reference ranges tab)
 

@@ -17,12 +17,17 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | `pathways.js` | care pathways and cohort trajectory |
 | `diseases.js`, `disease-module.js`, `disease-modules/` | disease modules (add one: `docs/HOW_TO_ADD_A_DISEASE.md`) |
 | `lab-ranges.js`, `research.js`, `synthetic*.js` | ranges, research, synthetic data |
+| `pattern-builder.js`, `pattern-blocks.js`, `pattern-query.js` | Pattern Builder: routes (`/api/pbuilder/*`), block catalog, query model, validator and SQL / cohort-criteria compiler |
+| `pattern-ask.js`, `pattern-saved.js` | English to blocks (model output validated, never SQL); saved queries (`pattern_queries`) |
+| `pattern-block-ui.js`, `pattern-builder-ui.js`, `code-picker-ui.js` | Patterns tab in the browser: palette, canvas, Run, Compare, English box, shared code picker |
+| `terminology-files.js` | real terminology files: upload, safe load, job progress (`/api/terminology/*`) |
 | `emr-feed.fixture.json`, `emr-*.test.js` | EMR feed fixture and read-only tests |
 
 ## Where to look
 | Task | Open |
 |---|---|
 | plan / tracker | `PLAN.md`, `DISEASE_MODULE_PLAN_AND_TRACKER.md` (grep) |
+| Pattern Builder (Patterns tab) | `PATTERNS_TRACKER.md` first, then only the file it names in `docs/tracker/`; README "Pattern Builder"; `npm run check:pbuilder` |
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
 | which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `case-file-ui.js` (Import data tab card), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js`, `case-file-ui.test.js`; the same route and card also answer which analytics specs the files can feed (S7.09c3): `spec-check.js`, `case-file-spec.check.py` (browser check) |
