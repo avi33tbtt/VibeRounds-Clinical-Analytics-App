@@ -3505,17 +3505,49 @@ def({
 // ---- 11. Allergy profile & drug-allergy conflicts --------------------------------------
 const ACODE = `j->'code'->'coding'->0->>'code'`;
 const ADATE = `NULLIF(COALESCE(j->>'recordedDate', j->>'onsetDateTime'),'')::timestamp`;
+// U5: "Your own allergen and drugs": the conflict check for any allergen code(s) against any RxNorm drug code(s). The penicillin / amoxicillin check stays as it is.
+// The custom sections come after the built-in ones. Codes go through q.add(); a typed list wins over the one picked from the data. V1 has no codes and refuses.
+const AL_MODES = ['v2', 'v3', 'v4', 'v5'];
+const alParams = [
+  { name: 'alitem', label: 'Your allergen in the data (code)', type: 'select', fromData: 'al', modes: AL_MODES },
+  { name: 'alcodes', label: 'or allergen code(s), comma separated', type: 'text', modes: AL_MODES },
+  { name: 'aldrugs', label: 'Drug RxNorm code(s) that conflict with it, comma separated', type: 'text', modes: AL_MODES }
+];
+function alPlan(a) {
+  const typed = parseCodeList(a.alcodes, 'allergen'), allergens = typed.length ? typed : parseCodeList(a.alitem, 'allergen'), drugs = parseCodeList(a.aldrugs, 'drug');
+  if (!allergens.length && !drugs.length) return null;   // no custom check asked for
+  if (!allergens.length) throw bad400('Choose the allergen from the list, or type its code(s)');
+  if (!drugs.length) throw bad400('Type the RxNorm code(s) of the drug(s) to check against this allergen');
+  return { allergens, drugs };
+}
+const alCheck = (c, m) => S('check', 'Allergen and drug code(s) chosen', q => `${c.with}
+  SELECT (SELECT count(*) FROM al WHERE ${ACODE} = ANY(${q.add(m.allergens, 'text[]')}))::int AS allergy_records, (SELECT count(DISTINCT patient_id) FROM al WHERE ${ACODE} = ANY(${q.add(m.allergens, 'text[]')}))::int AS allergic_patients,
+    (SELECT count(*) FROM rx WHERE code = ANY(${q.add(m.drugs, 'text[]')}))::int AS drug_records,
+    CASE WHEN NOT EXISTS (SELECT 1 FROM al WHERE ${ACODE} = ANY(${q.add(m.allergens, 'text[]')})) THEN 'No results for this allergen code'
+         WHEN NOT EXISTS (SELECT 1 FROM rx WHERE code = ANY(${q.add(m.drugs, 'text[]')})) THEN 'No results for this drug code' ELSE '' END AS note`);
+const alCustomEver = (c, m) => S('custom', 'Your allergen: patients ever prescribed the chosen drug(s) (no dates)', q => `${c.with},
+  ap AS (SELECT DISTINCT patient_id FROM al WHERE ${ACODE} = ANY(${q.add(m.allergens, 'text[]')}))
+  SELECT (SELECT count(*) FROM ap)::int AS allergic_patients, count(DISTINCT patient_id)::int AS also_on_drug,
+    ${pct('count(DISTINCT patient_id)', '(SELECT count(*) FROM ap)')} AS pct_also_on_drug
+  FROM rx WHERE code = ANY(${q.add(m.drugs, 'text[]')}) AND patient_id IN (SELECT patient_id FROM ap) HAVING (SELECT count(*) FROM ap) >= ${U2_MIN()}`);
+const alCustomAfter = (c, m) => S('custom', 'Your allergen: chosen drug(s) prescribed AFTER the allergy was recorded', q => `${c.with},
+  ap AS (SELECT patient_id, min(${ADATE}) AS recorded FROM al WHERE ${ACODE} = ANY(${q.add(m.allergens, 'text[]')}) GROUP BY patient_id),
+  ev AS (SELECT DISTINCT r.patient_id FROM rx r JOIN ap ON ap.patient_id = r.patient_id WHERE r.code = ANY(${q.add(m.drugs, 'text[]')})),
+  cf AS (SELECT DISTINCT r.patient_id FROM rx r JOIN ap ON ap.patient_id = r.patient_id WHERE r.code = ANY(${q.add(m.drugs, 'text[]')}) AND r.prescribed_date > ap.recorded)
+  SELECT (SELECT count(*) FROM ap)::int AS allergic_patients, (SELECT count(*) FROM ev)::int AS ever_on_drug, (SELECT count(*) FROM cf)::int AS true_conflicts,
+    ${pct('(SELECT count(*) FROM cf)', '(SELECT count(*) FROM ap)')} AS pct_conflict
+  WHERE (SELECT count(*) FROM ap) >= ${U2_MIN()}`);
 def({
   id: 'allergy_profile', category: 'Safety', title: 'Allergy profile & drug-allergy conflicts',
-  description: 'V1: allergens named in text. V2: patients per allergen code, severity, reactions, and penicillin-allergic patients ever prescribed amoxicillin. V4: new allergy records per year and conflicts where amoxicillin was prescribed AFTER the allergy was recorded.',
-  params: [],
-  v1: (a, c) => [S('allergens', 'Allergens named in text', (q) => `${c.with}, ${conceptCte(q, entriesOf(T.ALLERGENS))}, h AS (${hitsSql(['al'])})
+  description: 'V1: allergens named in text. V2: patients per allergen code, severity, reactions, and penicillin-allergic patients ever prescribed amoxicillin. V4: new allergy records per year and conflicts where amoxicillin was prescribed AFTER the allergy was recorded. Your own allergen and drugs (V2-V5): choose an allergen code from the data (or type code(s)) and type the RxNorm code(s) of the drug(s) to check; an extra section follows the built-in ones; an unknown code says "No results for this code"; groups under the minimum cell size are not shown. Your settings are not clinical advice.',
+  params: alParams,
+  v1: (a, c) => { if (alPlan(a)) throw bad400('Your own allergen needs codes: use V2 to V5'); return [S('allergens', 'Allergens named in text', (q) => `${c.with}, ${conceptCte(q, entriesOf(T.ALLERGENS))}, h AS (${hitsSql(['al'])})
       SELECT label AS allergen, count(DISTINCT patient_id)::int AS patients, ${pct('count(DISTINCT patient_id)', '(SELECT count(*) FROM p)')} AS pct_of_patients FROM h GROUP BY label ORDER BY patients DESC`),
     S('conflicts', 'Penicillin allergy in text and amoxicillin in medication text', (q) => `${c.with}, ${conceptCte(q, [{ key: 'pen', label: 'penicillin', terms: T.ALLERGENS.penicillin.terms }])},
       ap AS (SELECT DISTINCT patient_id FROM (SELECT patient_id, ${TXT.al} AS txt FROM al) t JOIN concepts c ON t.txt ~* c.pos AND t.txt !~* c.neg),
       rp AS (SELECT DISTINCT patient_id FROM (SELECT patient_id, ${TXT.rx} AS txt FROM rx) t WHERE txt ~* ${q.add(POS(T.MEDICATIONS.amoxicillin.terms), 'text')})
-      SELECT (SELECT count(*) FROM ap)::int AS penicillin_allergic_patients, count(*)::int AS also_on_amoxicillin FROM rp WHERE patient_id IN (SELECT patient_id FROM ap)`)],
-  v3: (a, c) => [
+      SELECT (SELECT count(*) FROM ap)::int AS penicillin_allergic_patients, count(*)::int AS also_on_amoxicillin FROM rp WHERE patient_id IN (SELECT patient_id FROM ap)`)]; },
+  v3: (a, c) => { const m = alPlan(a); return [
     S('allergens', 'Patients per allergen code with severity', () => `${c.with}
       SELECT ${ACODE} AS allergen_code, COALESCE(max(substance), '') AS allergen, count(DISTINCT patient_id)::int AS patients,
         count(*) FILTER (WHERE severity = 'severe')::int AS severe, ${pct("count(*) FILTER (WHERE severity = 'severe')", 'count(*)')} AS pct_severe
@@ -3523,14 +3555,16 @@ def({
     S('reactions', 'Reaction and severity', () => `${c.with} SELECT COALESCE(reaction,'unknown') AS reaction, COALESCE(severity,'unknown') AS severity, count(*)::int AS records FROM al GROUP BY 1,2 ORDER BY records DESC`),
     S('conflicts', 'Penicillin-allergic patients ever prescribed amoxicillin (no dates)', (q) => `${c.with},
       ap AS (SELECT DISTINCT patient_id FROM al WHERE ${ACODE} = ${q.add(T.ALLERGENS.penicillin.code, 'text')})
-      SELECT (SELECT count(*) FROM ap)::int AS penicillin_allergic_patients, count(DISTINCT patient_id)::int AS also_on_amoxicillin FROM rx WHERE code = ${q.add(T.MEDICATIONS.amoxicillin.code, 'text')} AND patient_id IN (SELECT patient_id FROM ap)`)],
-  v4: (a, c) => [
+      SELECT (SELECT count(*) FROM ap)::int AS penicillin_allergic_patients, count(DISTINCT patient_id)::int AS also_on_amoxicillin FROM rx WHERE code = ${q.add(T.MEDICATIONS.amoxicillin.code, 'text')} AND patient_id IN (SELECT patient_id FROM ap)`),
+    ...(m ? [alCheck(c, m), alCustomEver(c, m)] : [])]; },
+  v4: (a, c) => { const m = alPlan(a); return [
     S('by_year', 'New allergy records per year by severity', () => `${c.with}
       SELECT EXTRACT(YEAR FROM ${ADATE})::int AS year, COALESCE(severity,'unknown') AS severity, count(*)::int AS records FROM al WHERE ${ADATE} IS NOT NULL GROUP BY 1,2 ORDER BY 1,2`),
     S('conflicts', 'Amoxicillin prescribed AFTER a penicillin allergy was recorded', (q) => `${c.with},
       ap AS (SELECT patient_id, min(${ADATE}) AS recorded FROM al WHERE ${ACODE} = ${q.add(T.ALLERGENS.penicillin.code, 'text')} GROUP BY patient_id),
       cf AS (SELECT DISTINCT r.patient_id FROM rx r JOIN ap ON ap.patient_id = r.patient_id WHERE r.code = ${q.add(T.MEDICATIONS.amoxicillin.code, 'text')} AND r.prescribed_date > ap.recorded)
-      SELECT (SELECT count(*) FROM ap)::int AS penicillin_allergic_patients, (SELECT count(*) FROM cf)::int AS true_conflicts, ${pct('(SELECT count(*) FROM cf)', '(SELECT count(*) FROM ap)')} AS pct_conflict`)]
+      SELECT (SELECT count(*) FROM ap)::int AS penicillin_allergic_patients, (SELECT count(*) FROM cf)::int AS true_conflicts, ${pct('(SELECT count(*) FROM cf)', '(SELECT count(*) FROM ap)')} AS pct_conflict`),
+    ...(m ? [alCheck(c, m), alCustomAfter(c, m)] : [])]; }
 });
 
 // ---- 12. Procedure volume ----------------------------------------------------------------
@@ -3821,6 +3855,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     const optsFor = async p => {
       if (p.fromData === 'ob') return [{ value: '', label: '(type codes below)' }, ...await testOptions(scopeOpts)];
       if (p.fromData === 'rx') return [{ value: '', label: '(type codes below)' }, ...await drugOptions(scopeOpts)];
+      if (p.fromData === 'al') return [{ value: '', label: '(type codes below)' }, ...await allergenOptions(scopeOpts)];
       if (p.fromData === 'vax') return [{ value: '', label: '(type codes below)' }, ...await vaxOptions(scopeOpts)];
       if (p.fromData === 'screen') return [{ value: '', label: '(type codes below)' }, ...await screenOptions(scopeOpts)];
       if (p.fromData === 'cond') {
@@ -3907,6 +3942,19 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
       const ctx = await resolveScope(scopeOpts);
       const r = await pool.query(`${ctx.with} SELECT code, mode() WITHIN GROUP (ORDER BY j->'medicationCodeableConcept'->'coding'->0->>'display') AS display, count(DISTINCT patient_id)::int AS patients
         FROM rx WHERE code IS NOT NULL GROUP BY 1 ORDER BY patients DESC, 1 LIMIT 500`);
+      const list = r.rows.map(x => ({ value: x.code, label: `${x.display || x.code} (${x.code}) (${x.patients} patients)` }));
+      if (list.length) conceptCache.set(key, list);
+      return list;
+    } catch (e) { return []; }
+  }
+  // U5: allergens in the scope, one option per code (the code is the value). No data or any error = an empty list.
+  async function allergenOptions(scopeOpts = {}) {
+    const key = 'al:' + scopeKey(scopeOpts);
+    if (conceptCache.has(key)) return conceptCache.get(key);
+    try {
+      const ctx = await resolveScope(scopeOpts);
+      const r = await pool.query(`${ctx.with} SELECT ${ACODE} AS code, mode() WITHIN GROUP (ORDER BY substance) AS display, count(DISTINCT patient_id)::int AS patients
+        FROM al WHERE ${ACODE} IS NOT NULL GROUP BY 1 ORDER BY patients DESC, 1 LIMIT 500`);
       const list = r.rows.map(x => ({ value: x.code, label: `${x.display || x.code} (${x.code}) (${x.patients} patients)` }));
       if (list.length) conceptCache.set(key, list);
       return list;
@@ -4213,6 +4261,15 @@ async function modeDispatchSelftest() {
       assert.throws(() => ps.v4({ ...ok, ...bad }, ctx), e => e.status === 400, JSON.stringify(bad).slice(0, 80));
     assert.throws(() => ps.v1(ok, ctx), e => e.status === 400);
     assert.strictEqual(ps.v4({ screen: 'mammogram' }, ctx).length, 2, 'built-in unchanged'); }
+  // U5: own allergen and drugs
+  { const ap = CATALOG.find(a => a.id === 'allergy_profile'), ctx = { with: 'WITH p AS (SELECT 1)' };
+    const ok = { alitem: '764146007', aldrugs: '308191' };
+    for (const fn of ['v3', 'v4']) for (const sec of ap[fn](ok, ctx)) { const q = new Q(), sql = sec.sql(q); for (let i = 1; i <= q.params.length; i++) assert.ok(sql.includes('$' + i), `allergy ${fn} ${sec.name}: $${i}`); }
+    for (const fn of ['v3', 'v4']) { const names = ap[fn](ok, ctx).map(x => x.name); assert.deepStrictEqual(names.slice(-2), ['check', 'custom'], fn); assert.strictEqual(ap[fn]({}, ctx).length, ap[fn](ok, ctx).length - 2, 'built-in sections unchanged'); }
+    const q = new Q(); ap.v3(ok, ctx).find(x => x.name === 'custom').sql(q); assert.ok(q.params.some(v => Array.isArray(v) && v[0] === '308191') && q.params.some(v => Array.isArray(v) && v[0] === '764146007'), 'codes are bound');
+    for (const bad of [{ aldrugs: '' }, { alitem: '' }, { alcodes: "1'; --", aldrugs: '1' }, { alitem: '1', aldrugs: 'a b' }, { alitem: '1', aldrugs: Array.from({ length: 51 }, (_, i) => i).join(',') }])
+      assert.throws(() => ap.v4({ ...ok, ...bad }, ctx), e => e.status === 400, JSON.stringify(bad).slice(0, 80));
+    assert.throws(() => ap.v1(ok, ctx), e => e.status === 400); assert.doesNotThrow(() => ap.v1({}, ctx)); }
   // U4: custom vaccine
   { const vc = CATALOG.find(a => a.id === 'vaccination_coverage'), ctx = { with: 'WITH p AS (SELECT 1)' };
     const ok = { vaccine: 'custom', vxitem: '140', vsex: 'female', vminAge: '18', vmaxAge: '64', vname: 'Flu, adults' };

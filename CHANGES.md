@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-13: your own allergen and drugs in Allergy profile (U5)
+
+- Allergy profile can check any allergen against any drug: pick an allergen found in the data (or type code(s)) and type the RxNorm code(s) of the drug(s). V2 to V5; V1 has no codes and refuses.
+- An extra section follows the built-in ones: patients ever prescribed the drug(s) (V2/V3), or prescribed after the allergy was recorded (V4/V5). A check section counts the records; an unknown allergen or drug code says "No results for this ... code". Groups under the minimum cell size are not shown.
+- The penicillin / amoxicillin check and its numbers are unchanged. Check: `npm run check:allergy` (needs `npm install --no-save @electric-sql/pglite`). Not tested in a browser or on a real Postgres. Demo values, not clinical advice.
+
 ## 2026-12-13: your own vaccine in Vaccination coverage (U4)
 
 - Vaccination coverage has a "Custom vaccine (by code)" choice (V2 to V5): pick a vaccine found in the data (CVX code) or type code(s) (at most 50), then set eligible sex, minimum and maximum age (whole years) and an optional condition.
