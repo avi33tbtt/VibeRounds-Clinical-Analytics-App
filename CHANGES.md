@@ -1,5 +1,9 @@
 # Changes
 
+## 2026-12-13: choose drugs by code (U2)
+
+- Treatment patterns and Medication adherence: pick a drug from the data or type RxNorm code(s). Medication sequence: type earlier-line and later-line code(s). Built-in drug lists and their numbers are unchanged. New `drug-codes-sql-check.js` (`npm run check:drugcodes`, PGlite).
+
 ## 2026-12-13: shared code picker, stage 1 (P5a)
 
 - New `code-picker-ui.js` (served at `/code-picker-ui.js`) and `code-picker-ui.test.js`. The Build Code Query modal is unchanged; it still uses its own copy until stage 2.

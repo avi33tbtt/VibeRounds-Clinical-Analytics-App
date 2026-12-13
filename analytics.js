@@ -57,6 +57,24 @@ function conditionCheck(c, pick) {
 }
 const DXCODES_PARAM = { name: 'dxcodes', label: 'or diagnosis code(s), comma separated', type: 'text' };
 
+// ---- U2: shared drug choice (RxNorm) -----------------------------------------------------------
+// `drugcodes` (typed) wins over `rxdrug` (a drug code picked from the data). Returns an array of codes, or null when neither is given
+// (the built-in drug list is then used unchanged). Never falls back to another drug. Codes reach SQL only through q.add().
+const parseCodeList = (v, what) => {
+  const codes = [...new Set(String(v === undefined || v === null ? '' : v).split(',').map(x => x.trim()).filter(Boolean))];
+  if (codes.length > 50) throw Object.assign(new Error('At most 50 codes'), { status: 400 });
+  if (codes.some(c => !/^[A-Za-z0-9.\-]{1,30}$/.test(c))) throw Object.assign(new Error(`A ${what} code may hold letters, digits, dots and hyphens only`), { status: 400 });
+  return codes;
+};
+const pickDrugs = a => { const typed = parseCodeList(a.drugcodes, 'drug'); if (typed.length) return typed; const p = parseCodeList(a.rxdrug, 'drug'); return p.length ? p : null; };
+const RXDRUG_PARAM = { name: 'rxdrug', label: 'Drug in the data (RxNorm code)', type: 'select', fromData: 'rx' };
+const DRUGCODES_PARAM = { name: 'drugcodes', label: 'or RxNorm code(s), comma separated', type: 'text' };
+// A section saying how many records carry the chosen drug codes (an unknown code says so; it never falls back to another drug).
+const drugCheck = (c, codes) => [{ name: 'check', title: 'Drug code(s) chosen', sql: q => `${c.with}
+    SELECT count(*)::int AS records, count(DISTINCT patient_id)::int AS patients_with_record, CASE WHEN count(*) = 0 THEN 'No results for this code' ELSE '' END AS note
+    FROM rx WHERE code = ANY(${q.add(codes, 'text[]')})` }];
+const U2_MIN = () => Math.max(1, Math.floor(Number(require('./pathways').MIN_CELL_FLOOR) || 5));   // groups under this many patients are left out of custom-drug tables
+
 // ======================================================================
 // SECTION: Custom analytic in plain English  (was custom-analytic.js)
 // ======================================================================
@@ -1906,9 +1924,9 @@ module.exports = function extend(k) {
   // `supply` is clamped to 7-180 days. The caller adds its own CTEs after it (it needs c.with before it) and decides who is evaluable (span_days >= supply).
   const pdcFrom = (c, q, drugCode, supplyDays) => {
     const supply = Math.min(Math.max(Math.round(num(supplyDays, 30)), 7), 180);
-    const code = q.add(drugCode, 'text'), sp = q.add(supply, 'int');
+    const many = Array.isArray(drugCode), code = q.add(drugCode, many ? 'text[]' : 'text'), sp = q.add(supply, 'int'), codeIs = many ? `code = ANY(${code})` : `code = ${code}`;
     return { supply, sql: `f AS (SELECT DISTINCT patient_id, prescribed_date::date AS d FROM rx
-            WHERE code = ${code} AND prescribed_date IS NOT NULL AND prescribed_date::date <= (SELECT d FROM ref)),
+            WHERE ${codeIs} AND prescribed_date IS NOT NULL AND prescribed_date::date <= (SELECT d FROM ref)),
       g AS (SELECT patient_id, d, d + ${sp} AS e,
               max(d + ${sp}) OVER (PARTITION BY patient_id ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_end FROM f),
       isl AS (SELECT patient_id, d, e, sum(CASE WHEN prev_end IS NULL OR d > prev_end THEN 1 ELSE 0 END) OVER (PARTITION BY patient_id ORDER BY d) AS island FROM g),
@@ -1919,10 +1937,11 @@ module.exports = function extend(k) {
              FROM iv JOIN fl ON fl.patient_id = iv.patient_id GROUP BY iv.patient_id, fl.last_fill, fl.fills)` };
   };
   const adhFrame = (a, c, q) => {
-    if (!Object.hasOwn(T.MEDICATIONS, a.drug)) throw new Error('Pick a medication');
-    const pf = pdcFrom(c, q, T.MEDICATIONS[a.drug].code, a.supply), supply = pf.supply;
+    const custom = pickDrugs(a);   // U2: typed or picked RxNorm codes replace the built-in list
+    if (!custom && !Object.hasOwn(T.MEDICATIONS, a.drug)) throw new Error('Pick a medication');
+    const pf = pdcFrom(c, q, custom || T.MEDICATIONS[a.drug].code, a.supply), supply = pf.supply, hv = custom ? ` HAVING count(*) >= ${U2_MIN()}` : '';
     const by = Object.hasOwn(VAX_GROUP, a.by) ? a.by : 'none';   // server-defined group expressions only (see VAX_GROUP, Step 3.7)
-    return { supply, by, ord: by === 'age' ? `array_position(ARRAY[${AGE_ORDER.map(b => `'${b}'`).join(',')}], grp)` : 'grp', sql: `${c.with},
+    return { supply, by, hv, ord: by === 'age' ? `array_position(ARRAY[${AGE_ORDER.map(b => `'${b}'`).join(',')}], grp)` : 'grp', sql: `${c.with},
       ${pf.sql},
       pa AS (SELECT p.*, ((SELECT d FROM ref) - p.birth_date) / 365.25 AS age FROM p),
       gp AS (SELECT patient_id, ${VAX_GROUP[by]} AS grp FROM pa),
@@ -1945,9 +1964,10 @@ module.exports = function extend(k) {
       { name: 'drug', label: 'Medication', type: 'select', default: 'metformin', modes: ['v4', 'v5'], options: Object.entries(T.MEDICATIONS).map(([key, d]) => ({ value: key, label: d.terms[0] })) },
       { name: 'supply', label: 'Days supplied per fill', type: 'number', default: 30, modes: ['v4', 'v5'] },
       { name: 'grace', label: 'Allowed gap before stopping (days)', type: 'number', default: 45, modes: ['v4', 'v5'] },
-      { name: 'by', label: 'Group by', type: 'select', default: 'none', modes: ['v4', 'v5'], options: [{ value: 'none', label: 'No grouping' }, { value: 'age', label: 'Age band (at as-of date)' }, { value: 'gender', label: 'Gender' }, { value: 'payer', label: 'Payer' }, { value: 'income', label: 'Income band' }] }
+      { name: 'by', label: 'Group by', type: 'select', default: 'none', modes: ['v4', 'v5'], options: [{ value: 'none', label: 'No grouping' }, { value: 'age', label: 'Age band (at as-of date)' }, { value: 'gender', label: 'Gender' }, { value: 'payer', label: 'Payer' }, { value: 'income', label: 'Income band' }] },
+      { ...RXDRUG_PARAM, label: 'Or a drug from the data (RxNorm code)', modes: ['v4', 'v5'] }, { ...DRUGCODES_PARAM, label: 'or your RxNorm code(s), comma separated (replaces the medication above)', modes: ['v4', 'v5'] }
     ],
-    v4: (a, c) => [S('scope', 'Scope check', q => {
+    v4: (a, c) => [...(pickDrugs(a) ? drugCheck(c, pickDrugs(a)) : []), S('scope', 'Scope check', q => {
       const f = adhFrame(a, c, q);
       return `${f.sql}
         SELECT count(*)::int AS patients_on_drug, count(*) FILTER (WHERE span_days >= ${f.supply})::int AS patients_evaluable,
@@ -1961,11 +1981,11 @@ module.exports = function extend(k) {
         round((percentile_cont(0.5) WITHIN GROUP (ORDER BY pdc))::numeric, 3)::float8 AS median_pdc,
         count(*) FILTER (WHERE adherent)::int AS adherent, ${pct('count(*) FILTER (WHERE adherent)', 'count(*)')} AS adherent_pct,
         CASE WHEN count(*) < 30 THEN 'small group - unstable' END AS note
-      FROM pm GROUP BY grp ORDER BY ${f.ord}`; }),
+      FROM pm GROUP BY grp${f.hv} ORDER BY ${f.ord}`; }),
     S('bands', 'PDC bands (evaluable patients)', q => { const f = adhFrame(a, c, q); return `${f.sql},
       b AS (SELECT grp, CASE WHEN pdc >= 1 THEN '4 PDC 1.0' WHEN pdc >= 0.8 THEN '3 PDC 0.8-0.99' WHEN pdc >= 0.5 THEN '2 PDC 0.5-0.79' ELSE '1 PDC under 0.5' END AS band FROM pm)
       SELECT grp AS "group", band, count(*)::int AS patients, ${pct('count(*)', 'sum(count(*)) OVER (PARTITION BY grp)')} AS pct_of_group
-      FROM b GROUP BY grp, band ORDER BY ${f.ord}, band`; }),
+      FROM b GROUP BY grp, band${f.hv} ORDER BY ${f.ord}, band`; }),
     S('persistence', 'Persistence (evaluable patients)', q => {
       const grace = adhGrace(a), f = adhFrame(a, c, q);
       return `${f.sql},
@@ -1977,7 +1997,7 @@ module.exports = function extend(k) {
         ${pct('count(*) FILTER (WHERE span_days >= 365 AND days >= 365)', 'count(*) FILTER (WHERE span_days >= 365)')} AS pct_persistent_365d,
         ${pct('count(*) FILTER (WHERE NOT stopped)', 'count(*)')} AS still_on_drug_pct,
         CASE WHEN count(*) < 30 THEN 'small group - unstable' END AS note
-      FROM ps GROUP BY grp ORDER BY ${f.ord}`;
+      FROM ps GROUP BY grp${f.hv} ORDER BY ${f.ord}`;
     }),
     S('sample', 'Validation sample: 5 lowest and 5 highest PDC (check one by hand)', q => {
       const f = adhFrame(a, c, q);
@@ -2427,7 +2447,30 @@ module.exports = function extend(k) {
     }
     return out;
   };
+  // U2: a custom earlier-line and later-line drug (RxNorm code lists). The first fill of each side is the earliest fill of any code in it.
+  // Condition: typed diagnosis codes, else a chosen condition, else every patient in scope. One row; hidden under the minimum cell size.
+  const seqCustom = a => { const e = parseCodeList(a.earlier, 'drug'), l = parseCodeList(a.later, 'drug'); if (!e.length && !l.length) return null;
+    if (!e.length || !l.length) throw Object.assign(new Error('Type both the earlier-line and the later-line drug code(s)'), { status: 400 });
+    const conded = String(a.dxcodes || '').trim() ? pickCondition({ dxcodes: a.dxcodes }) : (a.concept && a.concept !== 'all' ? pickCondition({ concept: a.concept }) : null);
+    return { e, l, cond: conded }; };
+  const customSequenceSql = (c, a, q) => { const k = seqCustom(a);
+    return `${c.with},
+      fa AS (SELECT patient_id, min(prescribed_date::date) AS d FROM rx WHERE code = ANY(${q.add(k.e, 'text[]')}) AND prescribed_date IS NOT NULL GROUP BY patient_id),
+      fb AS (SELECT patient_id, min(prescribed_date::date) AS d FROM rx WHERE code = ANY(${q.add(k.l, 'text[]')}) AND prescribed_date IS NOT NULL GROUP BY patient_id),
+      cd AS (${k.cond ? `SELECT DISTINCT patient_id FROM dx WHERE code = ANY(${q.add(k.cond.codes, 'text[]')})` : 'SELECT DISTINCT patient_id FROM p'}),
+      j AS (SELECT cd.patient_id, x.d AS da, y.d AS db FROM cd LEFT JOIN fa x ON x.patient_id = cd.patient_id LEFT JOIN fb y ON y.patient_id = cd.patient_id)
+      SELECT ${q.add(k.cond ? k.cond.display : 'all patients in scope', 'text')} AS condition, ${q.add('RxNorm ' + k.e.join(', '), 'text')} AS earlier_line_drug, ${q.add('RxNorm ' + k.l.join(', '), 'text')} AS later_line_drug, count(*)::int AS patients_with_condition,
+        count(da)::int AS on_earlier_line, count(db)::int AS on_later_line,
+        count(*) FILTER (WHERE da IS NOT NULL AND db > da)::int AS later_started_after,
+        count(*) FILTER (WHERE da IS NOT NULL AND db = da)::int AS started_same_day,
+        count(*) FILTER (WHERE da IS NOT NULL AND db < da)::int AS later_started_first,
+        ${pct('count(*) FILTER (WHERE da IS NOT NULL AND db > da)', 'count(da)')} AS pct_of_earlier_line_moving_on,
+        round((percentile_cont(0.5) WITHIN GROUP (ORDER BY (db - da)) FILTER (WHERE db > da))::numeric, 1)::float8 AS median_gap_days,
+        round((percentile_cont(0.25) WITHIN GROUP (ORDER BY (db - da)) FILTER (WHERE db > da))::numeric, 1)::float8 AS p25_gap_days,
+        round((percentile_cont(0.75) WITHIN GROUP (ORDER BY (db - da)) FILTER (WHERE db > da))::numeric, 1)::float8 AS p75_gap_days
+      FROM j HAVING count(*) >= ${U2_MIN()}`; };
   const sequenceSql = (c, a, q) => {
+    if (seqCustom(a)) return customSequenceSql(c, a, q);
     let only = a.concept === undefined || a.concept === null || a.concept === '' || a.concept === 'all' ? null : String(a.concept);
     let typed = null;
     if (String(a.dxcodes || '').trim()) {
@@ -2461,9 +2504,11 @@ module.exports = function extend(k) {
     description: 'V4 only. Uses the order of drugs in the treatment map (first-line first). For each condition and each pair of its drugs, among patients with the condition who had the earlier-line drug, shows how many started the later-line drug strictly after it, how many on the same day and how many had the later-line drug first, with the median gap in days between the two first fills. First fill per drug only; the table cannot tell a switch from an add-on. Counts only, no patient ids. In synthetic data prescribing follows the generator\'s rules.',
     params: [
       { name: 'concept', label: 'Condition', type: 'select', default: 'all', modes: ['v4', 'v5'], options: () => [{ value: 'all', label: 'All conditions in the treatment map' }].concat(Object.keys(T.TREATMENT_MAP).filter(k => seqPairs(k).length).map(k => ({ value: k, label: T.CONDITIONS[k].display }))) },
-      { name: 'dxcodes', label: 'Your diagnosis code(s) for that condition (optional)', type: 'text', modes: ['v4', 'v5'] }
+      { name: 'dxcodes', label: 'Your diagnosis code(s) for that condition (optional)', type: 'text', modes: ['v4', 'v5'] },
+      { name: 'earlier', label: 'Your earlier-line drug RxNorm code(s) (replaces the treatment map; needs the later-line too)', type: 'text', modes: ['v4', 'v5'] },
+      { name: 'later', label: 'Your later-line drug RxNorm code(s)', type: 'text', modes: ['v4', 'v5'] }
     ],
-    v4: (a, c) => [...(String(a.dxcodes || '').trim() ? conditionCheck(c, pickCondition({ dxcodes: a.dxcodes })) : []), S('sequence', 'Earlier-line to later-line drug', q => sequenceSql(c, a, q))]
+    v4: (a, c) => [...(seqCustom(a) ? drugCheck(c, [...seqCustom(a).e, ...seqCustom(a).l]) : []), ...(String(a.dxcodes || '').trim() ? conditionCheck(c, pickCondition({ dxcodes: a.dxcodes })) : []), S('sequence', 'Earlier-line to later-line drug', q => sequenceSql(c, a, q))]
   });
 
   // ---- Step T.2: Inpatient trajectory, episode frame and scope check (V4) ---------------------
@@ -2994,13 +3039,17 @@ def({
 });
 
 // ---- 6. Treatment patterns ----------------------------------------------------
-const tm = (a, c) => { const fl = (c && c.firstLine) || T.TREATMENT_MAP; const k = a.concept === undefined || a.concept === null || a.concept === '' ? 'diabetes' : a.concept; if (!Object.hasOwn(fl, k)) { const e = new Error('Pick a condition from the list'); e.status = 400; throw e; } if (!fl[k] || !fl[k].length) { const e = new Error(`No first-line drug is left for ${T.CONDITIONS[k].display} (all were rejected in the review table)`); e.status = 400; throw e; } return { key: k, c: T.CONDITIONS[k], codes: String(a.dxcodes || '').trim() ? pickCondition({ dxcodes: a.dxcodes }).codes : [T.CONDITIONS[k].code], meds: fl[k].map(m => ({ key: m, ...T.MEDICATIONS[m] })) }; };
+const tmBuiltIn = (a, c) => { const fl = (c && c.firstLine) || T.TREATMENT_MAP; const k = a.concept === undefined || a.concept === null || a.concept === '' ? 'diabetes' : a.concept; if (!Object.hasOwn(fl, k)) { const e = new Error('Pick a condition from the list'); e.status = 400; throw e; } if (!fl[k] || !fl[k].length) { const e = new Error(`No first-line drug is left for ${T.CONDITIONS[k].display} (all were rejected in the review table)`); e.status = 400; throw e; } return { key: k, c: T.CONDITIONS[k], codes: String(a.dxcodes || '').trim() ? pickCondition({ dxcodes: a.dxcodes }).codes : [T.CONDITIONS[k].code], meds: fl[k].map(m => ({ key: m, ...T.MEDICATIONS[m] })) }; };
+// U2: typed or picked RxNorm codes replace the first-line drug list (the condition comes from pickCondition, so a data condition or diagnosis code works too).
+const tm = (a, c) => { const drugs = pickDrugs(a); if (!drugs) return tmBuiltIn(a, c);
+  const pick = pickCondition(a); return { key: pick.key, c: { display: pick.display }, codes: pick.codes, meds: drugs.map(d => ({ key: d, code: d, display: `RxNorm ${d}` })), custom: drugs }; };
 const medValues = (q, meds) => `mv(code,label) AS (VALUES ${meds.map(m => `(${q.add(m.code, 'text')},${q.add(m.display, 'text')})`).join(',')})`;
 def({
   id: 'treatment_patterns', category: 'Medications', title: 'Treatment patterns (condition to first-line drugs)',
   description: 'Share of patients with a condition who receive the expected first-line drugs. V4 adds time from diagnosis to first prescription and flags drugs started before the diagnosis.',
-  params: [{ name: 'concept', label: 'Condition', type: 'select', options: () => Object.keys(T.TREATMENT_MAP).map(k => ({ value: k, label: T.CONDITIONS[k].display })), default: 'diabetes' }, { name: 'dxcodes', label: 'Your diagnosis code(s) for that condition (optional)', type: 'text', modes: ['v2', 'v3', 'v4', 'v5'] }],
-  v1: (a, c) => { if (String(a.dxcodes || '').trim()) throw Object.assign(new Error('Typed codes need V2 to V5'), { status: 400 }); const t = tm(a, c);
+  params: [{ name: 'concept', label: 'Condition', type: 'select', options: () => Object.keys(T.TREATMENT_MAP).map(k => ({ value: k, label: T.CONDITIONS[k].display })), default: 'diabetes' }, { name: 'dxcodes', label: 'Your diagnosis code(s) for that condition (optional)', type: 'text', modes: ['v2', 'v3', 'v4', 'v5'] },
+    { ...RXDRUG_PARAM, label: 'Drugs: pick one from the data (replaces the first-line list)', modes: ['v2', 'v3', 'v4', 'v5'] }, { ...DRUGCODES_PARAM, label: 'or your RxNorm drug code(s), comma separated (replaces the first-line list)', modes: ['v2', 'v3', 'v4', 'v5'] }],
+  v1: (a, c) => { if (String(a.dxcodes || '').trim() || pickDrugs(a)) throw Object.assign(new Error('Typed codes need V2 to V5'), { status: 400 }); const t = tm(a, c);
     const pre = (q) => `${c.with}, ${conceptCte(q, [{ key: t.key, label: t.c.display, terms: t.c.terms }])},
       cp AS (SELECT DISTINCT patient_id FROM (${hitsSql(['dx', 'en'])}) h),
       concepts2 AS (SELECT * FROM (VALUES ${t.meds.map(m => `(${q.add(m.key, 'text')},${q.add(m.display, 'text')},${q.add(POS(m.terms), 'text')},${q.add(NEG(m.terms), 'text')})`).join(',')}) v(key,label,pos,neg)),
@@ -3011,17 +3060,17 @@ def({
       { keys: ['drug'], sql: (q) => `${pre(q)}
       SELECT label AS drug, ${DD_AGG()} FROM rp GROUP BY label
       UNION ALL SELECT 'ANY first-line drug', ${DD_AGG()} FROM rp` })]; },
-  v3: (a, c) => { const t = tm(a, c), check = String(a.dxcodes || '').trim() ? conditionCheck(c, pickCondition({ dxcodes: a.dxcodes })) : [];
+  v3: (a, c) => { const t = tm(a, c), check = [...(String(a.dxcodes || '').trim() ? conditionCheck(c, pickCondition({ dxcodes: a.dxcodes })) : []), ...(t.custom ? drugCheck(c, t.custom) : [])], hv = t.custom ? U2_MIN() : 0;
     const pre = (q) => `${c.with}, ${medValues(q, t.meds)},
       cp AS (SELECT DISTINCT patient_id FROM dx WHERE code = ANY(${q.add(t.codes, 'text[]')})),
       rp AS (SELECT DISTINCT patient_id, code FROM rx WHERE code IN (SELECT code FROM mv) AND patient_id IN (SELECT patient_id FROM cp))`;
     return [...check, S('by_drug', `${t.c.display}: patients with first-line drug codes`, (q) => `${pre(q)}
-      SELECT mv.label AS drug, count(rp.patient_id)::int AS patients_on_drug, (SELECT count(*) FROM cp)::int AS patients_with_condition, ${pct('count(rp.patient_id)', '(SELECT count(*) FROM cp)')} AS pct FROM mv LEFT JOIN rp ON rp.code = mv.code GROUP BY mv.label
-      UNION ALL SELECT 'ANY first-line drug', count(DISTINCT patient_id)::int, (SELECT count(*) FROM cp)::int, ${pct('count(DISTINCT patient_id)', '(SELECT count(*) FROM cp)')} FROM rp ORDER BY patients_on_drug DESC`,
+      SELECT mv.label AS drug, count(rp.patient_id)::int AS patients_on_drug, (SELECT count(*) FROM cp)::int AS patients_with_condition, ${pct('count(rp.patient_id)', '(SELECT count(*) FROM cp)')} AS pct FROM mv LEFT JOIN rp ON rp.code = mv.code GROUP BY mv.label${hv ? ` HAVING count(rp.patient_id) >= ${hv}` : ''}
+      UNION ALL SELECT 'ANY first-line drug', count(DISTINCT patient_id)::int, (SELECT count(*) FROM cp)::int, ${pct('count(DISTINCT patient_id)', '(SELECT count(*) FROM cp)')} FROM rp${hv ? ` HAVING count(DISTINCT patient_id) >= ${hv}` : ''} ORDER BY patients_on_drug DESC`,
       { keys: ['drug'], sql: (q) => `${pre(q)}
       SELECT mv.label AS drug, ${DD_AGG('rp.patient_id')} FROM mv LEFT JOIN rp ON rp.code = mv.code GROUP BY mv.label
       UNION ALL SELECT 'ANY first-line drug', ${DD_AGG()} FROM rp` })]; },
-  v4: (a, c) => { const t = tm(a, c); return [...(String(a.dxcodes || '').trim() ? conditionCheck(c, pickCondition({ dxcodes: a.dxcodes })) : []),
+  v4: (a, c) => { const t = tm(a, c), hv = t.custom ? U2_MIN() : 0; return [...(String(a.dxcodes || '').trim() ? conditionCheck(c, pickCondition({ dxcodes: a.dxcodes })) : []), ...(t.custom ? drugCheck(c, t.custom) : []),
     S('time_to_treatment', `${t.c.display}: time from first diagnosis to first first-line prescription`, (q) => `${c.with}, ${medValues(q, t.meds)},
       fd AS (SELECT patient_id, min(onset_date) AS d FROM dx WHERE code = ANY(${q.add(t.codes, 'text[]')}) AND onset_date IS NOT NULL GROUP BY patient_id),
       fr AS (SELECT patient_id, min(prescribed_date::date) AS d FROM rx WHERE code IN (SELECT code FROM mv) AND prescribed_date IS NOT NULL GROUP BY patient_id),
@@ -3031,12 +3080,12 @@ def({
         ${pct('count(*) FILTER (WHERE lag BETWEEN 0 AND 30)', 'count(*)')} AS pct_within_30d, ${pct('count(*) FILTER (WHERE lag BETWEEN 0 AND 90)', 'count(*)')} AS pct_within_90d, ${pct('count(*) FILTER (WHERE lag BETWEEN 0 AND 365)', 'count(*)')} AS pct_within_365d,
         percentile_cont(0.5) WITHIN GROUP (ORDER BY lag) FILTER (WHERE lag >= 0)::float8 AS median_days_to_treatment,
         percentile_cont(0.25) WITHIN GROUP (ORDER BY lag) FILTER (WHERE lag >= 0)::float8 AS p25_days, percentile_cont(0.75) WITHIN GROUP (ORDER BY lag) FILTER (WHERE lag >= 0)::float8 AS p75_days
-      FROM j`),
+      FROM j${hv ? ` HAVING count(*) >= ${hv}` : ''}`),
     S('by_drug', 'Time to first prescription by drug', (q) => `${c.with}, ${medValues(q, t.meds)},
       fd AS (SELECT patient_id, min(onset_date) AS d FROM dx WHERE code = ANY(${q.add(t.codes, 'text[]')}) AND onset_date IS NOT NULL GROUP BY patient_id)
       SELECT mv.label AS drug, count(*)::int AS patients, percentile_cont(0.5) WITHIN GROUP (ORDER BY (f.d - fd.d)::float8)::float8 AS median_days_from_diagnosis
       FROM (SELECT patient_id, code, min(prescribed_date::date) AS d FROM rx WHERE prescribed_date IS NOT NULL GROUP BY 1,2) f
-      JOIN fd ON fd.patient_id = f.patient_id JOIN mv ON mv.code = f.code GROUP BY mv.label ORDER BY patients DESC`,
+      JOIN fd ON fd.patient_id = f.patient_id JOIN mv ON mv.code = f.code GROUP BY mv.label${hv ? ` HAVING count(*) >= ${hv}` : ''} ORDER BY patients DESC`,
       { keys: ['drug'], sql: (q) => `${c.with}, ${medValues(q, t.meds)},
       fd AS (SELECT patient_id, min(onset_date) AS d FROM dx WHERE code = ANY(${q.add(t.codes, 'text[]')}) AND onset_date IS NOT NULL GROUP BY patient_id)
       SELECT mv.label AS drug, ${DD_AGG('f.patient_id')}
@@ -3712,6 +3761,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     let dx = null;
     const optsFor = async p => {
       if (p.fromData === 'ob') return [{ value: '', label: '(type codes below)' }, ...await testOptions(scopeOpts)];
+      if (p.fromData === 'rx') return [{ value: '', label: '(type codes below)' }, ...await drugOptions(scopeOpts)];
       if (p.fromData === 'screen') return [{ value: '', label: '(type codes below)' }, ...await screenOptions(scopeOpts)];
       if (p.fromData === 'cond') {
         if (!dx) dx = await conceptOptions(scopeOpts).catch(() => dictOptions());
@@ -3785,6 +3835,19 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
       const r = await pool.query(`${ctx.with} SELECT code, btrim(unit) AS unit, mode() WITHIN GROUP (ORDER BY ${DISPLAY}) AS display, count(DISTINCT patient_id)::int AS patients
         FROM ob WHERE value IS NOT NULL AND code IS NOT NULL AND btrim(unit) <> '' GROUP BY 1, 2 ORDER BY patients DESC, 1, 2 LIMIT 500`);
       const list = r.rows.map(x => ({ value: `${x.code}|${x.unit}`, label: `${x.display || x.code} (${x.code}) [${x.unit}] (${x.patients} patients)` }));
+      if (list.length) conceptCache.set(key, list);
+      return list;
+    } catch (e) { return []; }
+  }
+  // U2: drugs in the scope, one option per code (the code is the value). No data or any error = an empty list.
+  async function drugOptions(scopeOpts = {}) {
+    const key = 'rx:' + scopeKey(scopeOpts);
+    if (conceptCache.has(key)) return conceptCache.get(key);
+    try {
+      const ctx = await resolveScope(scopeOpts);
+      const r = await pool.query(`${ctx.with} SELECT code, mode() WITHIN GROUP (ORDER BY j->'medicationCodeableConcept'->'coding'->0->>'display') AS display, count(DISTINCT patient_id)::int AS patients
+        FROM rx WHERE code IS NOT NULL GROUP BY 1 ORDER BY patients DESC, 1 LIMIT 500`);
+      const list = r.rows.map(x => ({ value: x.code, label: `${x.display || x.code} (${x.code}) (${x.patients} patients)` }));
       if (list.length) conceptCache.set(key, list);
       return list;
     } catch (e) { return []; }
@@ -4047,6 +4110,18 @@ async function modeDispatchSelftest() {
     assert.deepStrictEqual(pickCondition({ concept: '44054006' }).key, 'diabetes');
     assert.deepStrictEqual(pickCondition({ concept: 'diabetes', dxcodes: 'E11, E11.9' }).codes, ['E11', 'E11.9']);
     for (const bad of [{ concept: '' }, { concept: "x'; --" }, { dxcodes: 'a b' }]) assert.throws(() => pickCondition(bad), e => e.status === 400);
+    // U2: typed codes win over a picked one; nothing given = the built-in list (null); bad or too many codes are refused
+    assert.strictEqual(pickDrugs({}), null); assert.strictEqual(pickDrugs({ drugcodes: ' ', rxdrug: '' }), null);
+    assert.deepStrictEqual(pickDrugs({ drugcodes: '860975, 860975,197361', rxdrug: '1' }), ['860975', '197361']);
+    assert.deepStrictEqual(pickDrugs({ rxdrug: '860975' }), ['860975']);
+    for (const bad of [{ drugcodes: "1'; DROP" }, { drugcodes: 'a b' }, { rxdrug: 'x/y' }, { drugcodes: Array.from({ length: 51 }, (_, i) => 'c' + i).join(',') }]) assert.throws(() => pickDrugs(bad), e => e.status === 400);
+    { const CAT = id => CATALOG.find(x => x.id === id), c = { with: 'WITH x AS (SELECT 1)' }, run = (id, m, a) => CAT(id)[m](a, c).forEach(sec => sec.sql(new Q()));
+      assert.throws(() => run('treatment_patterns', 'v1', { drugcodes: '860975' }), e => e.status === 400);          // custom codes are not offered in V1
+      assert.throws(() => run('medication_sequence', 'v4', { earlier: '860975' }), e => e.status === 400);          // both sides needed
+      assert.doesNotThrow(() => run('treatment_patterns', 'v3', { concept: 'diabetes', drugcodes: '860975' }));
+      assert.doesNotThrow(() => run('medication_adherence', 'v4', { drugcodes: '860975' }));
+      const q = new Q(); const sql = CAT('medication_sequence').v4({ earlier: '1', later: '2' }, c).find(x => x.name === 'sequence').sql(q);
+      assert.ok(!/860975|'1'|'2'/.test(sql) && q.params.some(p => Array.isArray(p) && p[0] === '1'), 'codes go through parameters, not into the SQL text'); }
     const ctx = { with: 'WITH p AS (SELECT 1)' };
     for (const id of ['cost_by_condition', 'checkpoint_timing', 'kaplan_meier', 'pico_study', 'peco_study', 'comorbidity', 'treatment_patterns', 'medication_sequence']) {
       const an = CATALOG.find(x => x.id === id); assert.ok(an.params.some(p => p.name === 'dxcodes'), id);

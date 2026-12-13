@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 U2 DONE. Custom RxNorm drugs: treatment_patterns and medication_adherence (rxdrug from data, drugcodes typed), medication_sequence (earlier, later). Built-ins unchanged; custom matches them on PGlite (12 planted patients); small groups hidden; V1 refuses. Not: browser form, real Postgres.
+
 - 2026-12-13 P5a STAGE 1. code-picker-ui.js: VRCodePicker.mount (systems, debounced search, hits with roll-up and hierarchy badges, chips, match type off with reason when no hierarchy, status, lab value and unit, expansion). 6 jsdom tests (npm run test:picker; skipped without jsdom). Modal NOT switched yet (no browser). npm test: market pack checksum test already failed before.
 
 - 2026-12-13 P4b DONE. pattern-blocks.js: 19 blocks (all P4b rows) with view, systems, hierarchy (SNOMED only), modes, needs, bounded params; validateCatalog, describeCatalog(facts) resolves availability from counted rows. Discharge uses plain HL7 text codes. Selftest in npm test. Not: UI, DB.
