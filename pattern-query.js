@@ -339,6 +339,128 @@
     return { sql: { ctes: ctes.join(',\n'), select: 'SELECT DISTINCT patient_id FROM ' + top + ' result WHERE patient_id IS NOT NULL ORDER BY patient_id' }, params, q, labFlags: need.labFlags, explain: explain(model, opts) };
   }
 
+  // ---- cohort criteria (P7b) -----------------------------------------------------------------------------------------
+  // compileCriteria(model, { codes, asOf }) -> { criteria, explain }. One boolean expression over the patient table `fhir_patient`, the form a cohort stores:
+  // every block is an EXISTS / count over the plain `fhir_<type>` tables (never the dx / ob views), code lists are literal (hierarchy already expanded),
+  // AND / OR / NOT map one to one. `asOf` (YYYY-MM-DD, the scope's data date) is written in as a literal: windows are fixed when the cohort is created.
+  // Refused with a message that names the block (status 400, .errors): lab "outside the reference range" (P7b-b), high-cost percent (it ranks the whole cohort,
+  // so it cannot be a per-patient test), time relations that need death, first / last / mean results, or reference ranges; V3 / V5 (P7b-b).
+  function compileCriteria(model, opts) {
+    opts = opts || {};
+    const K = require('./knowledge').snomedQuery._test, blocksList = require('./pattern-blocks').BLOCKS;
+    const refuse = (n, why) => { const b = blocksList.find(x => x.id === n.block), label = b ? b.label : n.block; const m = 'Cannot make cohort criteria from the "' + label + '" block: ' + why; throw Object.assign(new Error(m), { status: 400, errors: [{ id: n.id, message: m }] }); };
+    if (ENRICHED.includes(model.mode)) throw Object.assign(new Error('Cohort criteria for V3 and V5 (enrichment) are not built yet. Use V1, V2 or V4.'), { status: 400, errors: [] });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(opts.asOf || ''))) throw Object.assign(new Error('The data date of the cohort is not known.'), { status: 400, errors: [] });
+    const lit = v => "'" + String(v).replace(/\u0000/g, '').replace(/'/g, "''") + "'";
+    const nl = v => { const x = Number(v); if (!Number.isFinite(x)) throw Object.assign(new Error('A number in the query is not valid.'), { status: 400, errors: [] }); return String(x); };
+    const REF = lit(opts.asOf) + '::date', P = 'fhir_patient.patient_id';
+    const cmp = (expr, c) => (c.op === 'between' ? expr + ' BETWEEN ' + nl(c.value[0]) + ' AND ' + nl(c.value[1]) : expr + ' ' + SQL_OP[c.op] + ' ' + nl(c.value));
+    const win = (col, days) => (days ? ' AND ' + col + ' > ' + REF + ' - ' + nl(days) + ' AND ' + col + ' <= ' + REF : '');
+    const byId = new Map(); (function index(n) { byId.set(n.id, n); if (n.children) n.children.forEach(index); })(model.root);
+    const TBL = { dx: ['fhir_diagnosis', 'onset_date'], ob: ['fhir_observation', 'effective_date'], rx: ['fhir_medication', 'prescribed_date'], pr: ['fhir_procedure', 'performed_date'], al: ['fhir_allergy', null], im: ['fhir_immunization', 'occurrence_date'] };
+    const CODECOL = { dx: 'code', ob: 'code', rx: 'medication_code', pr: 'code', im: 'vaccine_code' };
+
+    // the dated rows of one block: { t: table, a: alias, where: [...], d: date expression, v: value expression }
+    function source(n, a) {
+      if (CODED.includes(n.block)) {
+        const view = { condition: 'dx', lab: 'ob', medication: 'rx', procedure: 'pr', allergy: 'al', immunization: 'im' }[n.block], list = (opts.codes && opts.codes[n.id]) || n.codes;
+        const j = a + '.json_content', coding = k => j + "->'" + PATHS[view] + "'->'coding'->0->>'" + k + "'";
+        const code = view === 'al' ? coding('code') : a + '.' + CODECOL[view];
+        const sysExpr = view === 'dx' || view === 'ob' ? a + '.code_system' : coding('system');
+        if (n.abnormal) refuse(n, 'the "outside the reference range" test needs the reference ranges and is not available in cohort criteria yet (P7b-b). Compare the value instead.');
+        let match;
+        if (model.mode === 'v1') {
+          const names = [...new Set(list.map(c => (c.display || '').trim()).filter(Boolean))].map(s => lit('%' + s.replace(/[\\%_]/g, '\\$&') + '%'));
+          match = names.length ? 'COALESCE(' + coding('display') + ', ' + j + "->'" + PATHS[view] + "'->>'text') ILIKE ANY (ARRAY[" + names.join(', ') + '])' : 'FALSE';
+        } else {
+          const by = new Map(); for (const c of list) { if (!by.has(c.sys)) by.set(c.sys, []); by.get(c.sys).push(c.code); }
+          match = '(' + [...by].map(([sys, codes]) => '(' + code + ' IN (' + [...new Set(codes)].map(lit).join(', ') + ') AND ' + K.sysCase(view, code, sysExpr) + ' = ' + lit(sys) + ')').join(' OR ') + ')';
+        }
+        const where = [match];
+        if (n.status === 'active') { const st = K.STATUS[view]; where.push('COALESCE(lower(' + st.path.replace('json_content', j) + "), 'active') IN (" + st.active.map(lit).join(', ') + ')'); }
+        const col = TBL[view][1] ? a + '.' + TBL[view][1] : null;
+        if (col && n.window_days) where.push(win(col + '::date', n.window_days).slice(5));
+        if (n.value) where.push('lower(' + a + '.unit) = lower(' + lit(n.value.unit) + ')');
+        return { t: TBL[view][0], a, where, d: col ? col + '::date' : null, v: view === 'ob' ? a + '.value' : null, view };
+      }
+      const col = c => a + '.' + c, w = [], d = n.block === 'readmission' || n.block === 'discharge' ? col('end_date') + '::date' : col('start_date') + '::date';
+      if (n.block === 'los') w.push(col('encounter_type') + " = 'IMP'", col('end_date') + ' IS NOT NULL', cmp('(' + col('end_date') + '::date - ' + col('start_date') + '::date)', n.days));
+      else if (n.block === 'icu') w.push(col('encounter_type') + " = 'ACUTE'", col('json_content') + "->'type'->0->>'text' = 'Intensive care unit stay'");
+      else if (n.block === 'readmission') w.push(col('encounter_type') + " = 'IMP'", col('end_date') + ' IS NOT NULL', 'EXISTS (SELECT 1 FROM fhir_encounter b WHERE b.patient_id = ' + col('patient_id') + " AND b.encounter_type = 'IMP' AND b.start_date > " + col('end_date') + ' AND b.start_date <= ' + col('end_date') + ' + make_interval(days => ' + nl(n.days) + '))');
+      else if (n.block === 'discharge') w.push(col('encounter_type') + " = 'IMP'", col('json_content') + "->'hospitalization'->'dischargeDisposition'->'coding'->0->>'code' IN (" + n.disposition.split(',').map(lit).join(', ') + ')');
+      else refuse(n, 'this block cannot be used with a time relation or as its anchor in cohort criteria.');
+      if (n.window_days) w.push(win(d, n.window_days).slice(5));
+      return { t: 'fhir_encounter', a, where: w, d, v: null, view: 'en' };
+    }
+
+    function eventTest(n) {
+      const s = source(n, 'x'), where = s.where.slice();
+      if (n.time) {
+        if (n.pick === 'first' || n.pick === 'last' || n.pick === 'mean') refuse(n, 'a time relation together with first, last or mean result is not available in cohort criteria yet.');
+        const an = byId.get(n.time.anchor);
+        if (an.pick === 'first' || an.pick === 'last' || an.pick === 'mean') refuse(an, 'used as the anchor of a time relation, a first, last or mean result is not available in cohort criteria yet.');
+        const y = source(an, 'y'), yw = y.where.slice(); if (an.value) yw.push(cmp(y.v, an.value));
+        const t = n.time, gap = t.days === undefined ? null : nl(t.days);
+        const rel = t.rel === 'after' ? s.d + ' > ' + y.d + (gap ? ' AND ' + s.d + ' - ' + y.d + ' <= ' + gap : '') : t.rel === 'before' ? s.d + ' < ' + y.d + (gap ? ' AND ' + y.d + ' - ' + s.d + ' <= ' + gap : '') : 'abs(' + s.d + ' - ' + y.d + ') <= ' + gap;
+        where.push('EXISTS (SELECT 1 FROM ' + y.t + ' y WHERE y.patient_id = x.patient_id AND ' + yw.join(' AND ') + ' AND ' + rel + ')');
+      }
+      const from = ' FROM ' + s.t + ' x WHERE x.patient_id = ' + P + ' AND ';
+      if (s.view === 'ob' && (n.pick === 'first' || n.pick === 'last' || n.pick === 'mean')) {
+        if (n.pick === 'mean') return n.value ? 'COALESCE((SELECT avg(x.value)' + from + where.join(' AND ') + ') ' + cmp('', n.value).trim() + ', FALSE)' : 'EXISTS (SELECT 1' + from + where.join(' AND ') + ')';
+        if (!n.value) return 'EXISTS (SELECT 1' + from + where.join(' AND ') + ' AND ' + s.d + ' IS NOT NULL)';
+        return 'COALESCE((SELECT x.value' + from + where.join(' AND ') + ' AND ' + s.d + ' IS NOT NULL ORDER BY ' + s.d + (n.pick === 'last' ? ' DESC' : ' ASC') + ', x.value DESC LIMIT 1) ' + cmp('', n.value).trim() + ', FALSE)';
+      }
+      if (n.value && s.v) where.push(cmp(s.v, n.value));
+      const body = from + where.join(' AND ');
+      return n.at_least ? '(SELECT count(*)' + body + ') >= ' + nl(n.at_least) : 'EXISTS (SELECT 1' + body + ')';
+    }
+    const active = "COALESCE(c.status, 'active') NOT IN ('entered-in-error', 'draft')";
+    const eob = 'fhir_eob x WHERE x.patient_id = ' + P + " AND (x.fhir_resource_type <> 'Claim' OR NOT EXISTS (SELECT 1 FROM fhir_eob e WHERE e.patient_id = x.patient_id AND e.fhir_resource_type = 'ExplanationOfBenefit' AND regexp_replace(e.json_content #>> '{claim,reference}', '^(urn:uuid:|.*Claim/)', '') = substr(x.fhir_resource_id, 7)))";
+
+    function test(n) {
+      const b = n.block;
+      if (CODED.includes(b) || b === 'los' || b === 'icu' || b === 'readmission' || b === 'discharge') return eventTest(n);
+      if (b === 'death') {
+        const dd = "CASE WHEN fhir_patient.json_content->>'deceasedDateTime' ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])' THEN left(fhir_patient.json_content->>'deceasedDateTime', 10)::date END";
+        const dead = "COALESCE(((fhir_patient.json_content->>'deceasedDateTime' IS NOT NULL OR fhir_patient.json_content->>'deceasedBoolean' = 'true')" + win(dd, n.window_days) + '), FALSE)';
+        return n.died === false ? 'NOT ' + dead : dead;
+      }
+      if (b === 'demographic') {
+        const w = [];
+        if (n.age) w.push('fhir_patient.birth_date IS NOT NULL AND ' + cmp('extract(year FROM age(' + REF + ', fhir_patient.birth_date))', n.age));
+        if (n.sex) w.push("COALESCE(lower(fhir_patient.gender), 'unknown') = " + lit(n.sex));
+        return '(' + (w.join(' AND ') || 'TRUE') + ')';
+      }
+      if (b === 'utilization') return '(' + cmp('(SELECT count(*) FROM fhir_encounter x WHERE x.patient_id = ' + P + ' AND x.encounter_type = ' + lit(n.cls) + win('x.start_date::date', n.window_days) + ')', n.count) + ')';
+      if (b === 'last_seen_gap') return 'NOT EXISTS (SELECT 1 FROM fhir_encounter x WHERE x.patient_id = ' + P + ' AND x.start_date::date > ' + REF + ' - ' + nl(n.days) + ')';
+      if (b === 'claim_count') return '(' + cmp('(SELECT count(*) FROM ' + eob + (n.denied_only ? " AND x.outcome = 'denied'" : '') + win('x.service_start::date', n.window_days) + ')', n.count) + ')';
+      if (b === 'claim_amount') {
+        const kind = { billed: 'billed', allowed: 'allowed', paid: 'paid', patient: 'patient' }[n.amount_kind], agg = { sum: 'sum', avg: 'avg', max: 'max', min: 'min' }[n.agg];
+        if (!kind || !agg) refuse(n, 'the amount or the way of adding it up is not known.');
+        return '(' + cmp('COALESCE((SELECT ' + agg + '(x.' + kind + '_amount) FROM ' + eob + win('x.service_start::date', n.window_days) + '), 0)', n.amount) + ')';
+      }
+      if (b === 'payer') {
+        const on = n.on ? lit(n.on) + '::date' : (DATED.includes(model.mode) && n.uninsured ? REF : null);
+        const at = on ? ' AND c.period_start <= ' + on + ' AND (c.period_end IS NULL OR c.period_end >= ' + on + ')' : '';
+        const types = n.uninsured ? '' : ' AND c.payer_type_code IN (' + n.payer_types.map(lit).join(', ') + ')';
+        return (n.uninsured ? 'NOT ' : '') + 'EXISTS (SELECT 1 FROM fhir_coverage c WHERE c.patient_id = ' + P + ' AND ' + active + types + at + ')';
+      }
+      if (b === 'coverage_gap') {
+        const days = nl(n.window_days), start = '(' + REF + ' - ' + days + ' + 1)';
+        const spans = 'SELECT GREATEST(c.period_start, ' + start + ') AS s, LEAST(COALESCE(c.period_end, ' + REF + '), ' + REF + ') + 1 AS e FROM fhir_coverage c WHERE c.patient_id = ' + P + ' AND c.period_start IS NOT NULL AND ' + active;
+        const merged = 'SELECT s, e, max(e) OVER (ORDER BY s, e ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev FROM (' + spans + ') a WHERE e > s';
+        return '(' + cmp('(' + days + ' - COALESCE((SELECT sum(GREATEST(0, e - GREATEST(s, COALESCE(prev, s)))) FROM (' + merged + ') m), 0))', n.days) + ')';
+      }
+      return refuse(n, 'it ranks everyone in the cohort, so it cannot be written as a test on one patient. Use a claim amount block instead.');
+    }
+    function expr(n) {
+      if (n.op === 'not') return 'NOT (' + expr(n.children[0]) + ')';
+      if (n.op) return n.children.length === 1 ? expr(n.children[0]) : '(' + n.children.map(expr).join(n.op === 'and' ? ' AND ' : ' OR ') + ')';
+      return test(n);
+    }
+    return { criteria: expr(model.root), explain: explain(model, opts) };
+  }
+
   // a plain English paragraph from fixed templates (no language model)
   function explain(model, opts) {
     const blocks = require('./pattern-blocks').BLOCKS;
@@ -456,10 +578,23 @@
     assert.ok(!/DROP|brien/.test(nasty.sql.ctes + nasty.sql.select) && nasty.params[0][0] === "%50\\%\\_o'brien%");
     for (const mode of ['v1', 'v2', 'v5']) { const x = compile(good(q([Object.assign({}, lab, { value: undefined, abnormal: true })], mode))), used = new Set((x.sql.ctes.match(/\$\d+/g) || [])); assert.ok(x.labFlags && used.size === x.params.length, mode + ' abnormal: every parameter is used'); }
     bad(q([Object.assign({}, lab, { pick: 'last', at_least: 2 })]), /Which result/);
+    // cohort criteria (P7b): golden pieces, literals only, the guard accepts them, refusals name the block
+    const guard = require('./security').sqlGuard, kc = compileCriteria(good(q([dm, { op: 'not', children: [{ block: 'demographic', id: 'z', sex: 'female' }] }], 'v2')), { asOf: '2025-12-20' });
+    assert.ok(kc.criteria.startsWith("(EXISTS (SELECT 1 FROM fhir_diagnosis x WHERE x.patient_id = fhir_patient.patient_id AND ((x.code IN ('44054006') AND (CASE WHEN btrim("));
+    assert.ok(kc.criteria.endsWith("= 'snomed'))) AND NOT ((COALESCE(lower(fhir_patient.gender), 'unknown') = 'female')))"));
+    assert.ok(guard.prepareCriteria(kc.criteria).ok && !/\$\d|\bdx\b|\bp\b/.test(kc.criteria.replace(/'[^']*'/g, '')));
+    const kn = compileCriteria(good(q([{ block: 'condition', codes: [{ sys: 'snomed', code: "1'; DROP TABLE x--", display: "o'brien" }] }], 'v1')), { asOf: '2025-12-20' });
+    assert.ok(kn.criteria.includes("'%o''brien%'") && guard.prepareCriteria(kn.criteria).ok && guard.prepareCriteria(kn.criteria).sql === kn.criteria);
+    const kw = compileCriteria(good(q([Object.assign({}, lab, { window_days: 30, pick: 'last' }), { block: 'utilization', count: { op: 'gte', value: 2 } }], 'v4')), { asOf: '2025-12-20' });
+    assert.ok(kw.criteria.includes("effective_date::date > '2025-12-20'::date - 30 AND x.effective_date::date <= '2025-12-20'::date") && kw.criteria.includes('ORDER BY x.effective_date::date DESC, x.value DESC LIMIT 1) >= 8'), kw.criteria);
+    const refused = (m, o, re) => assert.throws(() => compileCriteria(good(m), o), e => e.status === 400 && re.test(e.message));
+    refused(q([{ block: 'high_cost', percent: 10 }]), { asOf: '2025-12-20' }, /"High-cost[^"]*" block/);
+    refused(q([Object.assign({}, lab, { value: undefined, abnormal: true })]), { asOf: '2025-12-20' }, /reference range/);
+    refused(q([dm], 'v3'), { asOf: '2025-12-20' }, /V3 and V5/); refused(q([dm]), {}, /data date/);
     console.log('pattern-query selftest OK');
   }
 
-  const api = { validate, compile, explain, comparisons, LIMITS, OPS, OP_ALIAS, CODED, COUNTABLE, EVENTS, RELS, DATED };
+  const api = { validate, compile, compileCriteria, explain, comparisons, LIMITS, OPS, OP_ALIAS, CODED, COUNTABLE, EVENTS, RELS, DATED };
   if (typeof module !== 'undefined' && module.exports) { module.exports = Object.assign(api, { selftest }); if (require.main === module && process.argv.includes('--selftest')) selftest(); }
   else root.VRQuery = api;
 })(typeof window !== 'undefined' ? window : globalThis);

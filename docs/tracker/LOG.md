@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 P7b-a DONE. compileCriteria (V1/V2/V4): one WHERE expression on fhir_* tables, literal code lists, asOf literal; same patients as the run for every block on planted data; guard accepts. Refused: abnormal lab, high cost, V3/V5, long lists (P7b-b).
+
 - 2026-12-13 P7 DONE. POST /api/pbuilder/compile, Create query button (SQL, values, explanation, plan check). Every block type run on PGlite with planted patients. Fixed: picker list stayed open after a pick. Browser checked. No run yet (P8).
 
 - 2026-12-13 P6 DONE. pattern-query.js (model validator, both sides); nested AND/OR/NOT canvas, move/drag, undo, clear, between, at least N, time relation (V4/V5). Selftest, jsdom, Chromium on Postgres 16. No compile or run yet (P7).

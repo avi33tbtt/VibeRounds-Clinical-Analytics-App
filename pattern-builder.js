@@ -130,7 +130,8 @@ async function planCheck(pool, withSql, mode, used) {
 }
 
 // model (from the page) -> { sql, params, explain, warnings }. The model is validated here again; SQL from the browser is never used.
-async function compileModel({ pool, engine, expand }, body) {
+async function compileModel({ pool, engine, expand }, body, opts) {
+  const target = (opts && opts.target) || 'views';
   const Q = require('./pattern-query'), checked = Q.validate(body);
   if (!checked.ok) throw Object.assign(httpBad(checked.errors.map(e => e.message).join(' ')), { errors: checked.errors });
   const model = checked.model, scope = await resolveForMode(engine, { mode: model.mode, enrich: model.enrich, cohortId: model.cohortId });
@@ -150,6 +151,11 @@ async function compileModel({ pool, engine, expand }, body) {
     codes[n.id] = [...all.values()];
     if (!x.total) warnings.push(`A "${b.label}" block matches no code in your data.`);
     if (x.noHierarchy.length) warnings.push(x.noHierarchy.map(s => s.label).join(', ') + ' has no hierarchy loaded, so its codes are matched exactly.');
+  }
+  if (target === 'criteria') {   // P7b: the same model as one WHERE expression for a cohort (fhir_* tables, literal code lists, no views)
+    const c = Q.compileCriteria(model, { codes, asOf: scope.asOf }), r = require('./security').sqlGuard.prepareCriteria(c.criteria);
+    if (!r.ok) throw httpBad('These cohort criteria cannot be saved: ' + r.error + (/too long/.test(r.error) ? ' Use fewer codes, or "exact" instead of "descendants" on the blocks with long code lists.' : ''));
+    return { model, scope, criteria: r.sql, out: { criteria: r.sql, explain: c.explain, warnings: [...new Set(warnings)], mode: model.mode, asOf: scope.asOf, cohort: scope.cohort, patientsInScope: scope.patients } };
   }
   const c = Q.compile(model, { codes });
   const labCtes = c.labFlags ? await engine.labFlagSql(c.q, scope) : '';
