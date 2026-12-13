@@ -16,8 +16,16 @@ Data shape (FHIR resources, decided here so every task agrees): **Coverage** (wh
 
 Payer categories: a small coded list in `knowledge.js` terminology (demo values, flagged for owner review): `medicare`, `medicaid`, `commercial`, `self_pay` (uninsured), `other_public`, with display names. The coding uses the US Core "source of payment" style (`payer_type_system` says which list), and the generic names above let a non-US owner choose a different scheme; see question 7.
 
-- [ ] **I0. Inventory of every place that lists the eight table families (read only)**
-  - Do: `grep -rn "fhir_immunization\|fhir_allergy\|'immunization'" --include=*.js --include=*.sql .` and list each place that must learn two new tables. Known so far: `server.js` (14 hits: master table creation ~223-400, batch tables ~566-680, `DEFS` ~733-745, resource `switch` ~795-870, db overview ~1211 and ~1239, batch delete), `analytics.js` (`refRegex` ~3127 and the view builder ~3150-3190), `knowledge.js` (`TABLE_REF` 551), `cohort-specs-routes.js` (`TABLE_REF` 12), `spec-cohort.js`, tests (`batch-reserved.test.js`, `cohort-specs-routes.test.js`, `emr-rows.test.js`, `spec-cohort.test.js`, `disease-e2e-check.js`), `population.js` if it lists tables.
+- [x] **I0. Inventory of every place that lists the eight table families (read only)**
+  - FINDINGS (2026-12-13, base 34ca801; line numbers drift, re-grep before editing). Each place below must learn `coverage` and `eob` (I1) unless marked I3.
+    - `server.js`: master tables 280 (immunization), 306 (allergy); indexes 405-410; per-batch table defs 637-740 (`{ name: 'fhir_immunization', ...}` 637, allergy 663, column lists 699-706, `DEFS` entry 739-740); resource `switch` / `emit` 859 (add `case 'Coverage'`, `'ExplanationOfBenefit'`, `'Claim'`); `BATCH_TABLE_TYPES` 1117 (batch delete); database overview 1215 (label list) and 1243-1245 (`LIKE 'fhir_..._%'` filter); `standardTables` 1276; type map 1458.
+    - `analytics.js`: `refRegex` 3153 (cohort criteria suffix swap); view builder `plain` 3174-3178 (add `cv`, `cl` in I3 with `un()`); `NOT_ALLOWED_TABLES` ~60 and `VIEWS` prompt list ~73 (I3).
+    - `knowledge.js`: `TABLE_REF` 554 (use at 987); a hit at 390 (immunization domain, no change).
+    - `cohort-specs-routes.js`: `TABLE_REF` 12 (used 35).
+    - `spec-cohort.js`: no regex; reads `fhir_${table}_${s}` by name (line 32), comment 5 lists tables. Only needs a change if specs may filter on coverage (not planned).
+    - `population.js`, `security.js`, `readonly-lock.js`: no table lists (security.js examples only). `db-readonly.sql`: no per-table list, new tables readable automatically (line 34); check the grants comment at 21.
+    - Tests naming the families: `batch-reserved.test.js` 15, `cohort-specs-routes.test.js` 13, `emr-rows.test.js` 19 and 96, `spec-cohort.test.js` 17, `disease-e2e-check.js` 36.
+    - Pitfall for the regexes: `\bfhir_(...)\b(?!_)` skips already-suffixed names; `fhir_eob` and `fhir_coverage` contain no other family name, so one alternation each is enough.
   - Done when: the list is in the PROGRESS LOG with line numbers. Test: none.
 
 - [ ] **I1. Schema, import and cohort table references**
