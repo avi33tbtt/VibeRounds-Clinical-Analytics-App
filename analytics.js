@@ -3457,7 +3457,39 @@ def({
 // ---- 10. Polypharmacy -------------------------------------------------------------
 const thr = a => Math.max(2, num(a.threshold, 5));
 const distSql = (src) => `SELECT n::text || CASE WHEN n >= 8 THEN '+' ELSE '' END AS count_per_patient, count(*)::int AS patients FROM (SELECT LEAST(n, 8) AS n FROM ${src}) s GROUP BY n ORDER BY n`;
-const polyParams = [{ name: 'threshold', label: 'Polypharmacy threshold (drugs)', type: 'number', default: 5 }];
+// U7: one pair of your own (side A and side B, each a list of RxNorm codes). Built-in sections are untouched; the pair adds a check and a pair section (V2-V5).
+const PAIR_MODES = ['v2', 'v3', 'v4', 'v5'];
+const polyParams = [{ name: 'threshold', label: 'Polypharmacy threshold (drugs)', type: 'number', default: 5 },
+  { name: 'pairA', label: 'Your pair, drug A in the data (RxNorm code)', type: 'select', fromData: 'rx', modes: PAIR_MODES },
+  { name: 'pairAcodes', label: 'or drug A code(s), comma separated', type: 'text', modes: PAIR_MODES },
+  { name: 'pairB', label: 'Your pair, drug B in the data (RxNorm code)', type: 'select', fromData: 'rx', modes: PAIR_MODES },
+  { name: 'pairBcodes', label: 'or drug B code(s), comma separated', type: 'text', modes: PAIR_MODES }];
+function u7PairPlan(a) {
+  const side = (typed, picked, nm) => { const t = parseCodeList(typed, 'drug'); return t.length ? t : parseCodeList(picked, 'drug'); };
+  const A = side(a.pairAcodes, a.pairA), B = side(a.pairBcodes, a.pairB);
+  if (!A.length && !B.length) return null;   // no custom pair asked for
+  if (!A.length || !B.length) throw bad400('A pair needs both drug A and drug B (choose from the list or type RxNorm code(s))');
+  if (A.some(x => B.includes(x))) throw bad400('A code cannot be on both sides of the pair');
+  return { A, B };
+}
+const u7PairCheck = (c, m) => S('pair_check', 'Drug codes chosen for your pair', q => `${c.with}
+  SELECT (SELECT count(*) FROM rx WHERE code = ANY(${q.add(m.A, 'text[]')}))::int AS records_a, (SELECT count(DISTINCT patient_id) FROM rx WHERE code = ANY(${q.add(m.A, 'text[]')}))::int AS patients_a,
+    (SELECT count(*) FROM rx WHERE code = ANY(${q.add(m.B, 'text[]')}))::int AS records_b, (SELECT count(DISTINCT patient_id) FROM rx WHERE code = ANY(${q.add(m.B, 'text[]')}))::int AS patients_b,
+    concat_ws('; ', CASE WHEN NOT EXISTS (SELECT 1 FROM rx WHERE code = ANY(${q.add(m.A, 'text[]')})) THEN 'No results for drug A code' END,
+                    CASE WHEN NOT EXISTS (SELECT 1 FROM rx WHERE code = ANY(${q.add(m.B, 'text[]')})) THEN 'No results for drug B code' END) AS note`);
+// Counts under the minimum cell size (but above zero) are shown as empty with a note (side counts and both-drug counts alike).
+const u7PairSql = (c, m, within90) => S('pair', within90 ? 'Your pair: both drugs prescribed within 90 days of each other' : 'Your pair: patients ever prescribed both drugs', q => `${c.with},
+  ra AS (SELECT patient_id, prescribed_date::date AS d FROM rx WHERE code = ANY(${q.add(m.A, 'text[]')})),
+  rb AS (SELECT patient_id, prescribed_date::date AS d FROM rx WHERE code = ANY(${q.add(m.B, 'text[]')})),
+  ever AS (SELECT DISTINCT ra.patient_id FROM ra JOIN rb ON rb.patient_id = ra.patient_id)${within90 ? `,
+  near AS (SELECT DISTINCT ra.patient_id FROM ra JOIN rb ON rb.patient_id = ra.patient_id AND ra.d IS NOT NULL AND rb.d IS NOT NULL AND abs(rb.d - ra.d) <= 90)` : ''}
+  SELECT CASE WHEN (SELECT count(DISTINCT patient_id) FROM ra) = 0 OR (SELECT count(DISTINCT patient_id) FROM ra) >= ${U2_MIN()} THEN (SELECT count(DISTINCT patient_id) FROM ra)::int END AS patients_on_a,
+    CASE WHEN (SELECT count(DISTINCT patient_id) FROM rb) = 0 OR (SELECT count(DISTINCT patient_id) FROM rb) >= ${U2_MIN()} THEN (SELECT count(DISTINCT patient_id) FROM rb)::int END AS patients_on_b,
+    CASE WHEN (SELECT count(*) FROM ever) = 0 OR (SELECT count(*) FROM ever) >= ${U2_MIN()} THEN (SELECT count(*) FROM ever)::int END AS patients_on_both_ever${within90 ? `,
+    CASE WHEN (SELECT count(*) FROM near) = 0 OR (SELECT count(*) FROM near) >= ${U2_MIN()} THEN (SELECT count(*) FROM near)::int END AS patients_within_90_days,
+    CASE WHEN (SELECT count(*) FROM near) = 0 OR (SELECT count(*) FROM near) >= ${U2_MIN()} THEN ${pct('(SELECT count(*) FROM near)', '(SELECT count(*) FROM p)')} END AS pct_of_all_patients` : `,
+    CASE WHEN (SELECT count(*) FROM ever) = 0 OR (SELECT count(*) FROM ever) >= ${U2_MIN()} THEN ${pct('(SELECT count(*) FROM ever)', '(SELECT count(*) FROM p)')} END AS pct_of_all_patients`},
+    CASE WHEN (SELECT count(*) FROM ${within90 ? 'near' : 'ever'}) BETWEEN 1 AND ${U2_MIN() - 1} OR (SELECT count(DISTINCT patient_id) FROM ra) BETWEEN 1 AND ${U2_MIN() - 1} OR (SELECT count(DISTINCT patient_id) FROM rb) BETWEEN 1 AND ${U2_MIN() - 1} THEN 'small group hidden' ELSE '' END AS note`);
 // Risky pairs (Step D.8c): the dictionary seed (T.RISKY_PAIRS), then reviewer decisions from concept_overrides (kind risky_pair):
 // accepted/edited adds a pair (or updates the note of a seed pair), rejected removes it. Keys are medication dictionary keys or RxNorm codes.
 // With no overrides the list equals the seed, in the same order. Pure function (also exported for tests).
@@ -3527,21 +3559,22 @@ function labLimitList(overrides = []) {
 const riskyValues = (q, c) => { const L = (c && c.risky) || riskyList([]); return `risky(a_code,b_code,note) AS (VALUES ${L.length ? L.map(r => `(${q.add(r.a, 'text')},${q.add(r.b, 'text')},${q.add(r.note, 'text')})`).join(',') : '(NULL::text,NULL::text,NULL::text)'})`; };
 def({
   id: 'polypharmacy', category: 'Medications', title: 'Polypharmacy & risky combinations',
-  description: 'Patients on many drugs and on known risky pairs (e.g. warfarin + aspirin). V1 counts distinct drugs named in text, V2 distinct RxNorm codes, V4 uses rolling 12-month windows and requires the pair within 90 days.',
+  description: 'Patients on many drugs and on known risky pairs (e.g. warfarin + aspirin). V1 counts distinct drugs named in text, V2 distinct RxNorm codes, V4 uses rolling 12-month windows and requires the pair within 90 days. Your own pair (V2-V5): choose drug A and drug B (from the data, or type RxNorm codes); an extra section follows the built-in ones (V2: ever both; V4: within 90 days); an unknown code says "No results for drug A code" or "... B code"; small counts are hidden. Your settings are not clinical advice.',
   params: polyParams,
-  v1: (a, c) => [
+  v1: (a, c) => { if (u7PairPlan(a)) throw bad400('Your own pair needs codes: use V2 to V5'); return [
     S('distribution', 'Distinct drugs per patient (named in text)', (q) => `${c.with}, ${conceptCte(q, entriesOf(T.MEDICATIONS))},
       pp AS (SELECT patient_id, count(DISTINCT key) AS n FROM (${hitsSql(['rx'])}) h GROUP BY patient_id) ${distSql('pp')}`),
     S('summary', `Patients with ${thr(a)}+ drugs`, (q) => `${c.with}, ${conceptCte(q, entriesOf(T.MEDICATIONS))},
       pp AS (SELECT patient_id, count(DISTINCT key) AS n FROM (${hitsSql(['rx'])}) h GROUP BY patient_id)
-      SELECT count(*)::int AS patients_on_any_drug, count(*) FILTER (WHERE n >= ${thr(a)})::int AS polypharmacy_patients, ${pct(`count(*) FILTER (WHERE n >= ${thr(a)})`, 'count(*)')} AS pct_polypharmacy FROM pp`)],
-  v3: (a, c) => [
+      SELECT count(*)::int AS patients_on_any_drug, count(*) FILTER (WHERE n >= ${thr(a)})::int AS polypharmacy_patients, ${pct(`count(*) FILTER (WHERE n >= ${thr(a)})`, 'count(*)')} AS pct_polypharmacy FROM pp`)]; },
+  v3: (a, c) => { const m = u7PairPlan(a); return [
     S('distribution', 'Distinct drug codes per patient', () => `${c.with}, pp AS (SELECT patient_id, count(DISTINCT code) AS n FROM rx WHERE code IS NOT NULL GROUP BY patient_id) ${distSql('pp')}`),
     S('summary', `Patients with ${thr(a)}+ distinct drug codes`, () => `${c.with}, pp AS (SELECT patient_id, count(DISTINCT code) AS n FROM rx WHERE code IS NOT NULL GROUP BY patient_id)
       SELECT count(*)::int AS patients_on_any_drug, count(*) FILTER (WHERE n >= ${thr(a)})::int AS polypharmacy_patients, ${pct(`count(*) FILTER (WHERE n >= ${thr(a)})`, 'count(*)')} AS pct_polypharmacy FROM pp`),
     S('risky_pairs', 'Patients ever prescribed a risky pair', (q) => `${c.with}, ${riskyValues(q, c)}
-      SELECT r.note, count(DISTINCT x.patient_id)::int AS patients FROM risky r JOIN rx x ON x.code = r.a_code JOIN rx y ON y.patient_id = x.patient_id AND y.code = r.b_code GROUP BY r.note, r.a_code, r.b_code ORDER BY patients DESC`)],
-  v4: (a, c) => [
+      SELECT r.note, count(DISTINCT x.patient_id)::int AS patients FROM risky r JOIN rx x ON x.code = r.a_code JOIN rx y ON y.patient_id = x.patient_id AND y.code = r.b_code GROUP BY r.note, r.a_code, r.b_code ORDER BY patients DESC`),
+    ...(m ? [u7PairCheck(c, m), u7PairSql(c, m, false)] : [])]; },
+  v4: (a, c) => { const m = u7PairPlan(a); return [
     S('summary', `Patients with ${thr(a)}+ distinct drugs in any rolling 365 days, and currently`, () => `${c.with},
       r AS (SELECT patient_id, code, prescribed_date::date AS d FROM rx WHERE prescribed_date IS NOT NULL AND code IS NOT NULL),
       w AS (SELECT a.patient_id, a.d, count(DISTINCT b.code) AS n FROM r a JOIN r b ON b.patient_id = a.patient_id AND b.d >= a.d AND b.d < a.d + 365 GROUP BY a.patient_id, a.d),
@@ -3553,7 +3586,8 @@ def({
         ${pct(`(SELECT count(*) FROM cur WHERE n >= ${thr(a)})`, '(SELECT count(*) FROM cur)')} AS pct_current`),
     S('risky_pairs', 'Risky pairs prescribed within 90 days of each other', (q) => `${c.with}, ${riskyValues(q, c)}
       SELECT r.note, count(DISTINCT x.patient_id)::int AS patients FROM risky r JOIN rx x ON x.code = r.a_code JOIN rx y ON y.patient_id = x.patient_id AND y.code = r.b_code
-      AND abs(y.prescribed_date::date - x.prescribed_date::date) <= 90 GROUP BY r.note, r.a_code, r.b_code ORDER BY patients DESC`)]
+      AND abs(y.prescribed_date::date - x.prescribed_date::date) <= 90 GROUP BY r.note, r.a_code, r.b_code ORDER BY patients DESC`),
+    ...(m ? [u7PairCheck(c, m), u7PairSql(c, m, true)] : [])]; }
 });
 
 // ---- 11. Allergy profile & drug-allergy conflicts --------------------------------------
@@ -4329,6 +4363,12 @@ async function modeDispatchSelftest() {
       assert.throws(() => ps.v4({ ...ok, ...bad }, ctx), e => e.status === 400, JSON.stringify(bad).slice(0, 80));
     assert.throws(() => ps.v1(ok, ctx), e => e.status === 400);
     assert.strictEqual(ps.v4({ screen: 'mammogram' }, ctx).length, 2, 'built-in unchanged'); }
+  // U7: own pair in polypharmacy
+  { const po = CATALOG.find(a => a.id === 'polypharmacy'), ctx = { with: 'WITH p AS (SELECT 1)' }, ok = { pairAcodes: '55555', pairB: '66666' };
+    for (const fn of ['v3', 'v4']) { const secs = po[fn](ok, ctx); assert.deepStrictEqual(secs.slice(-2).map(x => x.name), ['pair_check', 'pair'], fn); assert.strictEqual(po[fn]({}, ctx).length, secs.length - 2, 'built-in sections unchanged');
+      for (const sec of secs.slice(-2)) { const q = new Q(), sql = sec.sql(q); for (let i = 1; i <= q.params.length; i++) assert.ok(sql.includes('$' + i), `${fn} ${sec.name}: $${i}`); assert.ok(!sql.includes('55555') && !sql.includes('66666'), 'codes bound, not inlined'); } }
+    for (const bad of [{ pairAcodes: '1' }, { pairB: '2' }, { pairAcodes: '1', pairBcodes: '1' }, { pairAcodes: "1'; --", pairBcodes: '2' }, { pairAcodes: Array.from({ length: 51 }, (_, i) => i).join(','), pairBcodes: '2' }]) assert.throws(() => po.v4(bad, ctx), e => e.status === 400, JSON.stringify(bad).slice(0, 60));
+    assert.throws(() => po.v1(ok, ctx), e => e.status === 400); assert.doesNotThrow(() => po.v1({}, ctx)); }
   // U6: own event / outcome
   { const ctx = { with: 'WITH p AS (SELECT 1)' }, bound = (secs, code) => { for (const sec of secs) { const q = new Q(), sql = sec.sql(q); for (let i = 1; i <= q.params.length; i++) assert.ok(sql.includes('$' + i), `${sec.name}: $${i}`); assert.ok(!sql.includes(`'${code}'`), 'code bound, not inlined'); } };
     const km = CATALOG.find(a => a.id === 'kaplan_meier'), pi = CATALOG.find(a => a.id === 'pico_study'), pe = CATALOG.find(a => a.id === 'peco_study'), eq = CATALOG.find(a => a.id === 'equity_check');

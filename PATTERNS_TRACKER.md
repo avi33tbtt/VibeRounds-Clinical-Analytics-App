@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: U6 (see LOG)
-- Next task: P5a stage 2 (needs a browser), U7
+- Last task delivered: U7 (see LOG; Phase U complete)
+- Next task: P5a stage 2 (needs a browser), then P5b-P5e
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -50,7 +50,7 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [ ] | P11-P14 | Save, compare, security, docs | PHASE3-5 |
 | [x] | C1 | Chronic disease control: custom LOINC measure (value, unit, tracking) | PHASE-C-CONTROL |
 | [x] | S1 | Preventive screening: custom code, eligibility, interval | PHASE-S-SCREENING |
-| [ ] | U7 (U1-U6 done) | Choose by code in other analytics | PHASE-U-CODES |
+| [x] | U1-U7 | Choose by code in other analytics | PHASE-U-CODES |
 
 ## Detail files (`docs/tracker/`)
 

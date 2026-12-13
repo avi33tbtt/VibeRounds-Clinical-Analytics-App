@@ -13,6 +13,7 @@
     "check:vaccine": "node vaccine-custom-sql-check.js",
     "check:allergy": "node allergy-custom-sql-check.js",
     "check:events": "node event-custom-sql-check.js",
+    "check:pair": "node polypharmacy-pair-sql-check.js",
     "check:drugcodes": "node drug-codes-sql-check.js",
     "check:insurance": "node insurance-sql-check.js",
     "check:disease": "node disease-sql-check.js",

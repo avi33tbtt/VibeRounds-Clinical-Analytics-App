@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-13: your own drug pair in Polypharmacy (U7)
+
+- Polypharmacy can check one pair of your own: choose drug A and drug B from the data, or type RxNorm code(s) for each side (at most 50 per side; no code on both sides). V2 to V5; V1 refuses.
+- An extra section follows the built-in ones: patients ever prescribed both (V2/V3), or both within 90 days (V4/V5). A check section counts the records; an unknown code says "No results for drug A code" or "... drug B code". Counts under the minimum cell size are not shown.
+- The built-in risky pairs and their numbers are unchanged. Check: `npm run check:pair` (needs `npm install --no-save @electric-sql/pglite`). Not tested in a browser or on a real Postgres. Demo values, not clinical advice.
+- Phase U (choose by code in the other analytics, U1 to U7) is now complete.
 ## 2026-12-13: your own event or outcome (U6)
 
 - Kaplan-Meier, Equity check, PICO and PECO accept a diagnosis or procedure code as the event or outcome: pick one found in the data or type code(s) (at most 50; PICO and PECO at most 20).

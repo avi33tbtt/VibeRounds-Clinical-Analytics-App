@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 U7 DONE. polypharmacy: one own pair (drug A, drug B; from the data or typed RxNorm), V2-V5, pair_check and pair sections; custom pair from the seed risky pair matches the built-in row on PGlite (ever and within 90 days); small counts hidden. Phase U complete. Not: browser form, real Postgres.
+
 - 2026-12-13 U6 DONE. Own event/outcome (diagnosis or procedure code) in kaplan_meier, equity_check, pico_study and peco_study; check section, unknown code says so, no silent default in PICO. Hand-computed cases pass on PGlite; PICO dx = PECO dx. Not: browser form, real Postgres.
 
 - 2026-12-13 U5 DONE. allergy_profile: own allergen (code from the data or typed) against own RxNorm drug code(s), V2-V5, extra check and custom sections; built-in penicillin/amoxicillin unchanged and matched by custom on PGlite (6 planted). V1 refuses. Not: browser form, real Postgres.
