@@ -90,3 +90,25 @@ test('no population means no guess; destroy removes the picker', { skip: !JSDOM 
   assert.ok(!calls.some(c => c.url === '/api/snomed/expand'));
   api.destroy(); assert.ok(!doc.querySelector('[data-vrcp]'));
 });
+
+// P5a stage 2: the hooks the "Build Code Query" modal uses (host owns the system, initial state, dictionary / online / ready hooks)
+test('host mode: no toggle row, initial state restored, useDict / online / ready honoured, setSystem drops concepts', { skip: !JSDOM }, async () => {
+  let ready = false;
+  const { doc, calls, states, api } = setup({ opts: { hostSystem: true, useDict: u => u === 'snomed', online: () => true, ready: () => ready,
+    initial: { sys: 'snomed', mode: 'descendants', status: 'active', concepts: [{ code: '44054006', display: 'Type 2 diabetes', sys: 'snomed' }] } } });
+  assert.ok(doc.querySelector('.vrcp-systems').hidden);
+  assert.strictEqual(doc.querySelectorAll('.vrcp-chip').length, 1);
+  assert.strictEqual(doc.querySelector('[data-f=mode]').value, 'descendants');
+  assert.strictEqual(doc.querySelector('[data-f=status]').value, 'active');
+  await wait(220);
+  assert.ok(!calls.some(c => c.url === '/api/snomed/expand'), 'no match count while ready() is false');
+  assert.match(doc.querySelector('.vrcp-exp').textContent, /Checking/);
+  ready = true; api.refresh(); await wait(220);
+  assert.ok(calls.some(c => c.url === '/api/snomed/expand' && c.body.mode === 'descendants'));
+  api.setSystem('icd10'); assert.strictEqual(doc.querySelectorAll('.vrcp-chip').length, 0);
+  assert.strictEqual(states[states.length - 1].sys, 'icd10');
+  assert.strictEqual(doc.querySelector('[data-f=mode]').value, 'exact');
+  const q = doc.querySelector('[data-f=q]'); q.value = 'x'; q.dispatchEvent(new (q.ownerDocument.defaultView.Event)('input')); await wait(260);
+  const s = calls.filter(c => c.url.startsWith('/api/snomed/search')).pop().url;
+  assert.match(s, /system=icd10/); assert.match(s, /online=1/); assert.ok(!/dict=1/.test(s));
+});

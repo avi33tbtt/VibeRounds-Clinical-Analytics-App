@@ -5915,10 +5915,10 @@ document.addEventListener('DOMContentLoaded', function () {
     modal.addEventListener('mousedown', e => { if (e.target === modal) close(); });
     document.addEventListener('keydown', e => {
         if (e.key !== 'Escape' || modal.style.display !== 'block') return;
-        const openLists = [...modal.querySelectorAll('.sq-results')].filter(b => !b.hidden);
+        const openLists = [...modal.querySelectorAll('.sq-results, .vrcp-results')].filter(b => !b.hidden);
         if (openLists.length) openLists.forEach(b => { b.hidden = true; }); else close();
     });
-    modal.addEventListener('click', e => { if (!e.target.closest('.sq-pick')) modal.querySelectorAll('.sq-results').forEach(b => { b.hidden = true; }); });
+    modal.addEventListener('click', e => { if (!e.target.closest('.sq-pick')) modal.querySelectorAll('.sq-results, .vrcp-results').forEach(b => { b.hidden = true; }); });
 
     // ---------------- step 1: dictionary ----------------
     async function fetchStatus() {
@@ -5953,7 +5953,7 @@ document.addEventListener('DOMContentLoaded', function () {
         syncing = false;
         if (failed) return;
         if (builtKeys().some(dictOutdated)) return syncDictionary();   // the population changed while this ran
-        S.rules.forEach(r => { r.hits = null; if (r.concepts.length) refreshExp(r); });
+        S.rules.forEach(r => { if (r.picker) r.picker.refresh(); });
     }
 
     function renderScope() {
@@ -6112,7 +6112,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const k = e.target.dataset.dictUse; if (!k) return;
         if (e.target.checked) S.dictOff.delete(k); else S.dictOff.add(k);
         try { localStorage.setItem(DICT_OFF_KEY, JSON.stringify([...S.dictOff])); } catch (x) { /* applies this session */ }
-        S.rules.forEach(r => { r.hits = null; });
+        S.rules.forEach(r => { if (r.picker) r.picker.clearHits(); });
     });
     $('sqDictList').addEventListener('click', e => {
         const k = e.target.dataset.dictDel; if (!k) return;
@@ -6151,24 +6151,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const f = r.value; if (r.domain !== 'ob' || !f.op) return '';
         return ' ' + (f.op === 'between' ? (f.v || '?') + ' to ' + (f.v2 || '?') : VALUE_OPS.find(o => o[0] === f.op)[1] + ' ' + (f.v || '?')) + ' ' + (f.unit || '(no unit)');
     };
-    const valueHtml = r => {
-        const f = r.value, num = (k, label) => '<input type="number" step="any" data-f="' + k + '" value="' + esc(f[k]) + '" aria-label="' + label + '" placeholder="' + label + '" style="width:110px;">';
-        return '<div class="sq-value" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:10px; font-size:13px;"><span>Test value</span>' +
-            '<select data-f="vop" aria-label="Value comparison">' + VALUE_OPS.map(o => '<option value="' + esc(o[0]) + '"' + (o[0] === f.op ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select>' +
-            (f.op ? num('v', 'Value') + (f.op === 'between' ? '<span>and</span>' + num('v2', 'Upper value') : '') + '<select data-f="unit" aria-label="Unit"></select><span class="sq-unit-note sq-dim"></span>' : '') + '</div>';
-    };
-    // Fills the unit list from the units the matched results are stored in.
-    function renderUnits(r) {
-        const c = cardOf(r), sel = c && c.querySelector('[data-f="unit"]'); if (!sel) return;
-        const rows = (r.exp && r.exp.units) || [], units = rows.filter(x => x.unit);
-        if (r.exp && !units.some(x => x.unit === r.value.unit)) r.value.unit = units.length === 1 ? units[0].unit : '';
-        sel.innerHTML = '<option value="" disabled' + (r.value.unit ? '' : ' selected') + '>' + (!r.concepts.length ? 'Pick a test first' : !r.exp ? 'Checking...' : units.length ? 'Choose unit' : 'No unit in your data') + '</option>' +
-            units.map(x => '<option value="' + esc(x.unit) + '"' + (x.unit === r.value.unit ? ' selected' : '') + '>' + esc(x.unit) + ' (' + x.results + ')</option>').join('');
-        const skipped = r.value.unit ? rows.filter(x => x.unit !== r.value.unit).reduce((a, x) => a + x.results, 0) : 0;
-        c.querySelector('.sq-unit-note').textContent = skipped ? plural(skipped, 'result') + ' in another or no unit will not be compared' : '';
-        logicPreview();
-    }
-    const newRule = prev => ({ id: S.seq++, op: 'include', conn: 'AND', domain: prev ? prev.domain : builtKeys()[0], sys: prev ? prev.sys : '', mode: 'exact', status: 'any', value: newValue(), concepts: [], q: '', hits: null, exp: null, showCodes: false, sseq: 0, eseq: 0, open: 0, close: 0, gnot: false });
+    const newRule = prev => ({ id: S.seq++, op: 'include', conn: 'AND', domain: prev ? prev.domain : builtKeys()[0], sys: prev ? prev.sys : '', mode: 'exact', status: 'any', value: newValue(), concepts: [], picker: null, open: 0, close: 0, gnot: false });
 
     const seg = (k, opts, cur, label) => '<span class="sq-seg" role="group" aria-label="' + label + '">' + opts.map(o =>
         '<button type="button" data-act="seg" data-k="' + k + '" data-v="' + o[0] + '" aria-pressed="' + (o[0] === cur) + '" class="sq-' + o[0].toLowerCase() + (o[0] === cur ? ' is-on' : '') + '">' + o[1] + '</button>').join('') + '</span>';
@@ -6190,8 +6173,8 @@ document.addEventListener('DOMContentLoaded', function () {
     // and a hierarchy match type is reset when the system has no hierarchy.
     function ensureSys(r) {
         const av = availSys(r.domain);
-        if (!av.some(x => x.sys === r.sys)) { if (r.sys && r.concepts.length) { r.concepts = []; r.exp = null; } r.sys = av.length ? av[0].sys : ''; r.hits = null; r.q = ''; }
-        if (r.mode !== 'exact' && !hierOK(r.sys)) { r.mode = 'exact'; r.exp = null; }
+        if (!av.some(x => x.sys === r.sys)) { if (r.sys && r.concepts.length) { r.concepts = []; } r.sys = av.length ? av[0].sys : ''; }
+        if (r.mode !== 'exact' && !hierOK(r.sys)) { r.mode = 'exact'; }
     }
     // built code types that can search system u (so choosing LOINC from a Conditions rule can move the rule to Observations)
     const sysDomains = u => builtKeys().filter(k => availSys(k).some(x => x.sys === u));
@@ -6219,16 +6202,8 @@ document.addEventListener('DOMContentLoaded', function () {
             (r.open ? '<button type="button" data-act="gnot" class="' + (r.gnot ? 'is-on' : '') + '" aria-pressed="' + !!r.gnot + '" title="Apply NOT to the whole group that starts here">NOT group</button>' : '') +
             '<button type="button" data-act="grp" data-k="close" class="' + (r.close ? 'is-on' : '') + '" title="End a group after this rule">' + (r.close ? ')'.repeat(r.close) : ') ') + '</button></span>' +
             '<button type="button" class="sq-x" data-act="remove" aria-label="Remove rule ' + (i + 1) + '">&times;</button></div>' +
-            '<div class="sq-pick" style="display:flex; gap:6px; flex-wrap:wrap;">' + sysSelect(r) + '<input type="search" data-f="q" style="flex:1; min-width:180px;" autocomplete="off" aria-label="Search concepts" placeholder="Search ' + esc(labelOf(r.domain).toLowerCase()) + ' by name or code" value="' + esc(r.q) + '"><div class="sq-results" hidden></div></div>' +
-            '<div class="sq-chips"></div>' +
-            '<div class="sq-mode" role="radiogroup" aria-label="Match type">' + MODES.map(m => {
-                const off = m[0] !== 'exact' && !hierOK(r.sys);
-                return '<label class="sq-mode-opt"' + (off ? ' style="opacity:.5; cursor:not-allowed;" title="' + esc((uiLabel(r.sys) || 'This code system') + ' has no hierarchy, so only exact match is available') + '"' : '') + '><input type="radio" name="sqmode' + r.id + '" data-f="mode" value="' + m[0] + '"' + (r.mode === m[0] ? ' checked' : '') + (off ? ' disabled' : '') + '><span>' + m[1] + '<small>' + (off ? 'Not available for ' + esc(uiLabel(r.sys) || 'this code system') : m[2]) + '</small></span></label>';
-            }).join('') + '</div>' +
-            (STATUS_OPTS[r.domain] ? '<div class="sq-mode" role="radiogroup" aria-label="' + STATUS_OPTS[r.domain][0] + '">' + [['any', 'Any status', STATUS_OPTS[r.domain][1]], ['active', 'Active only', STATUS_OPTS[r.domain][2]]].map(m =>
-                '<label class="sq-mode-opt"><input type="radio" name="sqstatus' + r.id + '" data-f="status" value="' + m[0] + '"' + ((r.status || 'any') === m[0] ? ' checked' : '') + '><span>' + m[1] + '<small>' + m[2] + '</small></span></label>').join('') + '</div>' : '') +
-            (r.domain === 'ob' ? valueHtml(r) : '') +
-            '<div class="sq-exp" aria-live="polite"></div></div>';
+            '<div class="sq-sysrow" style="display:flex; gap:6px; flex-wrap:wrap;">' + sysSelect(r) + '</div>' +
+            '<div class="sq-pick sq-picker"></div></div>';
     }
     function logicText() {
         let depth = 0, ok = true, out = '';
@@ -6247,93 +6222,38 @@ document.addEventListener('DOMContentLoaded', function () {
         el.textContent = 'Logic: ' + l.text + (l.ok ? '' : '  (parentheses do not match)');
         el.style.color = l.ok ? '' : '#c62828';
     }
-    function paintCard(r) { renderChips(r); renderExp(r); renderUnits(r); logicPreview(); }
+    // The shared code picker (code-picker-ui.js) owns search, results, chips, match type, status, test value and the match count of one rule.
+    // This page keeps the code type, the code system, include / exclude and the grouping, and copies the picker's choices into the rule on every change.
+    function mountPicker(r) {
+        const c = cardOf(r), host = c && c.querySelector('.sq-picker'); if (!host) return;
+        if (r.picker) r.picker.destroy();
+        r.picker = window.VRCodePicker.mount(host, {
+            domain: r.domain, status: S.status, scope: scopeParams, hostSystem: true,
+            initial: { sys: r.sys, mode: r.mode, status: r.status, concepts: r.concepts, value: r.value },
+            useDict: u => useDict(u), online: () => S.online, ready: () => !dictOutdated(r.domain),
+            onChange: st => {
+                r.mode = st.mode; r.status = st.status; r.concepts = st.concepts;
+                r.value = st.value ? { op: st.value.op, v: st.value.v, v2: st.value.v2, unit: st.value.unit } : newValue();
+                logicPreview();
+            }
+        });
+    }
+    const dropPicker = r => { if (r.picker) { r.picker.destroy(); r.picker = null; } };
+    function paintCard(r) { mountPicker(r); logicPreview(); }
     function renderRules() {
         if (!builtKeys().length) { rulesEl.innerHTML = ''; return; }
         if (!S.rules.length) S.rules.push(newRule());
-        S.rules.forEach(r => { r.hits = null; if (!builtKeys().includes(r.domain)) { r.domain = builtKeys()[0]; r.concepts = []; r.exp = null; r.sys = ''; } ensureSys(r); });
+        S.rules.forEach(r => { dropPicker(r); if (!builtKeys().includes(r.domain)) { r.domain = builtKeys()[0]; r.concepts = []; r.sys = ''; } ensureSys(r); });
         rulesEl.innerHTML = S.rules.map(ruleHtml).join('');
-        S.rules.forEach(r => { paintCard(r); if (r.concepts.length) refreshExp(r); });
+        S.rules.forEach(r => paintCard(r));
     }
     function replaceCard(r) {
         const c = cardOf(r); if (!c) return;
+        dropPicker(r);
         const i = S.rules.indexOf(r), t = document.createElement('div');
         t.innerHTML = ruleHtml(r, i);
         c.replaceWith(t.firstChild);
         paintCard(r);
-    }
-    function renderChips(r) {
-        const c = cardOf(r); if (!c) return;
-        c.querySelector('.sq-chips').innerHTML = r.concepts.map(x => '<span class="sq-chip">' + esc(x.display || x.code) + ' <code>' + esc(x.code) + '</code>' + (x.sys ? ' <span class="sq-dim">' + esc(sysLabelOf(x.sys)) + '</span>' : '') + '<button type="button" data-act="unpick" data-code="' + esc(x.code) + '" data-sys="' + esc(x.sys || '') + '" aria-label="Remove ' + esc(x.display || x.code) + '">&times;</button></span>').join('');
-    }
-    function renderHits(r) {
-        const c = cardOf(r); if (!c) return;
-        const box = c.querySelector('.sq-results');
-        if (!r.hits) { box.hidden = true; return; }
-        box.innerHTML = r.hits.length ? r.hits.map(h => {
-            const picked = r.concepts.some(x => sameC(x, { code: h.code, sys: h.sys }));
-            return '<button type="button" class="sq-res' + (picked ? ' is-picked' : '') + '" data-act="pick" data-code="' + esc(h.code) + '" data-sys="' + esc(h.sys || '') + '" data-display="' + esc(h.display || '') + '">' +
-                '<span class="sq-res-name">' + esc(h.display || '(no name)') + '</span>' +
-                '<span class="sq-res-meta"><code>' + esc(h.code) + '</code> ' + (domSystems(r.domain).length > 1 ? '<span class="sq-dim">' + esc(h.sysLabel || sysLabelOf(h.sys)) + '</span> ' : '') + (h.inData ? plural(h.patients, 'patient') : h.fromOnline ? 'online server, not in your data' : h.fromDict ? 'dictionary only, not in your data' : plural(h.patientsRollup, 'patient') + ' via children') + '</span></button>';
-        }).join('') : '<div class="sq-res-empty">Nothing in this dictionary matches. Try another word or a code.</div>';
-        box.hidden = false;
-    }
-    async function runSearch(r) {
-        if (!r.sys) { r.hits = null; renderHits(r); return; }
-        const my = ++r.sseq;
-        try {
-            const d = await api('/api/snomed/search?domain=' + r.domain + '&q=' + encodeURIComponent(r.q) + '&limit=40&system=' + encodeURIComponent(sysParam(r.sys)) + (useDict(r.sys) ? '&dict=1' : '') + (S.online ? '&online=1' : ''));
-            if (my !== r.sseq) return;
-            r.hits = d.concepts; renderHits(r);
-            if (d.onlineError) msg('Online suggestions: ' + d.onlineError + '. Local suggestions are still shown.', 'error'); else if (/^Online suggestions/.test($('sqMsg').textContent)) msg('');
-        } catch (e) {
-            const c = cardOf(r); if (!c) return;
-            const box = c.querySelector('.sq-results'); box.innerHTML = '<div class="sq-res-empty sq-bad">' + esc(e.message) + '</div>'; box.hidden = false;
-        }
-    }
-    function addConcept(r, code, display, sys) {
-        if (!r.concepts.some(x => sameC(x, { code: code, sys: sys }))) r.concepts.push({ code: code, display: display, sys: sys || '' });
-        renderChips(r); renderHits(r); refreshExp(r);
-    }
-    function refreshExp(r) {
-        clearTimeout(r.et);
-        r.et = setTimeout(async () => {
-            if (!cardOf(r)) return;
-            if (!r.concepts.length) { r.exp = null; renderExp(r); renderUnits(r); return; }
-            if (!popKey()) { r.exp = null; r.expError = 'Choose the population first.'; renderExp(r); renderUnits(r); return; }
-            if (dictOutdated(r.domain)) { r.exp = null; r.expError = null; renderExp(r); renderUnits(r); return; }   // shown as "Checking..."; refreshed once the dictionary is
-            const my = ++r.eseq;
-            try {
-                const d = await post('/api/snomed/expand', { domain: r.domain, codes: r.concepts.map(x => ({ code: x.code, system: x.sys || '' })), mode: r.mode, units: r.domain === 'ob', ...scopeParams() });
-                if (my !== r.eseq) return;
-                r.exp = d; r.expError = null;
-            } catch (e) { r.exp = null; r.expError = e.message; }
-            renderExp(r); renderUnits(r);
-        }, 120);
-    }
-    function renderExp(r) {
-        const c = cardOf(r); if (!c) return;
-        const el = c.querySelector('.sq-exp'), links = S.status.hierarchy.links, d = r.exp;
-        if (r.expError) { el.innerHTML = '<span class="sq-bad">' + esc(r.expError) + '</span>'; return; }
-        if (!r.concepts.length) { el.innerHTML = '<span class="sq-dim">Pick at least one concept to see what it matches in your data.</span>'; return; }
-        if (!d) { el.innerHTML = '<span class="sq-dim">Checking...</span>'; return; }
-        if (!d.total) {
-            let why = '';
-            if (r.mode === 'exact' && d.selectedNotInData.length) why = ' That concept is not coded directly in your data. Try "Include descendants".';
-            else if (r.mode !== 'exact' && !links) why = ' No hierarchy is loaded, so only exact matches are possible. Load one in step 1.';
-            else if (r.mode !== 'exact') why = ' Nothing in your data sits ' + (r.mode === 'descendants' ? 'under' : 'above') + ' these concepts in the loaded hierarchy.';
-            el.innerHTML = '<span class="sq-bad">No matching codes in your data.</span>' + esc(why);
-            return;
-        }
-        let h = 'Matches <b>' + d.total + '</b> ' + (d.total === 1 ? 'code' : 'codes') + ' in your data' + (d.extra > 0 ? ' (' + d.extra + ' beyond what you picked)' : '') + '. ' +
-            '<button type="button" class="sq-link" data-act="toggle-exp" aria-expanded="' + r.showCodes + '">' + (r.showCodes ? 'Hide codes' : 'Show codes') + '</button>';
-        if (r.mode !== 'exact' && !links) h += '<br><span class="sq-dim">No hierarchy is loaded, so this is the same as an exact match.</span>';
-        if (d.noHierarchy && d.noHierarchy.length) h += '<br><span class="sq-dim">' + esc(d.noHierarchy.map(x => x.label).join(', ')) + ' has no hierarchy yet, so its codes here are matched exactly (descendants / ancestors apply to SNOMED CT only).</span>';
-        if (r.showCodes) {
-            h += '<ul class="sq-codes">' + d.codes.slice(0, 60).map(x => '<li>' + esc(x.display || '(no name)') + ' <code>' + esc(x.code) + '</code> <span class="sq-dim">' + plural(x.patients, 'patient') + '</span></li>').join('') +
-                (d.total > 60 ? '<li class="sq-dim">and ' + (d.total - 60) + ' more</li>' : '') + '</ul>';
-        }
-        el.innerHTML = h;
     }
 
     rulesEl.addEventListener('click', e => {
@@ -6343,10 +6263,7 @@ document.addEventListener('DOMContentLoaded', function () {
             case 'seg': r[t.dataset.k] = t.dataset.v; replaceCard(r); break;
             case 'grp': r[t.dataset.k] = ((r[t.dataset.k] || 0) + 1) % 4; if (!r.open) r.gnot = false; replaceCard(r); break;
             case 'gnot': r.gnot = !r.gnot; replaceCard(r); break;
-            case 'remove': S.rules = S.rules.filter(x => x !== r); renderRules(); break;
-            case 'pick': addConcept(r, t.dataset.code, t.dataset.display, t.dataset.sys); break;
-            case 'unpick': r.concepts = r.concepts.filter(x => !sameC(x, { code: t.dataset.code, sys: t.dataset.sys })); renderChips(r); renderHits(r); refreshExp(r); break;
-            case 'toggle-exp': r.showCodes = !r.showCodes; renderExp(r); break;
+            case 'remove': dropPicker(r); S.rules = S.rules.filter(x => x !== r); renderRules(); break;
         }
     });
     rulesEl.addEventListener('change', e => {
@@ -6354,24 +6271,9 @@ document.addEventListener('DOMContentLoaded', function () {
         if (e.target.dataset.f === 'sys') {
             const u = e.target.value;
             if (!availSys(r.domain).some(x => x.sys === u)) { const ds = sysDomains(u); if (ds.length) { r.domain = ds[0]; if (!STATUS_OPTS[r.domain]) r.status = 'any'; } }
-            r.sys = u; r.value = newValue(); r.concepts = []; r.hits = null; r.exp = null; r.q = ''; ensureSys(r); replaceCard(r);
+            r.sys = u; r.value = newValue(); r.concepts = []; ensureSys(r); replaceCard(r);
         }
-        else if (e.target.dataset.f === 'domain') { r.domain = e.target.value; r.value = newValue(); r.sys = ''; if (!STATUS_OPTS[r.domain]) r.status = 'any'; r.concepts = []; r.hits = null; r.exp = null; r.q = ''; ensureSys(r); replaceCard(r); }
-        else if (e.target.dataset.f === 'status') { r.status = e.target.value === 'active' ? 'active' : 'any'; logicPreview(); }
-        else if (e.target.dataset.f === 'vop') { r.value.op = e.target.value; replaceCard(r); }
-        else if (e.target.dataset.f === 'unit') { r.value.unit = e.target.value; renderUnits(r); }
-        else if (e.target.dataset.f === 'mode') { r.mode = e.target.value; r.exp = null; renderExp(r); refreshExp(r); }
-    });
-    rulesEl.addEventListener('input', e => {
-        if (e.target.dataset.f === 'v' || e.target.dataset.f === 'v2') { const x = ruleOf(e.target); if (x) { x.value[e.target.dataset.f] = e.target.value; logicPreview(); } return; }
-        if (e.target.dataset.f !== 'q') return;
-        const r = ruleOf(e.target); if (!r) return;
-        r.q = e.target.value; clearTimeout(r.qt); r.qt = setTimeout(() => runSearch(r), 200);
-    });
-    rulesEl.addEventListener('focusin', e => {
-        if (e.target.dataset.f !== 'q') return;
-        const r = ruleOf(e.target); if (!r) return;
-        if (r.hits) renderHits(r); else runSearch(r);
+        else if (e.target.dataset.f === 'domain') { r.domain = e.target.value; r.value = newValue(); r.sys = ''; if (!STATUS_OPTS[r.domain]) r.status = 'any'; r.concepts = []; ensureSys(r); replaceCard(r); }
     });
     $('sqAddRule').addEventListener('click', () => {
         const r = newRule(S.rules[S.rules.length - 1]); S.rules.push(r);
@@ -6645,6 +6547,29 @@ document.addEventListener('DOMContentLoaded', function () {
     #snomedQueryModal .sq-x { margin: 0 0 0 auto; padding: 2px 10px; background: transparent; color: var(--muted); box-shadow: none; font-size: 20px; line-height: 1; }
     #snomedQueryModal .sq-x:hover { background: var(--red-l); color: var(--red); }
 
+    #snomedQueryModal .vrcp { position: relative; margin: 10px 0 0; }
+    #snomedQueryModal .vrcp-search input { width: 100%; box-sizing: border-box; }
+    #snomedQueryModal .vrcp-results { position: absolute; z-index: 5; left: 0; right: 0; margin-top: 4px; max-height: 250px; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: #fff; box-shadow: var(--shadow-1); }
+    #snomedQueryModal .vrcp-res { display: flex; width: 100%; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: #fff; color: var(--ink); box-shadow: none; text-align: left; font-weight: 400; font-size: 14px; }
+    #snomedQueryModal .vrcp-res:hover, #snomedQueryModal .vrcp-res:focus-visible { background: var(--green-l); }
+    #snomedQueryModal .vrcp-res.is-picked { background: var(--canvas); color: var(--muted); }
+    #snomedQueryModal .vrcp-res-name { font-weight: 600; }
+    #snomedQueryModal .vrcp-res-meta { flex: none; font-size: 12px; color: var(--muted); }
+    #snomedQueryModal .vrcp-empty { padding: 10px 12px; font-size: 13px; color: var(--muted); }
+    #snomedQueryModal .vrcp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+    #snomedQueryModal .vrcp-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: #fff; font-size: 13px; }
+    #snomedQueryModal .vrcp-chip button { margin: 0; padding: 0 7px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); box-shadow: none; font-size: 16px; line-height: 1.3; }
+    #snomedQueryModal .vrcp-chip button:hover { background: var(--red-l); color: var(--red); }
+    #snomedQueryModal .vrcp-match, #snomedQueryModal .vrcp-value { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 13px; }
+    #snomedQueryModal .vrcp-value input[type=number] { width: 110px; }
+    #snomedQueryModal .vrcp-badge { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--canvas); color: var(--muted); font-size: 11px; }
+    #snomedQueryModal .vrcp-dim { font-size: 13px; color: var(--muted); }
+    #snomedQueryModal .vrcp-bad { color: var(--red); font-weight: 600; }
+    #snomedQueryModal .vrcp-msg { font-size: 13px; color: var(--muted); }
+    #snomedQueryModal .vrcp-exp { margin: 10px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+    #snomedQueryModal .vrcp-link { margin: 0 0 0 4px; padding: 0; border: 0; background: none; color: var(--blue); box-shadow: none; font-size: 13px; font-weight: 600; text-decoration: underline; }
+    #snomedQueryModal .vrcp-codes { margin: 6px 0 0; padding: 8px 10px; max-height: 170px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-sm); background: #fff; list-style: none; }
+    #snomedQueryModal .vrcp-codes li { padding: 2px 0; }
     #snomedQueryModal .sq-pick { position: relative; }
     #snomedQueryModal .sq-pick input { width: 100%; box-sizing: border-box; }
     #snomedQueryModal .sq-results { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); max-height: 250px; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: #fff; box-shadow: var(--shadow-1); }
@@ -11757,6 +11682,7 @@ async function enBulk() {
   });
 })();
 </script>
+<script src="/code-picker-ui.js"></script>
 <script src="/case-file-ui.js"></script>
 <script src="/pattern-builder-ui.js"></script>
 <script src="/cohort-specs-ui.js"></script>

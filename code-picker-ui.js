@@ -1,7 +1,9 @@
 // Shared code picker (task P5a, stage 1). window.VRCodePicker.mount(el, { domain, scope, onChange, status, storageKey, fetchFn })
 // One coded block: system toggles, search box (200 ms debounce), result list, chips, match type, status, lab value filter, expansion preview.
 // Talks to the same routes as the "Build Code Query" modal: GET /api/snomed/status, GET /api/snomed/search, POST /api/snomed/expand.
-// Builds the page with text nodes only, never from HTML strings. The modal in index.html still has its own copy until stage 2 switches it to this file.
+// Builds the page with text nodes only, never from HTML strings. The "Build Code Query" modal in index.html mounts one picker per rule (stage 2).
+// Optional hooks for a host that owns the code system choice (the modal): hostSystem (no toggle row; the host calls setSystem), initial { sys, mode, status, concepts, value },
+// useDict(sys) and online() (host decides whether dictionary / online suggestions are asked for), ready() (false holds the match count back, e.g. while the dictionary is refreshed).
 (function (root) {
   'use strict';
   const SYS_UI = [['snomed', 'SNOMED CT'], ['icd10', 'ICD-10'], ['loinc', 'LOINC'], ['rxnorm', 'RxNorm'], ['other', 'Other']];
@@ -18,6 +20,14 @@
     const doc = el.ownerDocument, f = opts.fetchFn || (typeof fetch === 'function' ? fetch.bind(root) : null);
     const S = { domain: opts.domain || 'dx', status: opts.status || null, sysOn: new Set(), sys: '', mode: 'exact', stat: 'any', concepts: [], hits: null, exp: null, expError: null,
       q: '', value: { op: '', v: '', v2: '', unit: '' }, showCodes: false, sseq: 0, eseq: 0, online: false, note: '' };
+    const ini = opts.initial || {};
+    if (ini.sys) S.sys = ini.sys;
+    if (ini.mode) S.mode = ini.mode;
+    if (ini.status === 'active') S.stat = 'active';
+    if (Array.isArray(ini.concepts)) S.concepts = ini.concepts.map(c => ({ code: c.code, display: c.display || '', sys: c.sys || '' }));
+    if (ini.value) Object.assign(S.value, ini.value);
+    if (typeof opts.online === 'boolean') S.online = opts.online;
+    const onlineOn = () => (typeof opts.online === 'function' ? !!opts.online() : S.online);
     let qt = null, et = null, dead = false;
     const scope = () => (typeof opts.scope === 'function' ? opts.scope() : opts.scope) || {};
     const e = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -35,7 +45,7 @@
     const save = () => { if (opts.storageKey) { try { root.localStorage.setItem(opts.storageKey, JSON.stringify([...S.sysOn])); } catch (x) { /* storage may be blocked */ } } };
     // systems this block can search: ticked, and present in the domain's dictionary
     const avail = () => { const have = new Set(domSystems().map(uiSys)); return SYS_UI.filter(u => S.sysOn.has(u[0]) && (have.size === 0 || have.has(u[0]))); };
-    const ensureSys = () => { const a = avail(); if (!a.some(x => x[0] === S.sys)) { S.sys = a.length ? a[0][0] : ''; S.concepts = []; S.hits = null; S.exp = null; } if (!hierOK(S.sys)) S.mode = 'exact'; };
+    const ensureSys = () => { if (opts.hostSystem) { if (!hierOK(S.sys)) S.mode = 'exact'; return; } const a = avail(); if (!a.some(x => x[0] === S.sys)) { S.sys = a.length ? a[0][0] : ''; S.concepts = []; S.hits = null; S.exp = null; } if (!hierOK(S.sys)) S.mode = 'exact'; };
     const state = () => ({ domain: S.domain, sys: S.sys, mode: S.mode, status: STATUS_DOMAINS.includes(S.domain) ? S.stat : 'any', concepts: S.concepts.map(c => ({ code: c.code, display: c.display, sys: c.sys })),
       value: S.domain === 'ob' ? Object.assign({}, S.value) : null, expansion: S.exp });
     const changed = () => { if (!dead && typeof opts.onChange === 'function') opts.onChange(state()); };
@@ -50,6 +60,7 @@
 
     function renderSystems() {
       sysRow.textContent = '';
+      if (opts.hostSystem) { sysRow.hidden = true; return; }
       const have = new Set(domSystems().map(uiSys));
       SYS_UI.filter(u => !have.size || have.has(u[0])).forEach(u => {
         const l = e('label', 'vrcp-check'), c = e('input'); c.type = 'checkbox'; c.value = u[0]; c.checked = S.sysOn.has(u[0]);
@@ -154,9 +165,9 @@
 
     async function runSearch() {
       if (!S.sys) { S.hits = null; renderHits(); return; }
-      const my = ++S.sseq, dictOn = (S.status.dictionaries || []).some(d => uiSys(d.sys) === S.sys);
+      const my = ++S.sseq, dictOn = typeof opts.useDict === 'function' ? !!opts.useDict(S.sys) : (S.status.dictionaries || []).some(d => uiSys(d.sys) === S.sys);
       try {
-        const d = await api('/api/snomed/search?domain=' + S.domain + '&q=' + encodeURIComponent(S.q) + '&limit=40&system=' + encodeURIComponent(sysParam(S.sys)) + (dictOn ? '&dict=1' : '') + (S.online ? '&online=1' : '') + qs(scope()));
+        const d = await api('/api/snomed/search?domain=' + S.domain + '&q=' + encodeURIComponent(S.q) + '&limit=40&system=' + encodeURIComponent(sysParam(S.sys)) + (dictOn ? '&dict=1' : '') + (onlineOn() ? '&online=1' : '') + qs(scope()));
         if (my !== S.sseq || dead) return;
         S.hits = d.concepts || []; S.note = d.onlineError ? 'Online suggestions: ' + d.onlineError + '. Local suggestions are still shown.' : ''; msg.textContent = S.note; renderHits();
       } catch (x) { results.textContent = ''; results.appendChild(e('div', 'vrcp-empty vrcp-bad', x.message)); results.hidden = false; }
@@ -168,6 +179,7 @@
         if (dead) return;
         if (!S.concepts.length) { S.exp = null; S.expError = null; renderExp(); renderValue(); return; }
         if (!Object.keys(scope()).length) { S.exp = null; S.expError = 'Choose the population first.'; renderExp(); renderValue(); return; }
+        if (typeof opts.ready === 'function' && !opts.ready()) { S.exp = null; S.expError = null; renderExp(); renderValue(); return; }
         const my = ++S.eseq;
         try {
           const d = await api('/api/snomed/expand', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -185,14 +197,19 @@
       const saved = loadSaved(); S.sysOn = new Set(saved && saved.length ? saved : DEFAULT_ON);
       if (!dom()) S.note = 'This code type has no dictionary yet. Build the dictionary first.';
       ensureSys(); paint();
+      if (S.concepts.length) refreshExp();
     }
     if (S.status) setStatus(S.status); else { paint(); api('/api/snomed/status').then(d => { if (!dead) setStatus(d); }).catch(x => { S.note = 'Could not reach the server: ' + x.message; paint(); }); }
 
     return {
       getState: state,
+      setStatus,
+      // host mode: the host picked another code system. Picked concepts of the old system are dropped (codes of two systems are never mixed).
+      setSystem(u) { if (u === S.sys) return; S.sys = u || ''; S.concepts = []; S.hits = null; S.exp = null; S.expError = null; S.q = ''; input.value = ''; S.value = { op: '', v: '', v2: '', unit: '' }; ensureSys(); paint(); changed(); },
       setDomain(d) { S.domain = d; S.sys = ''; S.concepts = []; S.hits = null; S.exp = null; S.q = ''; input.value = ''; S.value = { op: '', v: '', v2: '', unit: '' }; S.mode = 'exact'; S.stat = 'any'; ensureSys(); paint(); changed(); },
       setOnline(on) { S.online = !!on; S.hits = null; },
-      refresh: refreshExp,
+      refresh() { S.hits = null; refreshExp(); },
+      clearHits() { S.hits = null; },
       destroy() { dead = true; clearTimeout(qt); clearTimeout(et); if (box.parentNode) box.parentNode.removeChild(box); }
     };
   }
