@@ -33,9 +33,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 function setup(o) {
   o = o || {};
   const dom = new JSDOM('<!doctype html><body><label><input type="radio" name="pbMode" value="v1"></label><label><input type="radio" name="pbMode" value="v2" checked></label><label><input type="radio" name="pbMode" value="v4"></label><div id="pbBlocks"></div></body>', { url: 'http://localhost/' });
-  const calls = [], state = { dict: dictRows(o.dictOver), facts: o.facts || { coverage: 0, claims: 0, inpatient: 0 } };
+  const calls = [], state = { dict: dictRows(o.dictOver), facts: o.facts || { coverage: 0, claims: 0, inpatient: 0 }, saved: [], nextId: 1, downloads: [], cohortChanged: o.cohortChanged || { changed: false, reason: null } };
   const fetchFn = async (url, init) => {
-    const body = init && init.body ? JSON.parse(init.body) : null; calls.push({ url, method: (init && init.method) || 'GET', body });
+    const body = init && init.body ? JSON.parse(init.body) : null, method = (init && init.method) || 'GET'; calls.push({ url, method, body });
     let out;
     if (url === '/api/pbuilder/blocks') out = Object.assign({ success: true, facts: state.facts }, describeCatalog(state.facts));
     else if (url === '/api/pbuilder/dictionary') out = { success: true, canBuild: true, build: { batchId: 'b1' }, domains: state.dict };
@@ -50,12 +50,18 @@ function setup(o) {
     else if (url === '/api/snomed/expand') out = { success: true, total: 1, extra: 0, codes: [{ code: body.codes[0].code, display: 'x', patients: 7 }], selectedNotInData: [], units: body.units ? [{ unit: '%', results: 20 }, { unit: 'mmol/mol', results: 3 }] : [] };
     else if (url === '/api/snomed/lab-check') out = body.unit ? { success: true, filter: 'value >= 8 %', patients: 3, results: 3, inUnit: 2, matchingPatients: 1, matchingResults: 1, warnings: ['1 result is in another unit (mmol/mol) and is not compared with %.', 'Patients who never had this test (1) are not counted as matching; under NOT they would be kept.'] } : { success: false, error: 'Choose the unit of the value.' };
     else if (url === '/api/snomed/dictionary/build') { state.dict = dictRows({ pr: { built: true } }); out = { success: true, built: [{ label: 'Procedures', concepts: 5, inData: 2 }] }; }
+    else if (url === '/api/pbuilder/queries' && method === 'GET') out = { success: true, queries: state.saved.map(q => ({ id: q.id, name: q.name, mode: q.model.mode, enrich: [], cohortId: 7, createdAt: '2026-12-13T01:00:00.000Z', updatedAt: '2026-12-13T02:00:00.000Z' })) };
+    else if (url === '/api/pbuilder/queries' && method === 'POST') { if (o.saveError) out = { success: false, error: o.saveError }; else { let q = body.id ? state.saved.find(x => x.id === body.id) : null; if (q) { q.name = body.name; q.model = body.model; } else { q = { id: state.nextId++, name: body.name, model: body.model }; state.saved.push(q); } out = { success: true, replaced: !!body.id, query: { id: q.id, name: q.name, mode: q.model.mode } }; } }
+    else if (url === '/api/pbuilder/queries/import') { const d = typeof body.data === 'string' ? JSON.parse(body.data) : body.data; if (d.kind !== 'vibe-rounds-pattern-query') out = { success: false, error: 'This file is not a Pattern Builder query.' }; else { const q = { id: state.nextId++, name: d.name, model: d.model }; state.saved.push(q); out = { success: true, query: { id: q.id, name: q.name, mode: q.model.mode } }; } }
+    else if (/^\/api\/pbuilder\/queries\/\d+\/export$/.test(url)) { const q = state.saved.find(x => x.id === Number(url.split('/')[4])); out = { kind: 'vibe-rounds-pattern-query', version: 1, name: q.name, model: q.model }; }
+    else if (/^\/api\/pbuilder\/queries\/\d+$/.test(url) && method === 'GET') { const q = state.saved.find(x => x.id === Number(url.split('/')[4])); out = q ? { success: true, query: { id: q.id, name: q.name, mode: q.model.mode, model: q.model }, cohortChanged: state.cohortChanged } : { success: false, error: 'Saved query not found.' }; }
+    else if (/^\/api\/pbuilder\/queries\/\d+$/.test(url) && method === 'DELETE') { const i = state.saved.findIndex(x => x.id === Number(url.split('/')[4])); if (i >= 0) state.saved.splice(i, 1); out = { success: true, deleted: 1 }; }
     else out = { success: false, error: 'unexpected ' + url };
-    return { ok: out.success !== false, status: out.success === false ? 404 : 200, json: async () => out };
+    return { ok: out.success !== false, status: out.success === false ? 404 : 200, json: async () => out, text: async () => JSON.stringify(out) };
   };
   global.localStorage = dom.window.localStorage;   // the picker reads the saved system choice from its global
   const picker = require('./code-picker-ui.js'), ui = require('./pattern-block-ui.js');
-  const api = ui.mount(dom.window.document.getElementById('pbBlocks'), { fetchFn, picker, query: require('./pattern-query') });
+  const api = ui.mount(dom.window.document.getElementById('pbBlocks'), { fetchFn, picker, query: require('./pattern-query'), download: (n, t) => state.downloads.push({ n, t }) });
   return { dom, doc: dom.window.document, calls, api, state };
 }
 const addAndWait = async (t, id) => { t.doc.querySelector('[data-block="' + id + '"]').click(); await wait(30); return t.doc.querySelector('[data-block-card="' + id + '"]'); };
@@ -385,5 +391,57 @@ test('P10: a refusal shows the server message and keeps the canvas', { skip: !JS
   t.doc.querySelector('[data-act=ask]').click(); await wait(40);
   assert.match(t.doc.querySelector('[data-pb=ask-notes]').textContent, /Could not build the blocks: No API key saved/);
   assert.strictEqual(t.api.getBlocks().length, 1); assert.ok(!t.doc.querySelector('[data-act=ask]').disabled);
+  t.api.destroy();
+});
+
+test('P11: save, open, update, export, import and delete saved queries from the Patterns tab', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  const $ = sel => t.doc.querySelector(sel), msg = () => $('[data-pb=saved-msg]').textContent, warn = () => $('[data-pb=saved-warn]').textContent, rows = () => [...t.doc.querySelectorAll('[data-saved-id]')];
+  assert.ok(!t.calls.some(c => c.url === '/api/pbuilder/queries'), 'nothing is fetched until the panel is opened');
+  assert.strictEqual($('[data-pb=saved] [data-act=saved-toggle]').getAttribute('aria-expanded'), 'false');
+  $('[data-act=saved-toggle]').click(); await wait(20);
+  assert.match($('[data-pb=saved-list]').textContent, /Nothing saved yet/); assert.strictEqual($('[data-act=saved-toggle]').getAttribute('aria-expanded'), 'true');
+  // refusals before anything is sent
+  $('[data-act=save-new]').click(); await wait(10); assert.match(msg(), /at least one block/);
+  await addAndWait(t, 'demographic');
+  $('[data-act=save-new]').click(); await wait(10); assert.match(msg(), /name/); assert.ok(!t.calls.some(c => c.method === 'POST' && c.url === '/api/pbuilder/queries'));
+  // save as new
+  $('[data-pb=saved-name]').value = 'Women over 65'; $('[data-act=save-new]').click(); await wait(30);
+  assert.match(msg(), /Saved .Women over 65./); assert.strictEqual(rows().length, 1); assert.match(rows()[0].textContent, /Women over 65.*V2/);
+  const sent = t.calls.find(c => c.method === 'POST' && c.url === '/api/pbuilder/queries').body; assert.strictEqual(sent.name, 'Women over 65'); assert.strictEqual(sent.id, undefined); assert.strictEqual(sent.model.mode, 'v2'); assert.ok(!('cohortId' in sent.model));
+  assert.strictEqual($('[data-act=save-update]').style.display, '', 'Update appears once a query is open'); assert.match($('[data-act=save-update]').textContent, /Women over 65/);
+  // change the canvas, update the same row (no second row)
+  await addAndWait(t, 'death'); $('[data-act=save-update]').click(); await wait(30);
+  assert.match(msg(), /Updated/); assert.strictEqual(rows().length, 1); assert.strictEqual(t.state.saved[0].model.root.children.length, 2);
+  assert.strictEqual(t.calls.filter(c => c.method === 'POST' && c.url === '/api/pbuilder/queries').pop().body.id, 1);
+  // "Save as new" keeps the old one
+  $('[data-pb=saved-name]').value = 'Copy'; $('[data-act=save-new]').click(); await wait(30); assert.strictEqual(rows().length, 2);
+  // clear, then open: blocks come back, the cohort-changed warning is shown, Undo brings the empty canvas back
+  t.api.clear(); assert.strictEqual(t.api.getBlocks().length, 0);
+  t.state.cohortChanged = { changed: true, reason: 'Cohort "HF" changed after this query was saved, so the numbers can differ.' };
+  rows().find(r => /Women over 65/.test(r.textContent)).querySelector('[data-act=saved-open]').click(); await wait(300);
+  assert.strictEqual(t.api.getBlocks().length, 2); assert.match(warn(), /Cohort changed since saved\. Cohort "HF" changed after/); assert.strictEqual($('[data-pb=saved-name]').value, 'Women over 65');
+  assert.ok(!t.calls.some(c => c.url === '/api/pbuilder/run'), 'opening never runs');
+  t.state.cohortChanged = { changed: false, reason: null };
+  rows().find(r => /Copy/.test(r.textContent)).querySelector('[data-act=saved-open]').click(); await wait(300); assert.strictEqual(warn(), '', 'no warning when the cohort is the same');
+  // export: a file is handed to the download function
+  rows()[0].querySelector('[data-act=saved-export]').click(); await wait(30);
+  assert.strictEqual(t.state.downloads.length, 1); assert.strictEqual(t.state.downloads[0].n, 'women-over-65.pattern-query.json'); assert.strictEqual(JSON.parse(t.state.downloads[0].t).kind, 'vibe-rounds-pattern-query'); assert.match(msg(), /Exported/);
+  // import: a good file is added; a wrong file shows the server's reason
+  await t.api.importText(t.state.downloads[0].t); assert.match(msg(), /Imported .Women over 65./); assert.strictEqual(rows().length, 3);
+  await t.api.importText('{"kind":"other"}'); assert.match(msg(), /Could not import: This file is not a Pattern Builder query/); assert.strictEqual(rows().length, 3);
+  // delete needs a second click
+  const del = rows()[2].querySelector('[data-act=saved-delete]'); del.click(); assert.strictEqual(rows().length, 3); assert.match(del.textContent, /Really delete/);
+  assert.ok(!t.calls.some(c => c.method === 'DELETE'));
+  del.click(); await wait(30); assert.strictEqual(rows().length, 2); assert.match(msg(), /Deleted/);
+  t.api.destroy();
+});
+
+test('P11: a server refusal on save is shown and nothing is marked saved', { skip: !JSDOM }, async () => {
+  const t = setup({ saveError: 'Block n1 is not valid.' }); await t.api.load();
+  await addAndWait(t, 'demographic'); t.doc.querySelector('[data-act=saved-toggle]').click(); await wait(10);
+  t.doc.querySelector('[data-pb=saved-name]').value = 'X'; t.doc.querySelector('[data-act=save-new]').click(); await wait(30);
+  assert.match(t.doc.querySelector('[data-pb=saved-msg]').textContent, /Could not save: Block n1 is not valid/);
+  assert.strictEqual(t.doc.querySelector('[data-act=save-update]').style.display, 'none');
   t.api.destroy();
 });

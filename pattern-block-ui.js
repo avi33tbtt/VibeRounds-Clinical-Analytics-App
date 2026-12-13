@@ -4,7 +4,7 @@
 // systems and default systems (the person's saved choice per domain wins). Blocks with no data say "needs data". A coded block whose dictionary is
 // not built or is stale says "Build dictionary first" with a button that runs the same build as the Dictionary panel (POST /api/snomed/dictionary/build).
 // P6: blocks sit in nested AND / OR groups, any block or group can be NOT, moved (drag, or the "Move to" list) and undone. getModel() gives the query
-// model and VRQuery (pattern-query.js) checks it on every change. The query lives in memory here; "Create query" (P7) shows the SQL the server compiles; "Run" (P8) finds the patients.
+// model and VRQuery (pattern-query.js) checks it on every change. P11: the "Saved queries" panel saves, opens, exports, imports and deletes queries (routes in pattern-saved.js). The query lives in memory here; "Create query" (P7) shows the SQL the server compiles; "Run" (P8) finds the patients.
 (function (root) {
   'use strict';
   const CODED = ['condition', 'lab', 'medication', 'procedure', 'allergy', 'immunization'];
@@ -313,7 +313,100 @@
       } catch (e) { notes.textContent = ''; notes.append(node('div', 'Could not build the blocks: ' + e.message, 'color:#b00020;')); }
       askBtn.disabled = false;
     }
-    box.append(head, msg, eng, palette, tools, list, checkEl, sqlEl, runEl); el.appendChild(box);
+    // ---- P11: save, load, export and import queries. Rows live on the server (POST /api/pbuilder/queries); the model is checked again there. -------
+    const sv = node('div', undefined, 'margin:8px 0;padding:8px 10px;border:1px solid #ddd;border-radius:8px;background:#fafafa;'); sv.setAttribute('data-pb', 'saved');
+    const svToggle = node('button', 'Saved queries \u25B8', 'padding:4px 10px;cursor:pointer;font-weight:600;'); svToggle.type = 'button'; svToggle.setAttribute('data-act', 'saved-toggle'); svToggle.setAttribute('aria-expanded', 'false');
+    const svBody = node('div', undefined, 'display:none;margin-top:6px;');
+    const nameIn = node('input'); nameIn.type = 'text'; nameIn.maxLength = 200; nameIn.placeholder = 'Name this query'; nameIn.style.cssText = 'min-width:220px;'; nameIn.setAttribute('data-pb', 'saved-name'); nameIn.setAttribute('aria-label', 'Name of the query to save');
+    const saveNewBtn = node('button', 'Save as new', 'padding:4px 10px;cursor:pointer;'); saveNewBtn.type = 'button'; saveNewBtn.setAttribute('data-act', 'save-new');
+    const saveUpdBtn = node('button', 'Update', 'padding:4px 10px;cursor:pointer;display:none;'); saveUpdBtn.type = 'button'; saveUpdBtn.setAttribute('data-act', 'save-update');
+    const fileIn = node('input'); fileIn.type = 'file'; fileIn.accept = '.json,application/json'; fileIn.setAttribute('data-pb', 'saved-file'); fileIn.setAttribute('aria-label', 'Import a query file');
+    const svRow = node('div', undefined, 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;');
+    svRow.append(nameIn, saveNewBtn, saveUpdBtn);
+    const svImp = node('div', undefined, 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13px;'); svImp.append(node('span', 'Import a query file:'), fileIn);
+    const svMsg = node('div', undefined, 'font-size:13px;margin-top:6px;'); svMsg.setAttribute('data-pb', 'saved-msg'); svMsg.setAttribute('aria-live', 'polite');
+    const svWarn = node('div', undefined, 'font-size:13px;margin-top:4px;color:#b45309;font-weight:600;'); svWarn.setAttribute('data-pb', 'saved-warn'); svWarn.setAttribute('aria-live', 'polite');
+    const svList = node('div', undefined, 'margin-top:6px;font-size:13px;'); svList.setAttribute('data-pb', 'saved-list');
+    svBody.append(svRow, svImp, svMsg, svWarn, svList);
+    sv.append(svToggle, svBody, node('div', 'A saved query holds blocks and settings only, never patient data. It runs in the cohort selected when you open it.', 'color:#666;font-size:12px;margin-top:4px;'));
+    let svOpen = false, svPending = 0;
+    const svSay = (t, bad) => { svMsg.textContent = t || ''; svMsg.style.color = bad ? '#b00020' : ''; };
+    const svDate = s => { try { return new Date(s).toISOString().slice(0, 10); } catch (e) { return ''; } };
+    const slug = s => (String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'query') + '.pattern-query.json';
+    const download = opts.download || function (fileName, text) {
+      if (!win.URL || !win.URL.createObjectURL || !win.Blob) throw new Error('Downloading files is not available in this browser.');
+      const url = win.URL.createObjectURL(new win.Blob([text], { type: 'application/json' })), a = node('a'); a.href = url; a.download = fileName; doc.body.appendChild(a); a.click(); doc.body.removeChild(a);
+      win.setTimeout(() => win.URL.revokeObjectURL(url), 1000);
+    };
+    function paintSaved(list) {
+      svList.textContent = '';
+      if (!list.length) { svList.append(node('div', 'Nothing saved yet.', 'color:#666;')); return; }
+      for (const q of list) {
+        const row = node('div', undefined, 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:3px 0;border-top:1px solid #eee;'); row.setAttribute('data-saved-id', String(q.id));
+        row.append(node('span', q.name, 'font-weight:600;'), node('span', q.mode.toUpperCase() + ' \u00B7 ' + svDate(q.updatedAt), 'color:#666;font-size:12px;'));
+        const b = (act, label, fn) => { const x = node('button', label, 'padding:2px 8px;cursor:pointer;font-size:12px;'); x.type = 'button'; x.setAttribute('data-act', act); x.addEventListener('click', fn); row.append(x); return x; };
+        b('saved-open', 'Open', () => openSaved(q.id));
+        b('saved-export', 'Export', () => exportSaved(q.id, q.name));
+        const del = b('saved-delete', 'Delete', () => { if (svPending !== q.id) { svPending = q.id; del.textContent = 'Really delete?'; del.style.color = '#b00020'; return; } deleteSaved(q.id, q.name); });
+        svList.append(row);
+      }
+    }
+    async function refreshSaved() {
+      try { const j = await http('GET', '/api/pbuilder/queries'); paintSaved(j.queries || []); }
+      catch (e) { svList.textContent = ''; svList.append(node('div', 'Could not list saved queries: ' + e.message, 'color:#b00020;')); }
+    }
+    function setLoaded(q) {
+      S.loaded = q ? { id: q.id, name: q.name } : null;
+      saveUpdBtn.style.display = q ? '' : 'none'; saveUpdBtn.textContent = q ? 'Update \u201C' + q.name + '\u201D' : 'Update';
+    }
+    async function saveCurrent(asNew) {
+      svWarn.textContent = '';
+      const name = nameIn.value.trim();
+      if (!S.root.children.length) { svSay('Add at least one block before saving.', true); return null; }
+      if (!name) { svSay('Give the query a name first.', true); nameIn.focus(); return null; }
+      const sendId = !asNew && S.loaded ? S.loaded.id : undefined;
+      try {
+        const j = await http('POST', '/api/pbuilder/queries', { name, model: getModel(), id: sendId });
+        setLoaded(j.query); svSay((j.replaced ? 'Updated \u201C' : 'Saved \u201C') + j.query.name + '\u201D.'); await refreshSaved(); return j.query;
+      } catch (e) { svSay('Could not save: ' + e.message, true); return null; }
+    }
+    async function openSaved(id) {
+      svWarn.textContent = '';
+      try {
+        const j = await http('GET', '/api/pbuilder/queries/' + encodeURIComponent(id));
+        await openModel(j.query.model, 'Loaded \u201C' + j.query.name + '\u201D. It runs in the cohort selected now (Undo brings back what was here).');
+        nameIn.value = j.query.name; setLoaded(j.query); svSay('Opened \u201C' + j.query.name + '\u201D.');
+        if (j.cohortChanged && j.cohortChanged.changed) svWarn.textContent = 'Cohort changed since saved. ' + j.cohortChanged.reason;
+        return j.query;
+      } catch (e) { svSay('Could not open: ' + e.message, true); return null; }
+    }
+    async function exportSaved(id, name) {
+      try {
+        if (!f) throw new Error('fetch is not available');
+        const r = await f('/api/pbuilder/queries/' + encodeURIComponent(id) + '/export', { cache: 'no-store' });
+        if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch (x) { /* keep status */ } throw new Error(m); }
+        download(slug(name), await r.text()); svSay('Exported \u201C' + name + '\u201D as ' + slug(name) + '. It holds blocks only, no patient data.');
+      } catch (e) { svSay('Could not export: ' + e.message, true); }
+    }
+    async function deleteSaved(id, name) {
+      svPending = 0;
+      try { await http('DELETE', '/api/pbuilder/queries/' + encodeURIComponent(id)); if (S.loaded && S.loaded.id === id) setLoaded(null); svSay('Deleted \u201C' + name + '\u201D.'); await refreshSaved(); }
+      catch (e) { svSay('Could not delete: ' + e.message, true); }
+    }
+    async function importText(text, name) {
+      try {
+        const j = await http('POST', '/api/pbuilder/queries/import', { data: text, name: name || undefined });
+        svSay('Imported \u201C' + j.query.name + '\u201D. It was checked again; press Open to load it.'); await refreshSaved(); return j.query;
+      } catch (e) { svSay('Could not import: ' + e.message, true); return null; }
+    }
+    svToggle.addEventListener('click', () => { svOpen = !svOpen; svBody.style.display = svOpen ? '' : 'none'; svToggle.textContent = 'Saved queries ' + (svOpen ? '\u25BE' : '\u25B8'); svToggle.setAttribute('aria-expanded', String(svOpen)); if (svOpen) refreshSaved(); });
+    saveNewBtn.addEventListener('click', () => saveCurrent(true)); saveUpdBtn.addEventListener('click', () => saveCurrent(false));
+    fileIn.addEventListener('change', () => {
+      const file = fileIn.files && fileIn.files[0]; if (!file) return;
+      if (file.size > 256 * 1024) { svSay('The file is too large (limit 256 KB).', true); fileIn.value = ''; return; }
+      const fr = new win.FileReader(); fr.onload = () => { importText(String(fr.result)); fileIn.value = ''; }; fr.onerror = () => svSay('Could not read the file.', true); fr.readAsText(file);
+    });
+    box.append(head, msg, eng, sv, palette, tools, list, checkEl, sqlEl, runEl); el.appendChild(box);
 
     function say(t, bad) { msg.textContent = t || ''; msg.style.color = bad ? '#b00020' : ''; }
 
@@ -559,7 +652,7 @@
     paintBlocks();
 
     return {
-      load, openModel, getBlocks: () => leaves().map(x => ({ id: x.node.id, values: Object.assign({}, x.node.values), picked: x.node.picked })),
+      load, openModel, saveCurrent, openSaved, importText, refreshSaved, getBlocks: () => leaves().map(x => ({ id: x.node.id, values: Object.assign({}, x.node.values), picked: x.node.picked })),
       addBlock, removeBlock, addGroup, move, undo, clear: clearAll, getModel, validate,
       destroy() { doc.removeEventListener('change', onMode); for (const x of leaves()) if (x.node.picker) x.node.picker.destroy(); if (box.parentNode) box.parentNode.removeChild(box); }
     };

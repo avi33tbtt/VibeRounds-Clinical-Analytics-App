@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: P10 (see LOG; English box on the Patterns tab; no real model call yet)
-- Next task: P11 (save, load, export queries); P5d (needs real Loinc.csv and clinician review) and P5e can run in parallel
+- Last task delivered: P11 (see LOG; saved queries: save, open, update, export, import, delete; "cohort changed since saved")
+- Next task: P12 (compare modes); P5d (needs real Loinc.csv and clinician review) and P5e can run in parallel
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -54,7 +54,8 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [x] | P8b | Create cohort from result | PHASE3-5 |
 | [x] | P9 | English to query: server route | PHASE3-5 |
 | [x] | P10 | English box on the tab | PHASE3-5 |
-| [ ] | P11-P14 | Save, compare, security, docs | PHASE3-5 |
+| [x] | P11 | Save, load, export, import queries | PHASE3-5 |
+| [ ] | P12-P14 | Compare modes, security, docs | PHASE3-5 |
 | [x] | C1 | Chronic disease control: custom LOINC measure (value, unit, tracking) | PHASE-C-CONTROL |
 | [x] | S1 | Preventive screening: custom code, eligibility, interval | PHASE-S-SCREENING |
 | [x] | U1-U7 | Choose by code in other analytics | PHASE-U-CODES |

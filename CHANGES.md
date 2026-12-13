@@ -1,5 +1,12 @@
 # Changes
 
+## 2026-12-13: save, open, export and import queries (P11)
+
+- The Patterns tab has a "Saved queries" panel: name the query on the canvas and Save as new, or Update the one you opened; Open puts its blocks back on the canvas (Undo brings back what was there); Export downloads a `.pattern-query.json` file; Import reads one back; Delete asks twice. Each person sees only their own queries.
+- A saved query holds blocks and settings only, never patient data and never a cohort id: it runs in the cohort selected when you open it. If the cohort it was saved with was changed, replaced, deleted or is not selected now, opening it shows "Cohort changed since saved" with the reason. Opening never runs the query.
+- Everything is checked again on the server on save, open and import (unknown fields, wrong version or kind, invalid blocks and files over 256 KB are refused with the reason). Limit 200 saved queries per person.
+- New: `pattern-saved.js` (table `pattern_queries`, made on first use; `GET/POST /api/pbuilder/queries`, `GET/DELETE /api/pbuilder/queries/:id`, `GET .../:id/export`, `POST .../import`). Check: `npm run check:pbuilder` (needs `npm install --no-save @electric-sql/pglite`), `npm run test:blocks` (needs jsdom), `node pattern-saved.js --selftest` (part of `npm test`). Not tested in a real browser or on a real Postgres. Audit entries for these routes come in P13.
+
 ## 2026-12-13: lab values and units in the Lab block (P5c)
 
 - A lab block with a value rule needs a unit. Under the picker it shows how many patients match, how many results are in another unit (named, and not compared or converted), and how many patients never had the test (they would be kept by NOT). Nothing is sent to the server until a unit and a number are chosen.

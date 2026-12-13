@@ -1,3 +1,5 @@
+- 2026-12-13 P11 DONE. pattern-saved.js: table pattern_queries (lazy), routes list/save/load/delete/export/import (per person, model re-validated, no cohort id stored), "cohort changed since saved" on load; Saved queries panel on the tab. PGlite + jsdom; no real browser.
+
 - 2026-12-13 P10 DONE. English box on the tab (examples, AI notes, unmatched terms, blocks editable, Undo). jsdom only; no real LLM call.
 
 - 2026-12-13 P9 DONE. pattern-ask.js, POST /api/pbuilder/ask (validated model, unknown codes dropped, one repair, audit ai.request). Selftest and PGlite with a mocked model; no real LLM call. No UI (P10).

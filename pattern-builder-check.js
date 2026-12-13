@@ -192,5 +192,89 @@ const assert = require('assert');
     lc = await lab({ op: '>=', value: 'abc', unit: '%' }); assert.ok(lc.success === false);
     lc = await lab({ codes: [], op: '>=', value: 8, unit: '%' }); assert.ok(lc.success === false && /Pick at least one test/.test(lc.error));
   }
+  // ---- P11: save, load, delete, export and import queries (table made on first use, per person, re-validated, "cohort changed since saved") ----
+  {
+    const S = require('./pattern-saved');
+    const dbq = new PGlite();
+    const poolq = { query: async (sql, p) => dbq.query(sql, p) };   // one statement per call, as the module sends them
+    await dbq.exec(`CREATE TABLE cohorts (id serial PRIMARY KEY, name text, updated_at timestamptz DEFAULT now());
+      INSERT INTO cohorts (name, updated_at) VALUES ('HF', '2026-12-10T00:00:00Z'), ('COPD', '2026-12-10T00:00:00Z');`);
+    let active = { id: 1, name: 'HF' };
+    const eng = { resolveScope: async () => ({ cohort: active, population: 'all', patients: 3 }) };
+    const routes = {}, app = { get: (p, h) => { routes['GET ' + p] = h; }, post: (p, h) => { routes['POST ' + p] = h; }, delete: (p, h) => { routes['DELETE ' + p] = h; } };
+    require('./pattern-builder')(app, poolq, eng, { fail: (res, w, e) => res.status(500).json({ success: false, error: e.message }) });
+    for (const k of ['GET /api/pbuilder/queries', 'POST /api/pbuilder/queries', 'POST /api/pbuilder/queries/import', 'GET /api/pbuilder/queries/:id', 'GET /api/pbuilder/queries/:id/export', 'DELETE /api/pbuilder/queries/:id']) assert.ok(routes[k], 'route ' + k);
+    const call = async (key, { user, body, params } = {}) => { const out = { status: 200, headers: {} };
+      await routes[key]({ user, body, params: params || {} }, { set(k, v) { out.headers[k] = v; return this; }, status(s) { out.status = s; return this; }, json(b) { out.body = b; return this; }, send(b) { out.text = b; return this; } }); return out; };
+    const A = { id: 1, email: 'a@x' }, B = { id: 2, email: 'b@x' };
+    const qm = { version: 1, mode: 'v2', enrich: [], output: 'patients', root: { id: 'root', op: 'and', children: [{ id: 'n1', block: 'demographic', sex: 'female' }] } };
+    // nothing saved yet: the table does not exist, and listing makes it (not an error)
+    let r = await call('GET /api/pbuilder/queries', { user: A }); assert.ok(r.body.success && r.body.queries.length === 0, 'empty list, table made on first use');
+    // save: needs a name and a valid model; a bad model is a 400 with the reason, nothing stored
+    r = await call('POST /api/pbuilder/queries', { user: A, body: { name: '  ', model: qm } }); assert.strictEqual(r.status, 400); assert.match(r.body.error, /name/);
+    r = await call('POST /api/pbuilder/queries', { user: A, body: { name: 'Bad', model: { mode: 'v9', root: null } } }); assert.strictEqual(r.status, 400); assert.ok(r.body.errors.length);
+    assert.strictEqual((await call('GET /api/pbuilder/queries', { user: A })).body.queries.length, 0, 'refused saves store nothing');
+    r = await call('POST /api/pbuilder/queries', { user: A, body: { name: 'Women, HF cohort', model: Object.assign({}, qm, { cohortId: 99 }) } });
+    assert.ok(r.body.success && r.body.query.id && r.body.query.cohortId === 1 && r.body.query.mode === 'v2' && !r.body.replaced);
+    const id = r.body.query.id;
+    // the stored model has no cohort id; the cohort it was saved with is in its own column
+    const raw = (await dbq.query('SELECT model, cohort_id, cohort_stamp, owner_id, created_by FROM pattern_queries WHERE id = $1', [id])).rows[0];
+    assert.ok(!('cohortId' in raw.model) && raw.cohort_id === 1 && raw.owner_id === '1' && raw.created_by === 'a@x' && raw.cohort_stamp);
+    // load: same cohort, unchanged -> no warning
+    r = await call('GET /api/pbuilder/queries/:id', { user: A, params: { id: String(id) } });
+    assert.ok(r.body.success && r.body.query.name === 'Women, HF cohort' && r.body.query.model.root.children[0].sex === 'female');
+    assert.strictEqual(r.body.cohortChanged.changed, false);
+    // the cohort is rebuilt after saving -> "cohort changed since saved"
+    await dbq.exec(`UPDATE cohorts SET updated_at = '2026-12-12T00:00:00Z' WHERE id = 1`);
+    r = await call('GET /api/pbuilder/queries/:id', { user: A, params: { id: String(id) } });
+    assert.ok(r.body.cohortChanged.changed && /changed after this query was saved/.test(r.body.cohortChanged.reason), JSON.stringify(r.body.cohortChanged));
+    // another cohort selected; no cohort selected; saved cohort deleted
+    active = { id: 2, name: 'COPD' }; r = await call('GET /api/pbuilder/queries/:id', { user: A, params: { id: String(id) } }); assert.match(r.body.cohortChanged.reason, /selected cohort is "COPD"/);
+    active = null; r = await call('GET /api/pbuilder/queries/:id', { user: A, params: { id: String(id) } }); assert.match(r.body.cohortChanged.reason, /no cohort is selected/);
+    active = { id: 1, name: 'HF' };
+    // saving again with the same id overwrites (and re-stamps the cohort); it does not add a row
+    r = await call('POST /api/pbuilder/queries', { user: A, body: { id, name: 'Women, HF (v2)', model: qm } }); assert.ok(r.body.replaced && r.body.query.name === 'Women, HF (v2)');
+    assert.strictEqual((await call('GET /api/pbuilder/queries', { user: A })).body.queries.length, 1);
+    assert.strictEqual((await call('GET /api/pbuilder/queries/:id', { user: A, params: { id: String(id) } })).body.cohortChanged.changed, false, 're-saved against the changed cohort: no warning');
+    await dbq.exec(`DELETE FROM cohorts WHERE id = 1`);
+    r = await call('GET /api/pbuilder/queries/:id', { user: A, params: { id: String(id) } }); assert.match(r.body.cohortChanged.reason, /no longer exists/);
+    await dbq.exec(`INSERT INTO cohorts (id, name, updated_at) VALUES (1, 'HF', '2026-12-12T00:00:00Z')`);
+    // privacy between people: B sees nothing of A's and cannot load, overwrite, export or delete it
+    assert.strictEqual((await call('GET /api/pbuilder/queries', { user: B })).body.queries.length, 0);
+    for (const [k, extra] of [['GET /api/pbuilder/queries/:id', {}], ['GET /api/pbuilder/queries/:id/export', {}], ['DELETE /api/pbuilder/queries/:id', {}]]) { r = await call(k, { user: B, params: { id: String(id) } }); assert.strictEqual(r.status, 404, k); }
+    r = await call('POST /api/pbuilder/queries', { user: B, body: { id, name: 'steal', model: qm } }); assert.strictEqual(r.status, 404);
+    assert.strictEqual((await dbq.query('SELECT name FROM pattern_queries WHERE id = $1', [id])).rows[0].name, 'Women, HF (v2)', 'not overwritten by B');
+    r = await call('GET /api/pbuilder/queries/:id', { user: A, params: { id: 'abc' } }); assert.strictEqual(r.status, 404);
+    // export: a file with kind, version, name and the model, no cohort id and no patient data
+    r = await call('GET /api/pbuilder/queries/:id/export', { user: A, params: { id: String(id) } });
+    assert.match(r.headers['Content-Disposition'], /attachment; filename="women-hf-v2.pattern-query.json"/); assert.match(r.headers['Content-Type'], /application\/json/);
+    const file = JSON.parse(r.text); assert.ok(file.kind === 'vibe-rounds-pattern-query' && file.version === 1 && file.name === 'Women, HF (v2)' && !('cohortId' in file.model) && file.model.root.children[0].sex === 'female');
+    // import: as text or object; bare model works; becomes a new row owned by the importer, with no cohort to compare
+    r = await call('POST /api/pbuilder/queries/import', { user: B, body: { data: r.text } }); assert.ok(r.body.success && r.body.query.name === 'Women, HF (v2)' && r.body.query.cohortId === null);
+    const imp = r.body.query.id; assert.notStrictEqual(imp, id);
+    r = await call('GET /api/pbuilder/queries/:id', { user: B, params: { id: String(imp) } }); assert.strictEqual(r.body.cohortChanged.changed, false);
+    r = await call('POST /api/pbuilder/queries/import', { user: B, body: { data: qm, name: 'Bare model' } }); assert.ok(r.body.success && r.body.query.name === 'Bare model');
+    // import is re-validated: bad JSON, wrong kind, newer version, invalid model, unknown fields, oversize
+    const imp400 = async (body, re) => { const x = await call('POST /api/pbuilder/queries/import', { user: B, body }); assert.strictEqual(x.status, 400, JSON.stringify(body).slice(0, 80)); assert.match(x.body.error, re); };
+    await imp400({ data: '{not json' }, /not valid JSON/); await imp400({ data: '[1]' }, /Choose a query file/); await imp400({}, /Choose a query file/);
+    await imp400({ data: { kind: 'something-else', version: 1, model: qm } }, /not a Pattern Builder query/);
+    await imp400({ data: { kind: 'vibe-rounds-pattern-query', version: 2, model: qm } }, /newer version/);
+    await imp400({ data: { kind: 'vibe-rounds-pattern-query', version: 1, model: { mode: 'v2', root: { op: 'and', children: [{ block: 'no_such_block' }] } } } }, /./);
+    await imp400({ data: Object.assign({}, qm, { evil: "'; DROP TABLE cohorts;--" }) }, /Unknown field "evil"/);
+    await imp400({ data: JSON.stringify({ pad: 'x'.repeat(300000) }) }, /too large/);
+    assert.strictEqual((await dbq.query('SELECT count(*)::int AS n FROM cohorts')).rows[0].n, 2, 'import cannot touch other tables');
+    // limit per person, delete
+    for (let i = 0; i < S.MAX_PER_PERSON - 2; i++) await dbq.query(`INSERT INTO pattern_queries (name, model, mode, owner_id) VALUES ('f', '{}', 'v2', '2')`);
+    r = await call('POST /api/pbuilder/queries', { user: B, body: { name: 'one too many', model: qm } }); assert.strictEqual(r.status, 409); assert.match(r.body.error, /limit/);
+    r = await call('DELETE /api/pbuilder/queries/:id', { user: A, params: { id: String(id) } }); assert.ok(r.body.success && r.body.deleted === id);
+    assert.strictEqual((await call('GET /api/pbuilder/queries', { user: A })).body.queries.length, 0);
+    r = await call('GET /api/pbuilder/queries/:id', { user: A, params: { id: String(id) } }); assert.strictEqual(r.status, 404);
+    // a stored model that is no longer valid is refused on load with a clear message (not a crash)
+    await dbq.query(`INSERT INTO pattern_queries (id, name, model, mode, owner_id) VALUES (9000, 'old', '{"mode":"v2","root":{"op":"and","children":[{"block":"gone"}]}}', 'v2', '1')`);
+    r = await call('GET /api/pbuilder/queries/:id', { user: A, params: { id: '9000' } }); assert.strictEqual(r.status, 409); assert.match(r.body.error, /no longer valid/);
+    // no sign-in (local use): rows belong to 'local'
+    r = await call('POST /api/pbuilder/queries', { body: { name: 'local one', model: qm } }); assert.ok(r.body.success);
+    assert.strictEqual((await dbq.query(`SELECT owner_id FROM pattern_queries WHERE name = 'local one'`)).rows[0].owner_id, 'local');
+  }
   console.log('pattern-builder-check.js: all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });

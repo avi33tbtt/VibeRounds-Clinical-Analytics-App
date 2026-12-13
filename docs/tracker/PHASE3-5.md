@@ -84,7 +84,7 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
 
 ### Phase 5: Polish
 
-- [ ] **P11. Save, load and export queries**
+- [x] **P11. Save, load and export queries**
   - Do: new table `pattern_queries` (id, name, model JSON, mode, enrich, cohort id, created by, created at) created lazily (`CREATE TABLE IF NOT EXISTS`), routes to list, save, load, delete; export and import as JSON (re-validated on import). Show "cohort changed since saved" on load.
   - Test: `pattern-builder-check.js`.
 

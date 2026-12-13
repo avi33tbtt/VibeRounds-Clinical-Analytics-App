@@ -300,6 +300,7 @@ async function saveCohort(deps, body) {
 }
 
 function register(app, pool, engine, { fail, readPool, askModel, getConfig, fetchImpl }) {
+  require('./pattern-saved')(app, pool, engine, { fail });   // P11: save, load, delete, export and import queries
   // POST /api/pbuilder/ask { question, mode, enrich } -> a query model built from English (P9, pattern-ask.js). Nothing is run.
   if (app.post) app.post('/api/pbuilder/ask', async (req, res) => {
     try {
