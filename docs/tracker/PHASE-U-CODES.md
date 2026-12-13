@@ -1,0 +1,30 @@
+# Phase U: choose by code in the other analytics
+
+Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md`.
+
+Owner request (2026-12-13): the Run analytics analytics should do what C1 (control) and S1 (screening) do: keep the built-in choices, and add "use what is in the data" plus "pick by code" (LOINC, RxNorm, SNOMED, ICD-10, CVX).
+
+## Rules for every U task
+
+- Built-in choices stay, and their numbers do not change.
+- Dropdowns list what is in the scoped data (the `dx` pattern: `fromData`, `concepts()`), with patient counts. A "Custom (by code)" entry takes one or more codes, capped at 50.
+- Codes go into SQL only through `q.add()`. An unknown code says "no results for this code". It never falls back to a default.
+- Custom codes are not offered in V1 (no code).
+- Minimum cell hiding as elsewhere. Demo goals and code lists are not clinical advice.
+- Test: `node analytics.js --selftest`, plus a PGlite or Postgres check that the custom form with the built-in's codes matches the built-in numbers.
+
+## Tasks (audit of the CATALOG parameters, 2026-12-13)
+
+- [ ] **U1. Shared condition picker** for `treatment_patterns`, `cost_by_condition`, `checkpoint_timing`, `kaplan_meier`, `medication_sequence`, `pico_study`, `peco_study`, `comorbidity`. Today the list comes from the dictionary (`T.CONDITIONS`, or `TREATMENT_MAP`), and several fall back to diabetes. Add data-driven options and custom diagnosis codes. Do this first: U2 and U6 use it.
+- [ ] **U2. Custom drugs (RxNorm)** for `treatment_patterns` and `medication_sequence` (today only `TREATMENT_MAP`: user gives the first-line and later-line codes) and `medication_adherence` (today a fixed drug list).
+- [ ] **U3. `guideline_adherence`**: takes no parameters and uses the fixed `CONTROL_MEASURES`. Add a user-defined LOINC measure row. Needs C1; reuse its parameters and SQL.
+- [ ] **U4. `vaccination_coverage`**: three fixed vaccines. Add vaccines seen in the data and custom CVX codes. Eligibility by age and sex as in S1.
+- [ ] **U5. `allergy_profile`**: the conflict check is penicillin with amoxicillin only. Add a chosen allergen (from data) with chosen RxNorm codes.
+- [ ] **U6. Custom outcome / event** for `kaplan_meier` (death, readmission), `pico_study` (ED, inpatient) and `equity_check` (ED, inpatient): add "diagnosis or procedure code" as the event.
+- [ ] **U7. `polypharmacy`**: risky pairs come from the dictionary and reviewer overrides. Add one custom RxNorm pair per run.
+
+## Checked, no task
+
+- Already take codes: demographics, condition_prevalence, medication_utilization, lab_vital_summary, procedure_volume, test_ordering, seasonal_pattern, peco_study exposure.
+- Left as they are: derived_values and risk_stratification (fixed published-style formulas or point scores), disease module analytics (extended by module JSON), data-driven ones (chronic_candidates, treatment_links, coprescription_candidates, learned_terms, lab_ranges, lab_cooccurrence), and the rest of Utilization and Insurance (no code to choose).
+- Not audited: Care pathways, Patient trajectory and other panels outside the catalog.
