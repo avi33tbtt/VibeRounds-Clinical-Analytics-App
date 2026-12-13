@@ -74,5 +74,48 @@ const assert = require('assert');
   assert.ok(!(await ex(undefined)).includes('73211009'), 'default (no enrich) is the old behaviour');
   const s1 = await call('GET /api/snomed/search', null, { domain: 'dx', q: 'diabetes', system: 'snomed' }); const s2 = await call('GET /api/snomed/search', null, { domain: 'dx', q: 'diabetes', system: 'snomed', enrich: '1' });
   assert.ok(!s1.concepts.some(c => c.code === '73211009') && s2.concepts.some(c => c.code === '73211009'), 'the picker shows enrichment codes only with enrich=1');
+  // ---- P3: modes V1-V5 on the real engine: V3 >= V2 with approved enrichment rows, V3 == V2 without ----
+  const A = require('./analytics'), PB = require('./pattern-builder');
+  const engine = A.createEngine ? A.createEngine(pool2, { sanitizeBatchId: s => s }) : null;
+  assert.ok(engine, 'analytics.js exports createEngine');
+  // a fresh table set: p1 coded T2DM, p2 + p3 text-only "type 2 diabetes mellitus" (p3 spelled with other case/spacing), p4 text-only other condition
+  await db2.exec(`DELETE FROM fhir_diagnosis_a; DELETE FROM fhir_patient_a; DELETE FROM code_enrichment;
+    INSERT INTO fhir_patient_a (patient_id) VALUES ('p1'), ('p2'), ('p3'), ('p4');
+    INSERT INTO fhir_diagnosis_a VALUES
+      ('p1', '44054006', 'http://snomed.info/sct', '2020-01-01', '{"code":{"text":"T2DM","coding":[{"system":"http://snomed.info/sct","code":"44054006","display":"Type 2 diabetes mellitus"}]}}'),
+      ('p2', NULL, NULL, '2021-01-01', '{"code":{"text":"Type 2 diabetes mellitus"}}'),
+      ('p3', NULL, NULL, '2021-02-01', '{"code":{"text":"TYPE  2  Diabetes Mellitus"}}'),
+      ('p4', NULL, NULL, '2021-03-01', '{"code":{"text":"sore knee"}}');`);
+  await db2.exec(`ALTER TABLE code_enrichment ADD COLUMN IF NOT EXISTS confidence numeric`);   // the real table has it; the coverage query reads it
+  const oneCond = "SELECT count(DISTINCT patient_id)::int AS n FROM dx WHERE code = '44054006'";
+  const count = async (mode, enrich) => { const ctx = await PB.resolveForMode(engine, { mode, enrich }); return (await db2.query(`${ctx.with} SELECT count(DISTINCT patient_id)::int AS n FROM dx WHERE code = '44054006'`)).rows[0].n; };
+  // no approved rows at all: every mode gives the V2 count
+  assert.strictEqual(await count('v2'), 1); assert.strictEqual(await count('v3'), 1, 'V3 equals V2 when nothing is approved');
+  assert.strictEqual(await count('v4'), 1); assert.strictEqual(await count('v5'), 1, 'V5 equals V4 when nothing is approved');
+  // a proposed (not approved) row changes nothing
+  await db2.exec(`INSERT INTO code_enrichment (domain, text_key, system, code, display, status) VALUES ('dx', 'type 2 diabetes mellitus', 'http://snomed.info/sct', '44054006', 'Type 2 diabetes mellitus', 'proposed')`);
+  assert.strictEqual(await count('v3'), 1, 'a proposed decision is not used');
+  // approve it: V3 / V5 recover p2 and p3, V1 / V2 / V4 do not move; domains not ticked get no join
+  await db2.exec(`UPDATE code_enrichment SET status = 'approved', reviewed_by = 'dr', reviewed_at = '2026-12-13T12:00:00Z'`);
+  assert.strictEqual(await count('v2'), 1); assert.strictEqual(await count('v4'), 1);
+  const v3 = await count('v3'), v5 = await count('v5');
+  assert.strictEqual(v3, 3, 'V3 recovers the two text-only records'); assert.ok(v3 >= (await count('v2')));
+  assert.strictEqual(v5, 3); assert.strictEqual(await count('v3', 'rx'), 1, 'enrichment ticked for another domain does not touch dx');
+  assert.strictEqual(await count('v3', 'dx,rx'), 3);
+  // the hint: 3 uncoded text records (p2, p3, p4); 2 recovered
+  const getMode = async query => { const R = {}; const app = { get: (pp, hd) => { R[pp] = hd; } }; PB(app, pool2, engine, { fail: (res, w, e) => res.status(500).json({ error: e.message }) }); let o; await R['/api/pbuilder/mode']({ query }, { set() {}, status() { return this; }, json(b) { o = b; return this; } }); return o; };
+  let m = await getMode({ mode: 'v3' }); assert.ok(m.success, JSON.stringify(m)); assert.strictEqual(m.hint.recovered, 2); assert.strictEqual(m.hint.uncoded, 3); assert.strictEqual(m.hint.text, '2 of 3 uncoded records recovered by enrichment.');
+  m = await getMode({ mode: 'v4' }); assert.strictEqual(m.hint, null);
+  // the custom run path (what the builder's English box and runs use) accepts V3 / V5 and returns the same counts
+  const RR = {}; const capp = { get: (pp, hd) => { RR['GET ' + pp] = hd; }, post: (pp, hd) => { RR['POST ' + pp] = hd; } };
+  A.sections.customAnalytic(capp, { engine, pool: pool2, readPool: pool2, fail: (res, w, e) => res.status(e.status || 500).json({ success: false, error: e.message }), scopeOf: b => ({ batchId: b.batchId, useCohort: false }), methodInfo: {}, getConfig: async () => ({}), askModel: async () => '' });
+  const run = async b => { let o, code = 200; await RR['POST /api/analytics/custom/run']({ body: b }, { set() {}, status(c) { code = c; return this; }, json(x) { o = x; return this; } }); return { code, o }; };
+  const cnt = r => r.o.sections[0].rows[0].n;
+  let rr = await run({ sql: oneCond, mode: 'v2', batchId: 'a' }); assert.strictEqual(rr.code, 200, JSON.stringify(rr.o)); assert.strictEqual(cnt(rr), 1);
+  rr = await run({ sql: oneCond, mode: 'v3', batchId: 'a' }); assert.strictEqual(rr.code, 200, JSON.stringify(rr.o)); assert.strictEqual(cnt(rr), 3, 'custom V3 counts the enriched records'); assert.deepStrictEqual(rr.o.scope.enrich.domains, ['dx']);
+  rr = await run({ sql: oneCond, mode: 'v5', batchId: 'a' }); assert.strictEqual(cnt(rr), 3);
+  rr = await run({ sql: oneCond, mode: 'v4', batchId: 'a' }); assert.strictEqual(cnt(rr), 1, 'V4 is unchanged');
+  rr = await run({ sql: "SELECT code_source, count(*)::int AS n FROM dx GROUP BY 1 ORDER BY 1", mode: 'v3', batchId: 'a' }); assert.strictEqual(rr.code, 200, JSON.stringify(rr.o));
+  assert.deepStrictEqual(rr.o.sections[0].rows.map(x => [x.code_source, x.n]), [['enriched', 2], ['source', 1], [null, 1]]);
   console.log('pattern-builder-check.js: all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });

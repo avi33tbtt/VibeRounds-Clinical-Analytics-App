@@ -1,6 +1,8 @@
 // Pattern Builder tab (task P1): shell and the "Selected cohort" bar. Fills #tab11. No dependencies. Text only (textContent).
 // Talks to GET /api/pbuilder/context and /api/pbuilder/dictionary, to the existing POST /api/snomed/dictionary/build and /api/snomed/hierarchy/load, and (P2d) to /api/terminology/* for big files (folder list, upload, background load jobs). The cohort is re-read whenever the tab is opened and when the window gets focus again,
 // so the bar never shows a cohort that was changed on the Analytics tab. Nothing is stored in the browser.
+// P3: Method V1-V5 and the Enrich domains (V3 / V5) are the Analytics tab's own controls (input[name=analyticsMode], input.anEnrichDom): this tab reads them
+// when it opens and writes any change back to them, so the two tabs always agree. GET /api/pbuilder/mode gives the "N of M uncoded records recovered" hint.
 (function () {
 'use strict';
 const PANEL = 'tab11';
@@ -14,6 +16,69 @@ const HTTP = async (method, url, body) => { const r = await fetch(url, { method,
 const node = (tag, text, css) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (css) n.style.cssText = css; return n; };
 const clear = n => { while (n.firstChild) n.removeChild(n.firstChild); };
 
+// ---- P3: method V1-V5 and enrichment domains (shared with the Analytics tab) ----
+const MODES = [['v1', 'V1 · Text', ''], ['v2', 'V2 · Codes', ''], ['v3', 'V3 · Enriched codes', 'Source codes plus approved enrichment codes. No dates.'], ['v4', 'V4 · Codes + time', ''], ['v5', 'V5 · Enriched codes + time', 'Source codes plus approved enrichment codes, combined with dates.']];
+const MODE_INFO = {
+  v1: 'V1 - Text matching: searches narratives and display text. No codes or dates; handles synonyms and simple negations ("denies", "no history of").',
+  v2: 'V2 - Codes: uses the SNOMED CT / LOINC / RxNorm identifiers of the source data. No dates are used.',
+  v3: 'V3 - Enriched codes: source codes plus approved enrichment codes for uncoded text (domains chosen under Enrich; default: conditions). No dates are used.',
+  v4: 'V4 - Codes + time: source codes combined with onset / effective / prescribed / encounter dates (incidence, windows, time-to-event, trends).',
+  v5: 'V5 - Enriched codes + time: source plus approved enrichment codes (domains chosen under Enrich; default: conditions) combined with dates.' };
+const DOMS = [['dx', 'Conditions'], ['rx', 'Medications'], ['ob', 'Labs / vitals'], ['pr', 'Procedures'], ['al', 'Allergies'], ['im', 'Immunizations']];
+let mode = 'v1', enrich = ['dx'], mtoken = 0;
+const isEnriched = m => m === 'v3' || m === 'v5';
+const aRadios = () => [...document.querySelectorAll('input[name="analyticsMode"]')];
+const aBoxes = () => [...document.querySelectorAll('input.anEnrichDom')];
+// read the Analytics tab's choice (when its controls are on the page); otherwise keep what this tab has
+function pullShared() {
+  const r = aRadios().find(x => x.checked); if (r && MODES.some(m => m[0] === r.value)) mode = r.value;
+  const b = aBoxes(); if (b.length) enrich = b.filter(x => x.checked).map(x => x.value);
+}
+// write this tab's choice to the Analytics tab and let its own handler (refreshModeUI) run
+function pushShared() {
+  const r = aRadios().find(x => x.value === mode); if (r && !r.checked) { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); }
+  for (const b of aBoxes()) b.checked = enrich.includes(b.value);
+}
+function paintMode() {
+  const box = document.getElementById('pbMode'); if (!box) return;
+  clear(box);
+  const row = node('div', undefined, 'display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px;');
+  row.append(node('strong', 'Method'));
+  for (const [v, label, tip] of MODES) {
+    const l = node('label', undefined, 'display:flex;align-items:center;gap:4px;cursor:pointer;'); if (tip) l.title = tip;
+    const i = document.createElement('input'); i.type = 'radio'; i.name = 'pbMode'; i.value = v; i.checked = v === mode;
+    i.addEventListener('change', () => { mode = v; pushShared(); paintMode(); loadHint(); });
+    l.append(i, document.createTextNode(label)); row.append(l);
+  }
+  box.append(row, node('div', MODE_INFO[mode], 'margin-top:8px;padding:8px 10px;border-radius:6px;font-size:13px;background:#f5f5f5;'));
+  if (isEnriched(mode)) {
+    const er = node('div', undefined, 'display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:13px;');
+    er.id = 'pbEnrichBox'; er.append(node('strong', 'Enrich'));
+    for (const [d, label] of DOMS) {
+      const l = node('label', undefined, 'display:flex;align-items:center;gap:4px;cursor:pointer;');
+      const c = document.createElement('input'); c.type = 'checkbox'; c.className = 'pbEnrichDom'; c.value = d; c.checked = enrich.includes(d);
+      c.addEventListener('change', () => { enrich = [...document.querySelectorAll('input.pbEnrichDom')].filter(x => x.checked).map(x => x.value); pushShared(); loadHint(); });
+      l.append(c, document.createTextNode(label)); er.append(l);
+    }
+    const all = node('a', 'all / none', 'font-size:12px;'); all.href = '#';
+    all.addEventListener('click', e => { e.preventDefault(); enrich = enrich.length === DOMS.length ? [] : DOMS.map(x => x[0]); pushShared(); paintMode(); loadHint(); });
+    er.append(all);
+    const hint = node('div', '', 'margin-top:6px;font-size:13px;color:#444;'); hint.id = 'pbHint'; hint.setAttribute('aria-live', 'polite');
+    box.append(er, hint);
+  }
+}
+const setHint = t => { const h = document.getElementById('pbHint'); if (h) h.textContent = t || ''; };
+// "N of M uncoded records recovered by enrichment" for the ticked domains in the active cohort (server reuses the Analytics coverage numbers)
+async function loadHint() {
+  if (!isEnriched(mode)) return;
+  if (!enrich.length) { setHint('No domain ticked: ' + mode.toUpperCase() + ' gives the same result as ' + (mode === 'v3' ? 'V2' : 'V4') + '.'); return; }
+  const my = ++mtoken; setHint('Counting uncoded records…');
+  try {
+    const j = await HTTP('GET', '/api/pbuilder/mode?mode=' + mode + '&enrich=' + encodeURIComponent(enrich.join(',')));
+    if (my !== mtoken) return;
+    setHint(j.hint ? j.hint.text : '');
+  } catch (e) { if (my === mtoken) setHint('Could not count the uncoded records: ' + e.message); }
+}
 function build(panel) {
   clear(panel);
   const bar = node('div', 'Loading the selected cohort…', 'padding:10px 14px;border-radius:8px;font-size:13px;margin:10px 0;border:1px solid #ddd;');
@@ -23,7 +88,8 @@ function build(panel) {
   const head = node('h3', 'Pattern Builder'); head.style.margin = '8px 0';
   const box = node('div', undefined, 'border:1px solid #ddd;border-radius:8px;padding:10px 14px;margin:10px 0;'); box.id = 'pbDict';
   const tbox = document.createElement('details'); tbox.id = 'pbTerm'; tbox.style.cssText = 'border:1px solid #ddd;border-radius:8px;padding:10px 14px;margin:10px 0;';
-  panel.append(head, bar, refresh, box, tbox, node('div', 'Blocks, logic and results come in the next tasks.', 'color:#666;font-size:13px;'));
+  const mbox = node('div', undefined, 'border:1px solid #ddd;border-radius:8px;padding:10px 14px;margin:10px 0;'); mbox.id = 'pbMode';
+  panel.append(head, bar, refresh, mbox, box, tbox, node('div', 'Blocks, logic and results come in the next tasks.', 'color:#666;font-size:13px;'));
 }
 
 function paint(j, errText) {
@@ -274,6 +340,7 @@ async function testOnline() {
 }
 
 async function load() {
+  pullShared(); paintMode(); loadHint();   // P3: same choice as the Analytics tab; the hint follows the active cohort
   loadDict(); loadTerm();
   const my = ++token;
   const bar = document.getElementById('pbCohortBar');
@@ -297,5 +364,5 @@ function init() {
   load();
 }
 if (typeof document !== 'undefined') { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
-if (typeof module !== 'undefined') module.exports = { _paint: paint };
+if (typeof module !== 'undefined') module.exports = { _paint: paint, _modes: MODES };
 })();

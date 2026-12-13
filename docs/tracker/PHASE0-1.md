@@ -76,7 +76,7 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Done when: a 200 MB file in the terminology folder loads in the background with progress, a path outside the folder is refused with the fixed message, a 50 MB upload through the browser works, and `GET /api/terminology/files` shows the detected types.
   - Test: `node knowledge.js --selftest` (loaders from a stream), `node --test http-limits.test.js`, `node security.js --selftest`, new `terminology-files.js --selftest` (path restriction, type detection, job state), and a PGlite check that loads a 3-line sample of each format.
 
-- [ ] **P3. Mode V1 to V5 with the Analytics enrichment (and fix custom V3/V5)**
+- [x] **P3. Mode V1 to V5 with the Analytics enrichment (and fix custom V3/V5)**
   - Files: `analytics.js` (custom run path), `pattern-builder.js`, `pattern-builder-ui.js`.
   - Do:
     1. UI: five radio buttons (same labels and tooltips as the Analytics tab) and, for V3/V5, the same "Enrich" domain checkboxes (`dx rx ob pr al im`, default `dx`). Read the saved choice from the same place the Analytics tab does, so the two tabs agree; do not add a new enrichment setting.

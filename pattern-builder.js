@@ -57,7 +57,67 @@ function contextShape(scope, row) {
   };
 }
 
+// ---- P3: modes V1 to V5 -----------------------------------------------------------------------------------------
+// The builder uses the Analytics tab's own mode and enrichment rules (analytics.js `modes`): V3 / V5 join approved code_enrichment rows
+// for the ticked domains (default dx), V1 / V2 / V4 never do. No second enrichment implementation: runs call engine.resolveScope({ enrich }).
+const modesApi = () => require('./analytics').modes;
+const httpBad = msg => Object.assign(new Error(msg), { status: 400 });
+
+// Pure: { mode, enriched, enrich } from what the page sent. Unknown mode or domain -> 400 with a plain message. enrich is [] unless the mode is V3 / V5.
+function modeArgs(modeIn, enrichIn) {
+  const M = modesApi(), mode = String(modeIn || 'v1').toLowerCase();
+  const msg = M.badMode(mode); if (msg) throw httpBad(msg);
+  if (!M.ENRICHED.has(mode)) return { mode, enriched: false, enrich: [] };
+  // Same rule as the Analytics run: nothing sent -> default domains (dx); an empty list (no box ticked) -> no domain joined, so V3 gives V2's result.
+  // In a query string an empty list is written 'none' (an empty value means "nothing sent").
+  let list; try { list = enrichIn === 'none' ? [] : M.normalizeEnrich(enrichIn); } catch (e) { throw httpBad(e.message); }
+  return { mode, enriched: true, enrich: list === null || list === undefined ? [...M.DEFAULT_ENRICH] : list };
+}
+
+// The scope for a pattern run: the same enriched CTEs the Analytics runs use. P8 calls this for every run.
+function resolveForMode(engine, { mode, enrich, cohortId } = {}) {
+  const a = modeArgs(mode, enrich), opts = {};
+  if (cohortId) opts.cohortId = cohortId;
+  if (a.enriched) opts.enrich = a.enrich;
+  return engine.resolveScope(opts);
+}
+
+// Pure: the "N of M uncoded records recovered" hint from per-domain coverage totals ({ domain, totals }).
+// uncoded = records that have no source code (recovered by an approved code + still uncoded).
+function enrichHint(parts, labels) {
+  const domains = (parts || []).map(p => {
+    const t = (p && p.totals) || {}, rec = Number(t.coded_by_enrichment) || 0, uncoded = rec + (Number(t.still_uncoded) || 0);
+    return { domain: p.domain, label: (labels && labels[p.domain]) || p.domain, uncoded, recovered: rec };
+  });
+  const uncoded = domains.reduce((a, d) => a + d.uncoded, 0), recovered = domains.reduce((a, d) => a + d.recovered, 0);
+  const text = !domains.length ? '' : !uncoded ? 'No uncoded records in the ticked domains.'
+    : recovered + ' of ' + uncoded.toLocaleString('en-US') + ' uncoded record' + (uncoded === 1 ? '' : 's') + ' recovered by enrichment' + (recovered ? '' : ' (no approved codes yet: V3 gives the same result as V2, V5 the same as V4)') + '.';
+  return { domains, uncoded, recovered, text };
+}
+
 function register(app, pool, engine, { fail }) {
+  // GET /api/pbuilder/mode?mode=v3&enrich=dx,rx -> the mode as the builder will run it and, for V3 / V5, how many uncoded records enrichment recovers
+  // in the active cohort (reuses engine.enrichmentCoverage; no new enrichment logic). V1 / V2 / V4: no enrichment, no hint.
+  app.get('/api/pbuilder/mode', async (req, res) => {
+    try {
+      const one = v => Array.isArray(v) ? v[0] : v, q = req.query || {};
+      const a = modeArgs(one(q.mode), one(q.enrich));
+      const info = modesApi().METHOD_INFO[a.mode];
+      const out = { success: true, mode: a.mode, enriched: a.enriched, enrich: a.enrich, info: typeof info === 'string' ? info : (info && info.label) || null, hint: null };
+      if (a.enriched && a.enrich.length) {
+        const labels = {}; for (const [k, d] of Object.entries(require('./knowledge').snomedQuery.DOMAINS)) labels[k] = d.label;
+        const parts = [];
+        for (const d of a.enrich) parts.push({ domain: d, totals: (await engine.enrichmentCoverage({ domain: d, only: 'all', limit: 1, useCohort: true })).totals });
+        out.hint = enrichHint(parts, labels);
+      }
+      res.set('Cache-Control', 'no-store');
+      res.json(out);
+    } catch (err) {
+      if (err && (err.status === 400 || err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message });
+      fail(res, 'Pattern Builder mode', err);
+    }
+  });
+
   app.get('/api/pbuilder/context', async (req, res) => {
     try {
       const scope = await engine.resolveScope({});
@@ -126,9 +186,40 @@ module.exports.contextShape = contextShape;
 module.exports.buildArgs = buildArgs;
 module.exports.terminologyRows = terminologyRows;
 module.exports.dictionaryRows = dictionaryRows;
+module.exports.modeArgs = modeArgs;
+module.exports.resolveForMode = resolveForMode;
+module.exports.enrichHint = enrichHint;
 
 module.exports.selftest = async () => {
   const assert = require('assert');
+  // P3: modes. V3 / V5 carry enrichment domains (default dx); V1 / V2 / V4 never do; bad input is a 400
+  assert.deepStrictEqual(modeArgs('v1', 'dx,rx'), { mode: 'v1', enriched: false, enrich: [] });
+  assert.deepStrictEqual(modeArgs(undefined), { mode: 'v1', enriched: false, enrich: [] });
+  assert.deepStrictEqual(modeArgs('V4', ['dx']), { mode: 'v4', enriched: false, enrich: [] });
+  assert.deepStrictEqual(modeArgs('v3'), { mode: 'v3', enriched: true, enrich: ['dx'] });
+  assert.deepStrictEqual(modeArgs('v5', 'dx,rx'), { mode: 'v5', enriched: true, enrich: ['dx', 'rx'] });
+  assert.strictEqual(modeArgs('v3', 'all').enrich.length, 6);
+  assert.deepStrictEqual(modeArgs('v3', []).enrich, [], 'no box ticked: no domain joined (as on the Analytics tab)'); assert.deepStrictEqual(modeArgs('v5', 'none').enrich, []); assert.deepStrictEqual(modeArgs('v5', '').enrich, ['dx']);
+  assert.throws(() => modeArgs('v9'), e => e.status === 400 && /mode must be/.test(e.message));
+  assert.throws(() => modeArgs('v3', 'zz'), e => e.status === 400 && /unknown domain/.test(e.message));
+  const seenScope = []; const eng = { resolveScope: async o => { seenScope.push(o); return {}; } };
+  await resolveForMode(eng, { mode: 'v3', enrich: 'rx', cohortId: 4 }); assert.deepStrictEqual(seenScope.pop(), { cohortId: 4, enrich: ['rx'] });
+  await resolveForMode(eng, { mode: 'v2', enrich: 'rx' }); assert.deepStrictEqual(seenScope.pop(), {}, 'V2 asks for no enrichment');
+  // hint text
+  let h = enrichHint([{ domain: 'dx', totals: { coded_by_enrichment: 3, still_uncoded: 9 } }, { domain: 'rx', totals: { coded_by_enrichment: 1, still_uncoded: 0 } }], { dx: 'Conditions', rx: 'Medications' });
+  assert.strictEqual(h.recovered, 4); assert.strictEqual(h.uncoded, 13); assert.strictEqual(h.text, '4 of 13 uncoded records recovered by enrichment.');
+  h = enrichHint([{ domain: 'dx', totals: { coded_by_enrichment: 0, still_uncoded: 5 } }]); assert.match(h.text, /^0 of 5 uncoded records recovered by enrichment \(no approved codes yet/);
+  assert.strictEqual(enrichHint([{ domain: 'dx', totals: { coded_by_enrichment: 0, still_uncoded: 0 } }]).text, 'No uncoded records in the ticked domains.');
+  assert.strictEqual(enrichHint([]).text, '');
+  // the route, with a mock engine: V3 asks coverage for each ticked domain; V2 never does
+  {
+    const R = {}; const app = { get: (p, hd) => { R[p] = hd; } }; const asked = [];
+    register(app, {}, { enrichmentCoverage: async o => { asked.push(o.domain); return { totals: { coded_by_enrichment: 2, still_uncoded: 3 } }; } }, { fail: (res, w, e) => res.status(500).json({ error: e.message }) });
+    const call = async query => { let o, code = 200; await R['/api/pbuilder/mode']({ query }, { set() {}, status(c) { code = c; return this; }, json(b) { o = b; return this; } }); return { code, o }; };
+    let r = await call({ mode: 'v3', enrich: 'dx,rx' }); assert.strictEqual(r.code, 200); assert.deepStrictEqual(asked, ['dx', 'rx']); assert.strictEqual(r.o.hint.text, '4 of 10 uncoded records recovered by enrichment.'); assert.ok(r.o.enriched);
+    asked.length = 0; r = await call({ mode: 'v2', enrich: 'dx' }); assert.strictEqual(r.code, 200); assert.deepStrictEqual(asked, []); assert.strictEqual(r.o.hint, null); assert.ok(!r.o.enriched);
+    r = await call({ mode: 'v7' }); assert.strictEqual(r.code, 400); r = await call({ mode: 'v5', enrich: 'zz' }); assert.strictEqual(r.code, 400);
+  }
   // shape: active cohort
   const d = new Date('2026-12-13T10:00:00Z');
   assert.deepStrictEqual(contextShape({ cohort: { id: 3, name: 'HF', extra: 'x' }, population: 'group:base', patients: '42' }, { updated_at: d }),
