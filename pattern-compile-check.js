@@ -157,5 +157,36 @@ module.exports = async PGlite => {
     INSERT INTO code_enrichment (domain, text_key, system, code, display, status, reviewed_at) VALUES ('dx', 'sugar disease', '${SN}', '44054006', 'Type 2 diabetes mellitus', 'approved', now())`);
   await run('v2 ignores enrichment', 'AB', [DM], 'v2'); await run('v3 uses it', 'ABD', [DM], 'v3'); await run('v5 uses it', 'ABD', [DM], 'v5');
   rr = await PB.runModel(deps2, mb([DM], 'v3')); assert.deepStrictEqual(rr.ids, ['A', 'B', 'D'], 'an approved enrichment row adds D to the run'); rr = await PB.runModel(deps2, mb([DM], 'v2')); assert.deepStrictEqual(rr.ids, ['A', 'B']);
+  // ---- P8b: create a cohort from the query (same store as POST /api/cohorts), then read it back the way the Analytics tab does ----
+  await db.exec(`ALTER TABLE cohorts ADD COLUMN description text, ADD COLUMN source_query jsonb`);
+  const store = { withCohortLock: async fn => fn({ query: q }), listBatchSuffixes: async () => ['q'] };
+  const deps3 = Object.assign({}, deps2, { createCohort: (input, src) => require('./cohort-store').createCohort(store, input, src) });
+  const ids = async () => { const sc = await engine.resolveScope({}); return (await q(`${sc.with} SELECT patient_id FROM p ORDER BY 1`)).rows.map(x => x.patient_id); };
+  const activeRow = async () => (await q('SELECT * FROM cohorts WHERE is_active')).rows;
+  const women = [{ block: 'demographic', sex: 'female' }];
+  await assert.rejects(() => PB.saveCohort(deps3, Object.assign(mb([DM]), { name: '  ' })), e => e.status === 400 && /name is required/.test(e.message));
+  await assert.rejects(() => PB.saveCohort(deps3, Object.assign(mb([DM]), { name: 'x', scope: 'other' })), e => e.status === 400);
+  await assert.rejects(() => PB.saveCohort(deps3, Object.assign(mb([DM]), { name: 'x', expected: 99 })), e => e.status === 409 && /changed since the preview/.test(e.message));
+  await assert.rejects(() => PB.saveCohort(deps3, Object.assign(mb([{ block: 'high_cost', percent: 50 }]), { name: 'x' })), e => e.status === 400 && /High-cost/.test(e.message));
+  assert.strictEqual((await q('SELECT count(*)::int AS n FROM cohorts')).rows[0].n, 1, 'nothing was saved by a refused request');
+  let pv = await PB.previewCohort(deps3, mb([DM], 'v3')); assert.strictEqual(pv.count, 3); assert.match(pv.description, /^Within cohort "All": /);
+  assert.strictEqual((await PB.previewCohort(Object.assign({}, deps3, { minCell: 5 }), mb([DM]))).count, null, 'small counts are hidden');
+  // narrow: first a cohort of women, then "diabetes" within it
+  let made = await PB.saveCohort(deps3, Object.assign(mb(women), { name: 'Women', scope: 'whole' }));
+  assert.deepStrictEqual(await ids(), ['A', 'C']); assert.strictEqual((await activeRow()).length, 1);
+  made = await PB.saveCohort(deps3, Object.assign(mb([DM], 'v3'), { name: 'Women with diabetes', description: 'd', expected: 1 }));
+  assert.ok(made.cohort.is_active && made.cohort.population_scope === 'batch:q' && made.cohort.criteria_sql.includes('gender') && made.cohort.criteria_sql.includes(') AND ('));
+  assert.deepStrictEqual(await ids(), ['A'], 'the new cohort selects the run\'s patients'); assert.strictEqual((await activeRow())[0].name, 'Women with diabetes');
+  assert.strictEqual(made.cohort.source_query.mode, 'v3'); assert.deepStrictEqual(made.cohort.source_query.enrich, ['dx']); assert.ok(!('cohortId' in made.cohort.source_query));
+  assert.ok((await PB.runModel(deps2, { model: made.cohort.source_query })).total === 1, 'the stored query runs again');
+  // whole population: the selected cohort (A only) is not applied
+  assert.strictEqual((await PB.previewCohort(deps3, Object.assign(mb([DM]), { scope: 'whole' }))).count, 2);
+  made = await PB.saveCohort(deps3, Object.assign(mb([DM]), { name: 'All diabetes', scope: 'whole' }));
+  assert.deepStrictEqual(await ids(), ['A', 'B']); assert.ok(!made.cohort.criteria_sql.includes('gender'), 'the selected cohort (women) is not part of it');
+  // the route answers like the others
+  const P = {}; PB({ locals: { vrExpand: deps.expand, vrCreateCohort: deps3.createCohort }, get() {}, post: (p, h) => { P[p] = h; } }, pool, engine, { fail: (res2, w2, e) => res2.status(500).json({ error: e.message }), readPool: pool });
+  const post = async (p, body) => { let code = 200, o; await P[p]({ body }, { set() {}, status(c) { code = c; return this; }, json(j) { o = j; return this; } }); return { code, o }; };
+  let hr = await post('/api/pbuilder/cohort/preview', mb([DM])); assert.strictEqual(hr.code, 200, JSON.stringify(hr.o));
+  hr = await post('/api/pbuilder/cohort', mb([DM])); assert.strictEqual(hr.code, 400);
   console.log('pattern-compile-check.js: all checks passed');
 };

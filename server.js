@@ -1061,29 +1061,13 @@ app.get('/api/cohorts/:id', async (req, res) => {
   }
 });
 
-// Create a new cohort
+// Create a new cohort (cohort-store.js; the Pattern Builder's Create cohort goes through the same function)
+const { createCohort } = require('./cohort-store');
+app.locals.vrCreateCohort = (input, sourceQuery) => createCohort({ withCohortLock, listBatchSuffixes }, input, sourceQuery);
 app.post('/api/cohorts', express.json(), async (req, res) => {
   try {
-    const { name, description } = req.body;
-    const crit = sqlGuard.prepareCriteria(req.body.criteria_sql);   // comments are removed; the comment-free text is what is stored
-    const criteria_sql = crit.sql;
-    if (!crit.ok) return res.status(400).json({ success: false, error: crit.error });
-    if (!name) {
-      return res.status(400).json({ error: 'Cohort name is required' });
-    }
-    // Every cohort belongs to exactly one existing population (a batch or a batch group) for its whole life.
-    const population_scope = POP.toKey(req.body.population_scope);   // canonical key; only compared / matched, never put in SQL text
-    if (!population_scope) return res.status(400).json({ success: false, error: 'Select the population (or batch) this cohort is built for.' });
-    if (!POP.exists(population_scope, await listBatchSuffixes())) return res.status(400).json({ success: false, error: 'That population does not exist (it may have been deleted). Reload the list and pick another.' });
-    // Only one cohort is active at a time: the new cohort becomes the active one and every other cohort is switched off.
-    const result = await withCohortLock(async client => {
-      await client.query('UPDATE cohorts SET is_active = FALSE WHERE is_active');
-      return client.query(
-        `INSERT INTO cohorts (name, description, criteria_sql, population_scope, is_active, updated_at) VALUES ($1, $2, $3, $4, TRUE, clock_timestamp()) RETURNING *`,
-        [name, description || null, criteria_sql || null, population_scope]
-      );
-    });
-    res.json({ success: true, cohort: result.rows[0] });
+    const r = await app.locals.vrCreateCohort(req.body);
+    res.status(r.status).json(r.body);
   } catch (err) {
     console.error('Error creating cohort:', err);
     res.status(500).json({ error: 'Failed to create cohort', details: err.message });
@@ -1099,7 +1083,7 @@ app.put('/api/cohorts/:id', express.json(), async (req, res) => {
     const criteria_sql = crit.sql;
     if (!crit.ok) return res.status(400).json({ success: false, error: crit.error });
     const result = await pool.query(
-      'UPDATE cohorts SET name = $1, description = $2, criteria_sql = $3, updated_at = NOW() WHERE id = $4 RETURNING *',
+      'UPDATE cohorts SET name = $1, description = $2, criteria_sql = $3, source_query = CASE WHEN criteria_sql IS DISTINCT FROM $3 THEN NULL ELSE source_query END, updated_at = NOW() WHERE id = $4 RETURNING *',
       [name || null, description || null, criteria_sql || null, id]
     );
     if (result.rows.length === 0) {
@@ -1621,6 +1605,9 @@ async function initializeDatabaseSchema() {
     // A cohort is bound to the Population / Batch it was made for (canonical key batch:<suffix> or group:<base>, see population.js).
     try { await pool.query('ALTER TABLE IF EXISTS cohorts ADD COLUMN IF NOT EXISTS population_scope VARCHAR(255)'); }
     catch (err) { console.error('Could not add cohorts.population_scope (cohorts will not remember their population):', err.message); }
+    // P8b: the Pattern Builder query a cohort was made from (null for cohorts made any other way).
+    try { await pool.query('ALTER TABLE IF EXISTS cohorts ADD COLUMN IF NOT EXISTS source_query JSONB'); }
+    catch (err) { console.error('Could not add cohorts.source_query (Create cohort in the Pattern Builder will fail):', err.message); }
     // Agreement report (V3 / V5 chunk 13): the model's own pick is kept when a reviewer acts on a proposal (llm_pick), and bulk approvals are flagged
     // so they do not count as individual reviews. Plain ADD COLUMN IF NOT EXISTS: existing rows keep working (llm_pick NULL = pick not recorded).
     try { await pool.query('ALTER TABLE IF EXISTS code_enrichment ADD COLUMN IF NOT EXISTS llm_pick JSONB, ADD COLUMN IF NOT EXISTS bulk_approved BOOLEAN NOT NULL DEFAULT FALSE'); }

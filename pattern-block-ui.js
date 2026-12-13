@@ -150,6 +150,106 @@
       }
       const foot = j.mode.toUpperCase() + (j.enrich && j.enrich.length ? ' with enrichment of ' + j.enrich.join(', ') : '') + ' · data as of ' + j.asOf + ' · ' + j.elapsedMs + ' ms' + (j.cohort ? ' · cohort ' + j.cohort.name : '');
       runEl.append(node('div', foot, 'color:#666;font-size:12px;margin-top:6px;'));
+      const make = node('button', 'Create cohort', 'padding:5px 14px;cursor:pointer;margin-top:8px;'); make.type = 'button'; make.setAttribute('data-act', 'new-cohort');
+      const form = node('div'); form.setAttribute('data-pb', 'cohort-form');
+      make.addEventListener('click', () => cohortForm(form));
+      runEl.append(make, form);
+    }
+    // P8b: save the query as a cohort. The server compiles and checks it again; the preview shows its patient count and fills the description.
+    function cohortForm(host) {
+      host.textContent = '';
+      const model = getModel(), c = S.ctx && S.ctx.cohort ? S.ctx.cohort : null;
+      const sent = () => ({ model: c ? Object.assign({}, model, { cohortId: c.id }) : model, scope: scopeSel.value, cohortStamp: c && c.updated_at ? c.updated_at : undefined });
+      const field = (label, input) => { const l = node('label', undefined, 'display:flex;flex-direction:column;gap:2px;margin-top:8px;font-size:12px;'); input.setAttribute('aria-label', label); l.append(node('span', label), input); return l; };
+      const name = node('input'); name.type = 'text'; name.maxLength = 200; name.setAttribute('data-cohort', 'name');
+      const desc = node('textarea'); desc.rows = 3; desc.maxLength = 4000; desc.setAttribute('data-cohort', 'description'); desc.style.width = '100%';
+      let typed = false; desc.addEventListener('input', () => { typed = true; });
+      const scopeSel = node('select'); scopeSel.setAttribute('data-cohort', 'scope');
+      for (const [v, t] of [['narrow', c ? 'Narrow the selected cohort (' + c.name + ')' : 'Narrow the selected cohort'], ['whole', 'Whole population' + (c ? ' (ignores ' + c.name + ')' : '')]]) { const o = node('option', t); o.value = v; scopeSel.append(o); }
+      const info = node('details', undefined, 'margin-top:4px;font-size:12px;'); info.setAttribute('data-pb', 'cohort-info');
+      const sum = node('summary', '\u24d8 Which patients go into the new cohort?', 'cursor:pointer;color:#1565c0;');
+      const selName = c ? '"' + c.name + '"' : 'the selected cohort';
+      info.append(sum,
+        node('div', 'Narrow the selected cohort (default): builds on top of ' + selName + '. A patient must meet the criteria of ' + selName + ' AND this pattern.', 'margin-top:4px;'),
+        node('div', 'Whole population: starts from all patients in the population (batch or batch group) that ' + selName + ' belongs to. Only this pattern applies; the criteria of ' + selName + ' are ignored, so the count can be larger than the run\u2019s.', 'margin-top:4px;'),
+        node('div', 'Either way the new cohort stays in the same population, ' + selName + ' is not changed, and the new cohort becomes the active one.', 'margin-top:4px;'));
+      const line = node('div', '', 'margin-top:8px;'); line.setAttribute('data-pb', 'cohort-preview'); line.setAttribute('aria-live', 'polite');
+      const save = node('button', 'Create cohort and make it active', 'padding:5px 14px;cursor:pointer;margin-top:8px;'); save.type = 'button'; save.setAttribute('data-act', 'save-cohort'); save.disabled = true;
+      const note = node('div', 'The new cohort becomes the active cohort. It is live: patients are matched again whenever it is used, while the dates in the query stay as of today’s data. It does not follow the method chosen on the Analytics tab.', 'color:#666;font-size:12px;margin-top:6px;');
+      let seq = 0, expected;
+      const say2 = (t, bad) => { line.textContent = t; line.style.color = bad ? '#b00020' : ''; };
+      async function preview() {
+        const my = ++seq; save.disabled = true; say2('Checking the patients…');
+        try {
+          const j = await http('POST', '/api/pbuilder/cohort/preview', sent());
+          if (my !== seq) return;
+          expected = j.hidden ? undefined : j.count;
+          say2(j.hidden || j.count + ' patient' + (j.count === 1 ? '' : 's') + (j.scope === 'narrow' ? ' (same as the run)' : ' in the whole population'));
+          if (!typed) desc.value = j.description;
+          save.disabled = false;
+        } catch (e) { if (my === seq) say2('Cannot create this cohort: ' + e.message, true); }
+      }
+      scopeSel.addEventListener('change', preview);
+      save.addEventListener('click', async () => {
+        if (!name.value.trim()) { say2('Enter a name for the cohort.', true); name.focus(); return; }
+        save.disabled = true; say2('Creating the cohort…');
+        try {
+          const j = await http('POST', '/api/pbuilder/cohort', Object.assign(sent(), { name: name.value.trim(), description: desc.value, expected }));
+          // the selected cohort is now the new one: reload this tab and the Cohorts list, and keep the confirmation
+          say('Cohort "' + j.cohort.name + '" created. It is now the active cohort.');
+          const done = msg.textContent;
+          if (typeof win.refreshCohortsList === 'function') win.refreshCohortsList();
+          const r = doc.getElementById('pbRefresh'); if (r) r.click();
+          await load(true); say(done);
+        } catch (e) { say2('Could not create the cohort: ' + e.message, true); save.disabled = false; }
+      });
+      host.append(field('Name', name), field('Patients', scopeSel), info, field('Description', desc), line, save, note);
+      preview();
+    }
+    // P8b: put a saved query model back on the canvas (the reverse of blockNode). Replaces what is there; Undo brings it back.
+    function setMethod(model) {
+      const pick = doc.querySelector('input[name="pbMode"][value="' + model.mode + '"]') || doc.querySelector('input[name="analyticsMode"][value="' + model.mode + '"]');
+      if (pick) { pick.checked = true; pick.dispatchEvent(new win.Event('change', { bubbles: true })); }
+      if (model.mode !== 'v3' && model.mode !== 'v5') return;
+      const boxes = [...doc.querySelectorAll('input.pbEnrichDom')];
+      for (const b of boxes) b.checked = (model.enrich || []).includes(b.value);
+      if (boxes.length) boxes[0].dispatchEvent(new win.Event('change', { bubbles: true }));
+    }
+    function blockFrom(n, uids) {
+      const inst = { uid: ++S.uid, id: n.block, neg: false, values: {}, time: {}, picked: null, picker: null };
+      uids.set(n.id, inst.uid);
+      const b = def(n.block) || { params: [] };
+      if (CODED.includes(n.block)) {
+        const w = n.value, op = w && Object.keys(PICKER_OPS).find(k => PICKER_OPS[k] === w.op);
+        inst.picked = { sys: ((n.codes || [])[0] || {}).sys || '', mode: n.match || 'exact', status: n.status || 'any', concepts: (n.codes || []).map(c => ({ code: c.code, display: c.display || '', sys: c.sys })),
+          value: op ? { op, v: Array.isArray(w.value) ? w.value[0] : w.value, v2: Array.isArray(w.value) ? w.value[1] : '', unit: w.unit } : null };
+        if (n.at_least !== undefined) inst.values.at_least = n.at_least;
+      }
+      const cmps = Q ? Q.comparisons(b) : [], paired = new Set(cmps.flatMap(c => [c.op.name, c.num.name]));
+      for (const c of cmps) {
+        const w = n[c.num.name]; if (CODED.includes(n.block) || !w) continue;
+        inst.values[c.op.name] = w.op;
+        if (Array.isArray(w.value)) { inst.values[c.num.name] = w.value[0]; inst.values[c.num.name + '2'] = w.value[1]; } else inst.values[c.num.name] = w.value;
+      }
+      for (const p of b.params) if (!paired.has(p.name) && !(CODED.includes(n.block) && PICKER_PARAMS.has(p.name)) && n[p.name] !== undefined) inst.values[p.name] = n[p.name];
+      return inst;
+    }
+    async function openModel(model) {
+      if (!model || !model.root) return;
+      await load();
+      if (!S.cat) return;
+      setMethod(model);
+      remember();
+      const uids = new Map(), timed = [];
+      const build = n => {
+        if (n.op === 'not') { const c = build(n.children[0]); if (c.neg) { const g = group(++S.uid); g.children = [c]; g.neg = true; return g; } c.neg = true; return c; }
+        if (n.op) { const g = group(++S.uid); g.op = n.op; g.children = n.children.map(build); return g; }
+        const inst = blockFrom(n, uids); if (n.time) timed.push([inst, n.time]); return inst;
+      };
+      const top = build(model.root);
+      if (top.group && !top.neg) { S.root.op = top.op; S.root.neg = false; S.root.children = top.children; } else { S.root.op = 'and'; S.root.neg = false; S.root.children = [top]; }
+      for (const [inst, t] of timed) inst.time = { rel: t.rel, anchor: uids.get(t.anchor), days: t.days };
+      S.target = 0; say('Loaded the saved query. It runs in the cohort selected now.'); paintPalette(); paintBlocks();
     }
     function check() {
       checkEl.textContent = '';
@@ -372,6 +472,8 @@
       else if (!b.modes.includes(mode)) card.append(node('div', 'Not available in ' + mode.toUpperCase() + '. Switch the method above.', 'margin-top:8px;color:#b45309;font-size:13px;'));
       else if (CODED.includes(b.id)) {
         const d = domRow(b);
+        // without a current dictionary there is no picker: still show which codes the block already holds (a saved query opened again)
+        if ((!d || !d.built || d.stale) && inst.picked && inst.picked.concepts.length) { const kept = node('div', 'Codes in this block: ' + inst.picked.concepts.map(c => (c.display ? c.display + ' (' + c.code + ')' : c.code)).join(', '), 'margin-top:8px;font-size:13px;'); kept.setAttribute('data-pb', 'kept-codes'); card.append(kept); }
         if (!d || !d.built) card.append(buildDictionaryBox(b, 'The ' + (d ? d.label.toLowerCase() : b.view) + ' dictionary has not been built for this population.'));
         else if (d.stale) card.append(buildDictionaryBox(b, 'The ' + d.label.toLowerCase() + ' dictionary is stale: ' + d.staleReason + '.'));
         else {
@@ -428,7 +530,7 @@
     paintBlocks();
 
     return {
-      load, getBlocks: () => leaves().map(x => ({ id: x.node.id, values: Object.assign({}, x.node.values), picked: x.node.picked })),
+      load, openModel, getBlocks: () => leaves().map(x => ({ id: x.node.id, values: Object.assign({}, x.node.values), picked: x.node.picked })),
       addBlock, removeBlock, addGroup, move, undo, clear: clearAll, getModel, validate,
       destroy() { doc.removeEventListener('change', onMode); for (const x of leaves()) if (x.node.picker) x.node.picker.destroy(); if (box.parentNode) box.parentNode.removeChild(box); }
     };

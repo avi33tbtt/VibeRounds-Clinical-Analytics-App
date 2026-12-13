@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: P8-UI (see LOG; Run button, results, funnel, paged ids that open the patient explorer)
-- Next task: P8b (create cohort from the result); P5d (needs real Loinc.csv and clinician review) and P5e can run in parallel
+- Last task delivered: P8b (see LOG; Create cohort from a run, ⓘ on scope, Open in Pattern Builder)
+- Next task: P9 (English to query); P5d (needs real Loinc.csv and clinician review) and P5e can run in parallel
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -51,7 +51,7 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [x] | P7b-b2 | Criteria target: long code lists, abnormal lab refusal | PHASE3-5 |
 | [x] | P8 | Run: route `/api/pbuilder/run`, `runModel` | PHASE3-5 |
 | [x] | P8-UI | Run button, results, funnel, patient links on the tab | PHASE3-5 |
-| [ ] | P8b | Create cohort from result | PHASE3-5 |
+| [x] | P8b | Create cohort from result | PHASE3-5 |
 | [ ] | P9, P10 | English to query | PHASE3-5 |
 | [ ] | P11-P14 | Save, compare, security, docs | PHASE3-5 |
 | [x] | C1 | Chronic disease control: custom LOINC measure (value, unit, tracking) | PHASE-C-CONTROL |

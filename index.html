@@ -7024,6 +7024,7 @@ function renderCohortsList(cohorts) {
                     ${cohort.description ? `<p style="margin:4px 0; color:#666; font-size:13px;">${escapeHtml(cohort.description)}</p>` : ''}
                     <p style="margin:4px 0; font-size:12px; color:#555;"><strong>Population:</strong> ${cohort.orphaned ? `<span style="color:#b3261e; font-weight:600;">&#9888; orphaned &mdash; ${cohort.population_scope ? escapeHtml(popLabel(cohort.population_scope)) + ' no longer exists' : 'no population was saved for this cohort'}</span>` : escapeHtml(popLabel(cohort.population_scope))}</p>
                     <p style="margin:4px 0; font-size:12px; color:#555;"><strong>Criteria:</strong> ${cohort.criteria_sql ? escapeHtml(cohort.criteria_sql) : '<em>All patients</em>'}</p>
+                    ${cohort.source_query ? `<p style="margin:4px 0; font-size:12px; color:#555;">Created from Pattern Builder (${escapeHtml(String(cohort.source_query.mode || '').toUpperCase())}) ${btn('#546e7a', 'Open in Pattern Builder', `openInPatternBuilder(${Number(cohort.id)})`)}</p>` : ''}
                     <p style="margin:4px 0; font-size:12px; color:#888;">${createdDate}</p>
                 </div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -7037,6 +7038,15 @@ function renderCohortsList(cohorts) {
     
     container.innerHTML = html;
 }
+
+// Put the query a cohort was made from back on the Patterns tab
+function openInPatternBuilder(id) {
+    const c = (cohortState.cohorts || []).find(x => Number(x.id) === Number(id));
+    if (!c || !c.source_query || !window.VRBlocks) return;
+    const tab = document.querySelector('.tab[data-tab="tab11"]'); if (tab) tab.click();
+    window.VRBlocks.openModel(c.source_query);
+}
+window.openInPatternBuilder = openInPatternBuilder;
 
 // Delete the population/batch currently chosen in "Population / Batch"
 async function deleteSelectedPopulation() {

@@ -42,6 +42,8 @@ function setup(o) {
     else if (url === '/api/snomed/status') out = STATUS;
     else if (url === '/api/pbuilder/context') out = { success: true, cohort: { id: 7, name: 'HF', updated_at: '2026-12-13T01:00:00.000Z' }, patients: 40, population: 'all' };
     else if (url === '/api/pbuilder/run') out = o.runError ? { success: false, error: o.runError } : { success: true, mode: 'v4', enrich: [], asOf: '2026-12-01', cohort: { id: 7, name: 'HF' }, cohortSize: 40, total: body.page ? 3 : 30, percent: 75, hidden: null, page: body.page || 0, pageSize: 25, hasMore: !body.page, ids: body.page ? ['p26'] : ['p1', 'p2'], blocks: [{ id: 'n1', block: 'condition', label: 'Condition', count: 32, hidden: false }, { id: 'n2', block: 'death', label: 'Death', count: null, hidden: true }], sql: 'x', params: [], explain: 'e', warnings: ['careful'], elapsedMs: 12 };
+    else if (url === '/api/pbuilder/cohort/preview') out = o.cohortError ? { success: false, error: o.cohortError } : { success: true, count: body.scope === 'whole' ? 50 : 30, hidden: null, scope: body.scope, description: 'Patients with a thing (' + body.scope + ').' };
+    else if (url === '/api/pbuilder/cohort') out = { success: true, cohort: { id: 9, name: body.name } };
     else if (url === '/api/pbuilder/compile') out = { success: true, explain: 'Patients with a thing.', warnings: [], sql: 'SELECT 1', params: [['44054006']] };
     else if (url.startsWith('/api/snomed/search')) { const u = new URL(url, 'http://x'); out = { success: true, concepts: ((HITS[u.searchParams.get('domain')] || {})[u.searchParams.get('system')]) || [] }; }
     else if (url === '/api/snomed/expand') out = { success: true, total: 1, extra: 0, codes: [{ code: body.codes[0].code, display: 'x', patients: 7 }], selectedNotInData: [], units: body.units ? [{ unit: '%', results: 20 }, { unit: 'mmol/mol', results: 3 }] : [] };
@@ -297,5 +299,63 @@ test('P8: a refused run shows the server message', { skip: !JSDOM }, async () =>
   await pickFirst(await addAndWait(t, 'condition'));
   t.doc.querySelector('[data-act=run-query]').click(); await wait(30);
   assert.match(t.doc.querySelector('[data-pb=run]').textContent, /Could not run the query: The active cohort changed/);
+  t.api.destroy();
+});
+
+test('P8b: Create cohort previews the count, fills the description and saves the model, not SQL', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load();
+  await pickFirst(await addAndWait(t, 'condition'));
+  assert.ok(!t.doc.querySelector('[data-act=new-cohort]'), 'only after a run');
+  t.doc.querySelector('[data-act=run-query]').click(); await wait(30);
+  t.doc.querySelector('[data-act=new-cohort]').click(); await wait(30);
+  const line = () => t.doc.querySelector('[data-pb=cohort-preview]').textContent, save = t.doc.querySelector('[data-act=save-cohort]');
+  assert.strictEqual(line(), '30 patients (same as the run)'); assert.match(save.textContent, /make it active/);
+  const info = t.doc.querySelector('[data-pb=cohort-info]').textContent; assert.match(info, /criteria of "HF" AND this pattern/); assert.match(info, /criteria of "HF" are ignored/);
+  assert.strictEqual(t.doc.querySelector('[data-cohort=description]').value, 'Patients with a thing (narrow).');
+  save.click(); await wait(30); assert.match(line(), /Enter a name/); assert.ok(!t.calls.some(c => c.url === '/api/pbuilder/cohort'));
+  const sel = t.doc.querySelector('[data-cohort=scope]'); sel.value = 'whole'; sel.dispatchEvent(new t.dom.window.Event('change')); await wait(30);
+  assert.strictEqual(line(), '50 patients in the whole population');
+  t.doc.querySelector('[data-cohort=name]').value = ' My cohort ';
+  save.click(); await wait(80);
+  const sent = t.calls.find(c => c.url === '/api/pbuilder/cohort').body;
+  assert.deepStrictEqual([sent.name, sent.scope, sent.expected, sent.model.cohortId], ['My cohort', 'whole', 50, 7]); assert.ok(!('criteria_sql' in sent) && !('sql' in sent));
+  assert.match(t.doc.querySelector('#pbBlocks').textContent, /Cohort "My cohort" created\. It is now the active cohort\./);
+  t.api.destroy();
+});
+
+test('P8b: a query that cannot be a cohort says why and cannot be saved', { skip: !JSDOM }, async () => {
+  const t = setup({ cohortError: '"High-cost patient" block: not available.' }); await t.api.load();
+  await pickFirst(await addAndWait(t, 'condition'));
+  t.doc.querySelector('[data-act=run-query]').click(); await wait(30);
+  t.doc.querySelector('[data-act=new-cohort]').click(); await wait(30);
+  assert.match(t.doc.querySelector('[data-pb=cohort-preview]').textContent, /Cannot create this cohort: "High-cost patient" block/);
+  assert.ok(t.doc.querySelector('[data-act=save-cohort]').disabled);
+  t.api.destroy();
+});
+
+test('P8b: a stored query goes back on the canvas and gives the same model', { skip: !JSDOM }, async () => {
+  const t = setup({ facts: { coverage: 9, claims: 4, inpatient: 1 } }); await t.api.load();
+  const Q = require('./pattern-query');
+  const cond = { id: 'a', block: 'condition', codes: [{ sys: 'snomed', code: '44054006', display: 'Type 2 diabetes mellitus' }], match: 'descendants', status: 'active', at_least: 2 };
+  const saved = Q.validate({ version: 1, mode: 'v4', enrich: [], root: { op: 'or', children: [
+    { op: 'and', children: [cond,
+      { block: 'medication', codes: [{ sys: 'rxnorm', code: '860975', display: 'Metformin 500 MG' }], time: { rel: 'within_days', days: 30, anchor: 'a' } },
+      { op: 'not', children: [{ block: 'lab', codes: [{ sys: 'loinc', code: '4548-4', display: 'Hemoglobin A1c' }], value: { op: 'between', value: [6, 8], unit: '%' }, pick: 'last' }] }] },
+    { op: 'not', children: [{ op: 'or', children: [{ block: 'demographic', age: { op: 'gte', value: 60 }, sex: 'female' }, { block: 'payer', payer_types: ['medicare'] }] }] }] } });
+  assert.ok(saved.ok, JSON.stringify(saved.errors));
+  await t.api.openModel(saved.model); await wait(400);
+  const again = t.api.validate(); assert.ok(again.ok, JSON.stringify(again.errors));
+  // node ids differ; compare the trees with ids (and anchor references) replaced by their position
+  const flat = m => { const at = new Map(); let i = 0; (function w(n) { at.set(n.id, ++i); (n.children || []).forEach(w); })(m.root); return JSON.parse(JSON.stringify(m.root, (k, v) => (k === 'id' || k === 'anchor' ? at.get(v) : v))); };
+  assert.deepStrictEqual(flat(again.model), flat(saved.model)); assert.strictEqual(again.model.mode, 'v4');
+  t.api.undo(); assert.strictEqual(t.api.getBlocks().length, 0, 'Undo brings back what was there before');
+  t.api.destroy();
+});
+
+test('P8b: a stored query still shows its codes when the dictionary is stale', { skip: !JSDOM }, async () => {
+  const t = setup({ dictOver: { dx: { stale: true, staleReason: 'the cohort changed after the build' } } }); await t.api.load();
+  await t.api.openModel({ version: 1, mode: 'v2', enrich: [], root: { id: 'r', op: 'and', children: [{ id: 'a', block: 'condition', codes: [{ sys: 'snomed', code: '44054006', display: 'Type 2 diabetes mellitus' }] }] } });
+  assert.match(t.doc.querySelector('[data-pb=kept-codes]').textContent, /Type 2 diabetes mellitus \(44054006\)/);
+  assert.ok(t.doc.querySelector('[data-pb=build-first]'));
   t.api.destroy();
 });

@@ -654,6 +654,7 @@ const RULES = [
   ['DELETE', /^\/api\/batches\/([^/]+)$/, 'batch.delete', 'data'],
   ['DELETE', /^\/api\/batch-groups\/([^/]+)$/, 'batch.group_delete', 'data'],
   ['POST',   /^\/api\/cohorts$/, 'cohort.create', 'cohort', { capture: 'cohort' }],
+  ['POST',   /^\/api\/pbuilder\/cohort$/, 'cohort.create', 'cohort'],                             // Pattern Builder: Create cohort (P8b)
   ['PUT',    /^\/api\/cohorts\/([^/]+)$/, 'cohort.update', 'cohort', { capture: 'cohort' }],
   ['DELETE', /^\/api\/cohorts\/([^/]+)$/, 'cohort.delete', 'cohort'],
   ['POST',   /^\/api\/cohorts\/([^/]+)\/activate$/, 'cohort.activate', 'cohort'],

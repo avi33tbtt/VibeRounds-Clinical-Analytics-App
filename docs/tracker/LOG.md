@@ -1,3 +1,5 @@
+- 2026-12-13 P8b DONE. Create cohort from a run (narrow or whole population, ⓘ explains), count checked before save, source_query + Open in Pattern Builder. PGlite, jsdom; Chromium on Postgres 16 (150 synthetic: 16 = 16).
+
 # Patterns tracker: progress log (newest first)
 
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).

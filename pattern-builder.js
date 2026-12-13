@@ -75,9 +75,10 @@ function modeArgs(modeIn, enrichIn) {
 }
 
 // The scope for a pattern run: the same enriched CTEs the Analytics runs use. P8 calls this for every run.
-function resolveForMode(engine, { mode, enrich, cohortId } = {}) {
+function resolveForMode(engine, { mode, enrich, cohortId, population } = {}) {
   const a = modeArgs(mode, enrich), opts = {};
   if (cohortId) opts.cohortId = cohortId;
+  if (population) Object.assign(opts, { useCohort: false }, buildArgs(population).build);   // P8b: the whole population, no cohort
   if (a.enriched) opts.enrich = a.enrich;
   return engine.resolveScope(opts);
 }
@@ -134,7 +135,7 @@ async function compileModel({ pool, engine, expand }, body, opts) {
   const target = (opts && opts.target) || 'views';
   const Q = require('./pattern-query'), checked = Q.validate(body);
   if (!checked.ok) throw Object.assign(httpBad(checked.errors.map(e => e.message).join(' ')), { errors: checked.errors });
-  const model = checked.model, scope = await resolveForMode(engine, { mode: model.mode, enrich: model.enrich, cohortId: model.cohortId });
+  const model = checked.model, scope = await resolveForMode(engine, { mode: model.mode, enrich: model.enrich, cohortId: model.cohortId, population: opts && opts.population });
   const leaves = leavesOf(model.root), codes = {}, warnings = [];
   const build = buildArgs(scope.population).build || {};
   const blocks = require('./pattern-blocks').describeCatalog(await countFacts(pool, scope.with)).groups.flatMap(g => g.blocks);
@@ -224,7 +225,95 @@ SELECT (SELECT count(*)::int FROM res) AS total, (SELECT count(*)::int FROM p) A
   };
 }
 
+// ---- P8b: create a cohort from the query ---------------------------------------------------------------------------
+// The SQL is always compiled here from the model (nothing from the browser). scope 'narrow' = the selected cohort's criteria AND the pattern;
+// 'whole' = the pattern on the whole population. Before anything is saved, the patients the criteria select on the tables (how the Analytics tab reads a
+// cohort) are compared with a fresh run of the same query; a difference refuses the save.
+const COHORT_SCOPES = ['narrow', 'whole'];
+const TABLE_REF = /\bfhir_(patient|encounter|observation|diagnosis|procedure|medication|allergy|immunization|coverage|eob)\b(?!_)/g;
+async function readOnly(deps, fn) {
+  const client = await (deps.readPool || deps.pool).connect();
+  try {
+    await client.query('BEGIN READ ONLY');
+    await client.query(`SET LOCAL statement_timeout = ${RUN.timeoutMs}`);
+    return await fn(client);
+  } catch (e) {
+    if (e && e.code === '57014') throw httpBad('The query took too long and was stopped. Narrow it (fewer or more specific blocks) and try again.');
+    throw e;
+  } finally { await client.query('ROLLBACK').catch(() => {}); client.release(); }
+}
+
+async function cohortFromModel(deps, body) {
+  const { pool, engine, expand } = deps, sqlGuard = require('./security').sqlGuard;
+  body = body || {};
+  const scopeKind = body.scope || 'narrow';
+  if (!COHORT_SCOPES.includes(scopeKind)) throw httpBad('Choose "narrow the selected cohort" or "whole population".');
+  const conflict = msg => Object.assign(new Error(msg), { status: 409 });
+  const active = (await pool.query('SELECT id, name, criteria_sql, population_scope, updated_at FROM cohorts WHERE is_active = TRUE ORDER BY updated_at DESC, id DESC LIMIT 1')).rows[0] || null;
+  const asked = body.model && body.model.cohortId;
+  if (asked !== undefined && asked !== null && asked !== '' && (!active || String(active.id) !== String(asked))) throw conflict('The active cohort changed since this query was run. Run the query again.');
+  if (body.cohortStamp && active && active.updated_at && new Date(body.cohortStamp).getTime() !== new Date(active.updated_at).getTime()) throw conflict('The active cohort was edited since this query was run. Run the query again.');
+  const selected = await resolveForMode(engine, { mode: 'v2', cohortId: active && active.id });
+  const population = selected.population;
+  if (!population) throw httpBad('A cohort belongs to one population (a batch or a group of batches). Select an active cohort that is bound to a population on the Analytics tab first.');
+  const whole = scopeKind === 'whole', deps_ = { pool, engine, expand };
+  const where = whole ? { population } : {};
+  const model = whole && body.model ? Object.assign({}, body.model, { cohortId: undefined }) : body.model;
+  if (model && model.cohortId === undefined) delete model.cohortId;
+  const run = await compileModel(deps_, model, where);
+  const crit = await compileModel(deps_, model, Object.assign({ target: 'criteria' }, where));
+  const base = whole ? '' : sqlGuard.assertCriteria((active && active.criteria_sql) || '');
+  const prepared = sqlGuard.prepareCriteria(base ? `(${base}) AND (${crit.criteria})` : crit.criteria);
+  if (!prepared.ok) throw httpBad('These cohort criteria cannot be saved: ' + prepared.error + (/too long/.test(prepared.error) ? ' Choose "whole population", or use fewer codes.' : ''));
+  const suffixes = run.scope.suffixes;
+  const onTables = 'SELECT DISTINCT patient_id FROM (' + suffixes.map(s => `SELECT patient_id FROM fhir_patient${s ? '_' + s : ''} WHERE (${prepared.sql.replace(TABLE_REF, (m, t) => `fhir_${t}${s ? '_' + s : ''}`)})`).join(' UNION ALL ') + ') u';
+  const [want, got] = await readOnly(deps, async client => [
+    (await client.query(run.full, run.params)).rows.map(r => r.patient_id),
+    (await client.query(onTables)).rows.map(r => r.patient_id)]);
+  const wanted = new Set(want);
+  if (got.length !== wanted.size || got.some(id => !wanted.has(id))) throw conflict(`The saved criteria would not select the same patients as the run (${got.length} instead of ${wanted.size}), so no cohort was created. This can happen when one patient's records are spread over several batches.`);
+  return { model: run.model, criteria: prepared.sql, explain: run.out.explain, warnings: run.out.warnings, population, count: got.length, scope: scopeKind, base: whole || !active ? null : active.name };
+}
+
+// Preview (nothing saved): how many patients the cohort would have, and the default description.
+async function previewCohort(deps, body) {
+  const c = await cohortFromModel(deps, body);
+  const floor = deps.minCell || require('./pathways').MIN_CELL_FLOOR, hide = c.count > 0 && c.count < floor;
+  const description = (c.base ? `Within cohort "${c.base}": ` : '') + c.explain;
+  return { count: hide ? null : c.count, hidden: hide ? `Fewer than ${floor} patients match, so the count is not shown.` : null, description, warnings: c.warnings, scope: c.scope, base: c.base, mode: c.model.mode };
+}
+
+// Save: recompiled and checked again, then the same code path as POST /api/cohorts. `expected` is the count the preview showed.
+async function saveCohort(deps, body) {
+  body = body || {};
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (!name) throw httpBad('Cohort name is required.');
+  if (name.length > 200) throw httpBad('The cohort name is too long (limit 200 characters).');
+  if (!deps.createCohort) throw new Error('Cohort creation is not available.');
+  const c = await cohortFromModel(deps, body);
+  if (Number.isInteger(body.expected) && body.expected !== c.count) throw Object.assign(new Error('The number of matching patients changed since the preview. Check the preview again.'), { status: 409 });
+  const source = Object.assign({}, c.model); delete source.cohortId;
+  const description = typeof body.description === 'string' ? body.description.trim().slice(0, 4000) : '';
+  const out = await deps.createCohort({ name, description, criteria_sql: c.criteria, population_scope: c.population }, source);
+  if (out.status !== 200) throw Object.assign(new Error(out.body.error), { status: out.status });
+  return { cohort: out.body.cohort };
+}
+
 function register(app, pool, engine, { fail, readPool }) {
+  // POST /api/pbuilder/cohort/preview { model, scope, cohortStamp? } and POST /api/pbuilder/cohort { model, scope, name, description, expected? } (P8b)
+  const cohortRoute = (path, fn, what) => { if (app.post) app.post(path, async (req, res) => {
+    try {
+      const out = await fn({ pool, readPool, engine, expand: app.locals && app.locals.vrExpand, createCohort: app.locals && app.locals.vrCreateCohort }, req.body || {});
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, ...out });
+    } catch (err) {
+      if (err && (err.status === 400 || err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message, errors: err.errors });
+      fail(res, what, err);
+    }
+  }); };
+  cohortRoute('/api/pbuilder/cohort/preview', previewCohort, 'Pattern Builder cohort preview');
+  cohortRoute('/api/pbuilder/cohort', saveCohort, 'Pattern Builder create cohort');
+
   // POST /api/pbuilder/run { model, page?, pageSize?, cohortStamp? } -> runModel (P8)
   if (app.post) app.post('/api/pbuilder/run', async (req, res) => {
     try {
@@ -359,6 +448,8 @@ module.exports.enrichHint = enrichHint;
 module.exports.countFacts = countFacts;
 module.exports.compileModel = compileModel;
 module.exports.runModel = runModel;
+module.exports.previewCohort = previewCohort;
+module.exports.saveCohort = saveCohort;
 
 module.exports.selftest = async () => {
   const assert = require('assert');
