@@ -26,6 +26,10 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 - Older defaults still in force: real terminology files wanted (P2d); LOINC grouping and cross-walk wanted (P5d, P5e); same online test servers as the query builder with the on/off switch (default off) plus server master switch; English box uses the tab's mode.
 - P0b choices (owner did not answer, safe defaults): keep `vibe-rounds-project-patterns-approach.html` as design history; keep the `reviewer` role and `patterns:review` permission; write `drop-pattern-tables.sql` but never run it; old tables are NOT dropped.
 
+## PENDING (blocked): P5d, P5e
+
+- P5d waits for the owner to supply a real `Loinc.csv` (licensed) and for a named clinician to review the grouping labels; grouped results keep a "not an official LOINC hierarchy, not reviewed" warning until then. P5e must verify each idea on the real test servers first, obey the online on/off switch (default off), and only suggest codes (never add them). WHO ICD-10 vs NLM ICD-10-CM mismatch applies. Full list: `docs/tracker/PHASE2-BLOCKS.md`.
+
 ## TASKS
 
 Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.md`.
