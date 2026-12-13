@@ -92,7 +92,7 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Do: "Run in V2 and V3" or "V4 and V5" buttons that show the two counts side by side and the difference ("enrichment added N patients"), like the compare buttons on the Analytics tab.
   - Test: planted enrichment rows.
 
-- [ ] **P13. Security, audit, limits**
+- [x] **P13. Security, audit, limits**
   - Do: audit actions `pbuilder.compile`, `pbuilder.run`, `pbuilder.ask` in `security.js` (details: counts and ids only, never the question text or patient rows); permissions as `app:access`; body size limits in `http-limits.js` for `/api/pbuilder/ask`; confirm the read-only lock still applies. Add selftest rows to `security.js`.
   - Test: `node security.js --selftest`.
 

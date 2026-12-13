@@ -1,7 +1,7 @@
 'use strict';
 // db-readonly.sql sets default privileges, so every table the app makes later is readable by vibe_readonly. These hold secrets or one
 // person's saved work and are read only with the owner connection, so they are closed again right after the app creates them.
-const SENSITIVE_TABLES = ['users', 'sessions', 'audit_log', 'app_settings', 'saved_sessions', 'pattern_runs'];
+const SENSITIVE_TABLES = ['users', 'sessions', 'audit_log', 'app_settings', 'saved_sessions', 'pattern_runs', 'pattern_queries'];
 // Safe to run any number of times, and does nothing when the role or a table does not exist.
 const LOCK_READONLY_SQL = `
 DO $$

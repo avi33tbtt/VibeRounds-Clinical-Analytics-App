@@ -177,6 +177,21 @@ module.exports = async PGlite => {
   await bad({ pair: 'v2v3', model: Object.assign({}, mb([DM]).model, { enrich: 'dx' }) }); await bad({ pair: 'v2v3', model: Object.assign({}, mb([DM]).model, { enrich: ['zz'] }) });
   await bad({ pair: 'v2v3', model: mb([{ block: 'lab', codes: [] }]).model });
   await assert.rejects(() => PB.compareModes(deps2, { pair: 'v2v3', model: mb([DM]).model, cohortStamp: '2001-01-01T00:00:00Z' }), e => e.status === 409 && /edited/.test(e.message));
+  // ---- P13: what the routes hand to the audit log: counts and ids only, never the question, SQL, codes or patient ids ----
+  {
+    const R = {}, app = { get() {}, post: (pp, h) => { R[pp] = h; }, delete() {} };
+    PB.__register(app, deps2.pool, deps2.engine, { fail: (res, w, e) => res.status(500).json({ success: false, error: e.message }), readPool: pool });
+    const hit = async (route, body) => { const req = { body }, out = {}; await R[route](req, { set() {}, status(c) { out.status = c; return this; }, json(b) { out.body = b; return this; } }); return { req, out }; };
+    const dmModel = mb([DM], 'v2').model;
+    let h = await hit('/api/pbuilder/run', { model: dmModel, page: 0 });
+    assert.ok(h.out.body.success && h.req.auditDetails, JSON.stringify(h.out.body)); const ad = h.req.auditDetails;
+    assert.deepStrictEqual([ad.mode, ad.blocks, ad.page, ad.ids_returned, typeof ad.cohort_size], ['v2', 1, 0, 0, 'number'], 'ids are counted, not listed');
+    assert.strictEqual(ad.hidden, true); assert.strictEqual(ad.total, undefined, 'a count under the minimum is not logged');
+    const flat = JSON.stringify(h.req.auditDetails); assert.ok(!flat.includes('44054006') && !/SELECT|FROM/i.test(flat) && !flat.includes('"A"') && !flat.includes('"B"'), 'no codes, SQL or patient ids: ' + flat);
+    h = await hit('/api/pbuilder/compile', { model: dmModel }); assert.ok(h.req.auditDetails.blocks === 1 && h.req.auditDetails.mode === 'v2' && !/SELECT|44054006/.test(JSON.stringify(h.req.auditDetails)), JSON.stringify(h.req.auditDetails));
+    h = await hit('/api/pbuilder/compare', { pair: 'v2v3', model: dmModel }); assert.ok(h.req.auditDetails.pair === 'v2v3' && h.req.auditDetails.hidden === true && h.req.auditDetails.difference === undefined, JSON.stringify(h.req.auditDetails));
+    h = await hit('/api/pbuilder/run', { model: { mode: 'v9' } }); assert.strictEqual(h.out.status, 400); assert.strictEqual(h.req.auditDetails, undefined, 'a refused request records no details');
+  }
   // ---- P8b: create a cohort from the query (same store as POST /api/cohorts), then read it back the way the Analytics tab does ----
   await db.exec(`ALTER TABLE cohorts ADD COLUMN description text, ADD COLUMN source_query jsonb`);
   const store = { withCohortLock: async fn => fn({ query: q }), listBatchSuffixes: async () => ['q'] };
@@ -212,8 +227,11 @@ module.exports = async PGlite => {
   const R9 = {}; let prompt = '';
   PB({ locals: { vrExpand: deps.expand }, get() {}, post: (p, h) => { R9[p] = h; } }, pool, engine, { fail: () => {}, getConfig: async () => ({ apiKey: 'k', model: 'm/x' }),
     askModel: async (cfg, messages) => { prompt = messages[0].content; return JSON.stringify({ root: { op: 'and', children: [{ block: 'condition', codes: [{ sys: 'snomed', code: '44054006' }] }] } }); } });
-  let c9 = 200, o9; await R9['/api/pbuilder/ask']({ body: { question: 'people with type 2 diabetes', mode: 'v4' } }, { set() {}, status(c) { c9 = c; return this; }, json(j) { o9 = j; return this; } });
-  assert.strictEqual(c9, 200, JSON.stringify(o9)); assert.ok(prompt.includes('dx | snomed | 44054006 |')); assert.match(o9.explain, /44054006/);
+  let c9 = 200, o9; const req9 = { body: { question: 'people with type 2 diabetes', mode: 'v4' } }; await R9['/api/pbuilder/ask'](req9, { set() {}, status(c) { c9 = c; return this; }, json(j) { o9 = j; return this; } });
+  assert.strictEqual(c9, 200, JSON.stringify(o9));
+  // P13: the audit gets the length of the question and counts, never the words
+  assert.ok(req9.auditDetails && req9.auditDetails.question_chars === 'people with type 2 diabetes'.length && req9.auditDetails.mode === 'v4' && req9.auditDetails.blocks >= 1, JSON.stringify(req9.auditDetails));
+  assert.ok(!/diabetes|44054006/i.test(JSON.stringify(req9.auditDetails)), 'no question words or codes in the audit details'); assert.ok(prompt.includes('dx | snomed | 44054006 |')); assert.match(o9.explain, /44054006/);
   assert.ok((await PB.runModel(deps2, { model: o9.model })).total >= 1, 'the built query runs');
   console.log('pattern-compile-check.js: all checks passed');
 };

@@ -1,5 +1,13 @@
 # Changes
 
+## 2026-12-13: security, audit and limits for the Pattern Builder (P13)
+
+- **Audit:** Ask, Compile, Run and Compare are recorded as `pbuilder.ask` (category external; it used to be `ai.request`), `pbuilder.compile`, `pbuilder.run` and `pbuilder.compare`, with counts only: mode, number of blocks, cohort id, totals, how many ids were returned. Never the question text, SQL, code lists, block settings or patient ids. A count under the minimum cell size is not logged (only "hidden"). A refused request records no details. A run without sign-in is recorded as denied.
+- **Permissions:** all Pattern Builder routes, including saved queries, need only `app:access` (the reviewer role keeps it); added to the self-test.
+- **Limits:** `POST /api/pbuilder/ask` takes at most 16 KB (`PBUILDER_ASK_MAX_BYTES`); the other Pattern Builder routes at most 1 MB (`PBUILDER_MAX_BYTES`, enough for a 256 KB query file); everything else keeps the old limits.
+- **Read-only lock:** runs, compiles and compares still read through `readPool` in a READ ONLY transaction. Found and fixed: the new `pattern_queries` table (saved queries, P11) would have been readable by the read-only database role, which runs cohort SQL. It is now in the start-up lock list and `db-readonly.sql`, locked again right after it is made on first use, and its name is refused in cohort SQL. If your database already has the table, run `REVOKE ALL ON public.pattern_queries FROM vibe_readonly;` once, or restart the app after its first use.
+- Check: `node security.js --selftest`, `node --test http-limits.test.js`, `npm run check:pbuilder`. Not tested on a real Postgres with the real `vibe_readonly` role (PGlite stands in for the role).
+
 ## 2026-12-13: compare modes (P12)
 
 - Next to Run, a **Compare V2 and V3** button (or **Compare V4 and V5**, matching the chosen method) runs the same blocks twice, without and with enrichment, and shows both counts side by side with the difference, for example "Enrichment added 1 patient." V1 has no compare.

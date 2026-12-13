@@ -35,7 +35,8 @@ const DDL = [
 const ready = new WeakMap();
 function ensureTable(pool) {
   if (!ready.has(pool)) {
-    const p = (async () => { for (const sql of DDL) await pool.query(sql); })();
+    // the read-only role gets SELECT on every new table by default; saved queries are one person's work, so close them again at once (as server.js does at start-up)
+    const p = (async () => { for (const sql of DDL) await pool.query(sql); await pool.query(require('./readonly-lock').LOCK_READONLY_SQL); })();
     ready.set(pool, p); p.catch(() => ready.delete(pool));   // a failure is tried again next time
   }
   return ready.get(pool);

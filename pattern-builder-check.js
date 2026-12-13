@@ -199,6 +199,9 @@ const assert = require('assert');
     const poolq = { query: async (sql, p) => dbq.query(sql, p) };   // one statement per call, as the module sends them
     await dbq.exec(`CREATE TABLE cohorts (id serial PRIMARY KEY, name text, updated_at timestamptz DEFAULT now());
       INSERT INTO cohorts (name, updated_at) VALUES ('HF', '2026-12-10T00:00:00Z'), ('COPD', '2026-12-10T00:00:00Z');`);
+    // P13: the read-only role gets SELECT on new tables by default; saved queries are closed to it the moment the table is made
+    await dbq.exec(`CREATE ROLE vibe_readonly; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO vibe_readonly; GRANT USAGE ON SCHEMA public TO vibe_readonly; GRANT SELECT ON cohorts TO vibe_readonly;`);
+    const canRead = async t => (await dbq.query(`SELECT has_table_privilege('vibe_readonly', $1, 'SELECT') AS ok`, ['public.' + t])).rows[0].ok;
     let active = { id: 1, name: 'HF' };
     const eng = { resolveScope: async () => ({ cohort: active, population: 'all', patients: 3 }) };
     const routes = {}, app = { get: (p, h) => { routes['GET ' + p] = h; }, post: (p, h) => { routes['POST ' + p] = h; }, delete: (p, h) => { routes['DELETE ' + p] = h; } };
@@ -210,6 +213,8 @@ const assert = require('assert');
     const qm = { version: 1, mode: 'v2', enrich: [], output: 'patients', root: { id: 'root', op: 'and', children: [{ id: 'n1', block: 'demographic', sex: 'female' }] } };
     // nothing saved yet: the table does not exist, and listing makes it (not an error)
     let r = await call('GET /api/pbuilder/queries', { user: A }); assert.ok(r.body.success && r.body.queries.length === 0, 'empty list, table made on first use');
+    assert.strictEqual(await canRead('cohorts'), true, 'the role reads ordinary tables'); assert.strictEqual(await canRead('pattern_queries'), false, 'but not saved queries');
+    assert.ok(require('./readonly-lock').SENSITIVE_TABLES.includes('pattern_queries') && /'pattern_queries'\] LOOP/.test(require('fs').readFileSync(require('path').join(__dirname, 'db-readonly.sql'), 'utf8')), 'the start-up lock and db-readonly.sql list it');
     // save: needs a name and a valid model; a bad model is a 400 with the reason, nothing stored
     r = await call('POST /api/pbuilder/queries', { user: A, body: { name: '  ', model: qm } }); assert.strictEqual(r.status, 400); assert.match(r.body.error, /name/);
     r = await call('POST /api/pbuilder/queries', { user: A, body: { name: 'Bad', model: { mode: 'v9', root: null } } }); assert.strictEqual(r.status, 400); assert.ok(r.body.errors.length);

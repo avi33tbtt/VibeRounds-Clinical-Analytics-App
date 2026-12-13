@@ -225,6 +225,15 @@ SELECT (SELECT count(*)::int FROM res) AS total, (SELECT count(*)::int FROM p) A
   };
 }
 
+// P13: what the audit log keeps about a Pattern Builder request: counts, modes and cohort ids only (req.auditDetails, set on success). Never the
+// question, SQL text, code lists, block settings or patient ids. A count under the minimum cell size is not logged either (only that it was hidden).
+const audit = (req, d) => { if (req) req.auditDetails = d; };
+const blocksIn = model => { try { return leavesOf(model.root).length; } catch (e) { return undefined; } };
+const cohortIdOf = r => (r && r.cohort && r.cohort.id !== undefined ? Number(r.cohort.id) : undefined);
+function auditRun(req, body, r) {
+  audit(req, { mode: r.mode, enrich: r.enrich, cohort_id: cohortIdOf(r), blocks: blocksIn(body && body.model), page: r.page, ids_returned: (r.ids || []).length, cohort_size: r.cohortSize, hidden: !!r.hidden, total: r.total === null ? undefined : r.total, warnings: (r.warnings || []).length, elapsed_ms: r.elapsedMs });
+}
+
 // ---- P12: compare modes -----------------------------------------------------------------------------------------------
 // The same blocks run twice: V2 and V3 (no dates) or V4 and V5 (with dates). The first run has no enrichment, the second uses the approved
 // enrichment codes of the ticked domains (none ticked: all six, and the answer says so). Counts only; small cells are hidden as in a run,
@@ -334,6 +343,7 @@ function register(app, pool, engine, { fail, readPool, askModel, getConfig, fetc
       const out = await require('./pattern-ask').askPatterns({ pool, engine, askModel: askModel || evidence().askModel, getConfig: getConfig || evidence().getConfig, fetchImpl,
         cleanQuestion: require('./analytics').sections.customAnalytic.cleanQuestion, modeArgs, countFacts,
         compile: async model => (await compileModel({ pool, engine, expand: app.locals && app.locals.vrExpand }, model)).out }, req.body || {});
+      { const q = (req.body || {}).question; audit(req, { mode: out.model && out.model.mode, question_chars: typeof q === 'string' ? q.length : undefined, blocks: blocksIn(out.model), unmatched: (out.unmatched || []).length, ai_model: out.aiModel }); }
       res.json({ success: true, ...out });
     } catch (err) {
       if (err && err.status) return res.status(err.status).json({ success: false, error: err.message });
@@ -360,6 +370,7 @@ function register(app, pool, engine, { fail, readPool, askModel, getConfig, fetc
   if (app.post) app.post('/api/pbuilder/run', async (req, res) => {
     try {
       const out = await runModel({ pool, readPool, engine, expand: app.locals && app.locals.vrExpand }, req.body || {});
+      auditRun(req, req.body, out);
       res.set('Cache-Control', 'no-store');
       res.json({ success: true, ...out });
     } catch (err) {
@@ -372,6 +383,7 @@ function register(app, pool, engine, { fail, readPool, askModel, getConfig, fetc
   if (app.post) app.post('/api/pbuilder/compare', async (req, res) => {
     try {
       const out = await compareModes({ pool, readPool, engine, expand: app.locals && app.locals.vrExpand }, req.body || {});
+      audit(req, { pair: out.pair, cohort_id: cohortIdOf(out), blocks: blocksIn((req.body || {}).model), cohort_size: out.cohortSize, hidden: out.difference === null, low_total: out.low.total === null ? undefined : out.low.total, high_total: out.high.total === null ? undefined : out.high.total, difference: out.difference === null ? undefined : out.difference });
       res.set('Cache-Control', 'no-store');
       res.json({ success: true, ...out });
     } catch (err) {
@@ -384,6 +396,7 @@ function register(app, pool, engine, { fail, readPool, askModel, getConfig, fetc
   if (app.post) app.post('/api/pbuilder/compile', async (req, res) => {
     try {
       const r = await compileModel({ pool, engine, expand: app.locals && app.locals.vrExpand }, (req.body || {}).model);
+      audit(req, { mode: r.out.mode, cohort_id: cohortIdOf(r.out), blocks: blocksIn((req.body || {}).model), warnings: (r.out.warnings || []).length, params: (r.out.params || []).length });
       res.set('Cache-Control', 'no-store');
       res.json({ success: true, ...r.out });
     } catch (err) {
@@ -492,6 +505,7 @@ function register(app, pool, engine, { fail, readPool, askModel, getConfig, fetc
 }
 
 module.exports = register;
+module.exports.__register = register;
 module.exports.contextShape = contextShape;
 module.exports.buildArgs = buildArgs;
 module.exports.terminologyRows = terminologyRows;

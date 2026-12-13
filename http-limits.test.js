@@ -43,6 +43,23 @@ test('finding 12: defaults are 6 MB for ordinary routes (a 5 MB body passes, 7 M
   });
 });
 
+test('P13: the Pattern Builder English box has a small limit; the other builder routes a middle one; neighbours are unaffected', async () => {
+  await withApp({}, async (post) => {
+    assert.strictEqual((await post('POST', '/api/pbuilder/ask', 5)).status, 200, 'a question fits');
+    assert.strictEqual((await post('POST', '/api/pbuilder/ask', 20)).status, 413, 'ask: 16 KB');
+    for (const p of ['/api/pbuilder/run', '/api/pbuilder/compile', '/api/pbuilder/compare', '/api/pbuilder/queries', '/api/pbuilder/queries/import']) {
+      assert.strictEqual((await post('POST', p, 500)).status, 200, p + ' takes a query model or a query file');
+      assert.strictEqual((await post('POST', p, 1200)).status, 413, p + ' still has a limit (1 MB)');
+    }
+    assert.strictEqual((await post('POST', '/api/pbuilder-other/ask', 500)).status, 200, 'only the real routes are narrowed');
+    assert.strictEqual((await post('POST', '/api/cohorts', 500)).status, 200);
+  });
+  await withApp({ PBUILDER_ASK_MAX_BYTES: '2kb', PBUILDER_MAX_BYTES: '4kb' }, async (post) => {
+    assert.strictEqual((await post('POST', '/api/pbuilder/ask', 1)).status, 200); assert.strictEqual((await post('POST', '/api/pbuilder/ask', 3)).status, 413);
+    assert.strictEqual((await post('POST', '/api/pbuilder/run', 3)).status, 200); assert.strictEqual((await post('POST', '/api/pbuilder/run', 5)).status, 413);
+  });
+});
+
 // The real server.js, with no reachable database: it starts anyway ("database initialization can be retried"), which is enough to look at headers and the address.
 test('server.js: listens on this machine only and sends no CORS headers', async () => {
   const port = await new Promise(r => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });

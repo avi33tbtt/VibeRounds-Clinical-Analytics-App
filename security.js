@@ -34,7 +34,7 @@ const FORBIDDEN = [
   'comment', 'lock', 'listen', 'notify', 'unlisten', 'begin', 'commit', 'rollback', 'savepoint', 'into', 'security',
   'set_config', 'pg_sleep', 'nextval', 'setval', 'lastval', 'dblink', 'lo_import', 'lo_export', 'lo_create', 'lo_unlink',
   'pg_terminate_backend', 'pg_cancel_backend', 'pg_reload_conf', 'pg_rotate_logfile', 'pg_switch_wal',
-  'users', 'sessions', 'saved_sessions', 'audit_log', 'app_settings', 'information_schema'
+  'users', 'sessions', 'saved_sessions', 'pattern_queries', 'pattern_runs', 'audit_log', 'app_settings', 'information_schema'
 ];
 const FORBIDDEN_RE = new RegExp(`(?<![A-Za-z0-9_])(?:${FORBIDDEN.join('|')})(?![A-Za-z0-9_])`, 'i');
 const FORBIDDEN_PREFIX_RE = /(?<![A-Za-z0-9_])(?:pg_[a-z_]+|lo_[a-z_]+|current_setting)(?![A-Za-z0-9_])/i;   // pg_read_file, pg_ls_dir, pg_catalog tables, lo_* ...
@@ -490,6 +490,8 @@ module.exports.selftest = () => {
     assert.deepStrictEqual(parseCookies('a=1; vr_session=abc%3D; b=2'), { a: '1', vr_session: 'abc=', b: '2' });
     assert.ok(can({ role: 'admin' }, 'anything') && !can({ role: 'nope' }, 'app:access') && !can(null, 'app:access'));
     assert.strictEqual(requiredPermission('GET', '/api/cohorts'), 'app:access');
+    // P13: every Pattern Builder route (run, compile, compare, ask, saved queries, import) needs only app:access, and the reviewer role keeps it
+    for (const [m, x] of [['POST', 'ask'], ['POST', 'compile'], ['POST', 'run'], ['POST', 'compare'], ['POST', 'cohort'], ['GET', 'queries'], ['POST', 'queries'], ['POST', 'queries/import'], ['GET', 'queries/3/export'], ['DELETE', 'queries/3']]) assert.strictEqual(requiredPermission(m, '/api/pbuilder/' + x), 'app:access', m + ' ' + x);
     assert.strictEqual(requiredPermission('POST', '/api/patterns/p_one/status'), 'patterns:review');
     assert.strictEqual(requiredPermission('POST', '/api/patterns/p_one/certainty'), 'patterns:review');
     assert.strictEqual(requiredPermission('PUT', '/api/patterns/p_one'), 'app:access');
@@ -654,7 +656,10 @@ const RULES = [
   ['DELETE', /^\/api\/batches\/([^/]+)$/, 'batch.delete', 'data'],
   ['DELETE', /^\/api\/batch-groups\/([^/]+)$/, 'batch.group_delete', 'data'],
   ['POST',   /^\/api\/cohorts$/, 'cohort.create', 'cohort', { capture: 'cohort' }],
-  ['POST',   /^\/api\/pbuilder\/(ask)$/, 'ai.request', 'external'],                              // Pattern Builder English box: the question text goes to an external model
+  ['POST',   /^\/api\/pbuilder\/(ask)$/, 'pbuilder.ask', 'external'],                            // Pattern Builder English box: the question text goes to an external model; the log holds counts only, never the question
+  ['POST',   /^\/api\/pbuilder\/(compile)$/, 'pbuilder.compile', 'analytics'],                  // P13: counts and ids only (req.auditDetails), never SQL text, codes or patient rows
+  ['POST',   /^\/api\/pbuilder\/(run)$/, 'pbuilder.run', 'analytics'],
+  ['POST',   /^\/api\/pbuilder\/(compare)$/, 'pbuilder.compare', 'analytics'],
   ['POST',   /^\/api\/pbuilder\/cohort$/, 'cohort.create', 'cohort'],                             // Pattern Builder: Create cohort (P8b)
   ['PUT',    /^\/api\/cohorts\/([^/]+)$/, 'cohort.update', 'cohort', { capture: 'cohort' }],
   ['DELETE', /^\/api\/cohorts\/([^/]+)$/, 'cohort.delete', 'cohort'],
@@ -989,6 +994,12 @@ module.exports.selftest = () => {
     assert.strictEqual(classify('PUT', '/api/enrichment/dx/chest%20pain').target, 'dx');
     assert.strictEqual(classify('POST', '/api/enrichment/bulk-approve').action, 'enrichment.bulk_approve');
     assert.strictEqual(classify('POST', '/api/enrichment/propose').action, 'ai.request');
+    // P13: Pattern Builder routes are audited by name, any signed-in person may use them, and no body text is captured by the rule
+    for (const [path, action, cat] of [['ask', 'pbuilder.ask', 'external'], ['compile', 'pbuilder.compile', 'analytics'], ['run', 'pbuilder.run', 'analytics'], ['compare', 'pbuilder.compare', 'analytics']]) {
+      const c = classify('POST', '/api/pbuilder/' + path); assert.strictEqual(c.action, action, path); assert.strictEqual(c.category, cat, path); assert.strictEqual(c.opts.capture, undefined, path + ' captures nothing from the body');
+    }
+    assert.strictEqual(classify('POST', '/api/pbuilder/cohort').action, 'cohort.create');
+
     assert.ok(classify('POST', '/api/enrichment/candidates').ignore);
     assert.strictEqual(classify('GET', '/api/hello'), null);
     assert.deepStrictEqual(['POST /api/patterns/p_one/status', 'POST /api/patterns/p_one/certainty']
@@ -1035,6 +1046,10 @@ module.exports.selftest = () => {
     app.get('/api/explorer/patient', (req, res) => res.json({ success: true }));
     app.get('/api/ping', (req, res) => res.json({ success: true }));
     app.post('/api/brand-new-write', (req, res) => res.json({ success: true }));
+    // P13: what the Pattern Builder routes put in req.auditDetails is counts only; the question and the model travel in the body and must never reach the log
+    app.post('/api/pbuilder/ask', (req, res) => { req.auditDetails = { mode: 'v2', question_chars: String(req.body.question).length, blocks: 2, unmatched: 1, ai_model: 'm/x' }; res.json({ success: true }); });
+    app.post('/api/pbuilder/run', (req, res) => { req.auditDetails = { mode: 'v4', cohort_id: 7, blocks: 3, ids_returned: 25, total: 31, hidden: false }; res.json({ success: true }); });
+    app.post('/api/pbuilder/compile', (req, res) => { req.auditDetails = { mode: 'v2', blocks: 1, warnings: 0 }; res.json({ success: true }); });
     app.post('/api/patterns/p_one/status', (req, res) => { req.auditDetails = { from_status: 'draft', to_status: 'reviewed', note: 'checked against the guideline', nested: { x: 1 } }; res.json({ success: true }); });
     app.post('/api/patterns/p_two/status', (req, res) => { req.auditDetails = { to_status: 'active' }; res.status(409).json({ success: false }); });
     await audit.ready(); await auth.ready();
@@ -1057,6 +1072,10 @@ module.exports.selftest = () => {
       await call('DELETE', '/api/cohorts/7', { cookie });
       await call('GET', '/api/explorer/patient?id=p-123&batchId=b1', { cookie });
       await call('GET', '/api/ping', { cookie });
+      await call('POST', '/api/pbuilder/ask', { cookie, body: { question: 'patients named JANE-DOE-QUESTION with HIV', mode: 'v2', enrich: [] } });
+      await call('POST', '/api/pbuilder/run', { cookie, body: { model: { mode: 'v4', root: { children: [{ block: 'condition', codes: [{ code: 'SECRET-CODE-123' }] }] } }, page: 0 } });
+      await call('POST', '/api/pbuilder/compile', { cookie, body: { model: { mode: 'v2' } } });
+      await call('POST', '/api/pbuilder/run', { body: { model: {} } });                                                // anonymous
       await call('POST', '/api/brand-new-write', { cookie, body: {} });
       await call('POST', '/api/patterns/p_one/status', { cookie, body: {} });
       await call('POST', '/api/patterns/p_two/status', { cookie, body: {} });
@@ -1071,6 +1090,11 @@ module.exports.selftest = () => {
       assert.strictEqual(imp.actor_email, 'admin@example.org'); assert.strictEqual(imp.details.entries, 2); assert.strictEqual(imp.details.batchId, 'b1'); assert.strictEqual(imp.actor_role, 'admin');
       assert.ok(!JSON.stringify(rows).includes('SECRET-IN-BODY') && !JSON.stringify(rows).includes('Jane Doe') && !JSON.stringify(rows).includes('wrong wrong') && !JSON.stringify(rows).includes('long password'), 'no secrets or payloads stored');
       assert.strictEqual(find('cohort.delete')[0].details.target, '7');
+      const pa = find('pbuilder.ask')[0]; assert.ok(pa && pa.category === 'external' && pa.outcome === 'success' && pa.details.question_chars === 'patients named JANE-DOE-QUESTION with HIV'.length && pa.details.mode === 'v2' && pa.details.blocks === 2 && pa.details.unmatched === 1, JSON.stringify(pa));
+      assert.ok(!JSON.stringify(rows).includes('JANE-DOE-QUESTION') && !JSON.stringify(rows).includes('SECRET-CODE-123'), 'neither the question nor code lists are stored');
+      const pr = find('pbuilder.run', x => x.outcome === 'success')[0]; assert.ok(pr && pr.details.total === 31 && pr.details.ids_returned === 25 && pr.details.cohort_id === 7, JSON.stringify(pr));
+      assert.strictEqual(find('pbuilder.compile')[0].details.blocks, 1);
+      assert.ok(find('pbuilder.run', x => x.outcome === 'denied').length === 1, 'a run without sign-in is recorded as denied');
       assert.strictEqual(find('phi.view')[0].details.query.id, 'p-123');
       assert.strictEqual(find('api.write')[0].path, '/api/brand-new-write', 'unknown write routes are still caught');
       assert.ok(!rows.some(x => x.path === '/api/ping'), 'plain reads are not recorded at the standard level');
