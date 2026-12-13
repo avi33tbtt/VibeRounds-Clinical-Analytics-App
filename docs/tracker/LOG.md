@@ -3,6 +3,8 @@
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read that first; open this file only when the task needs it).
 
 
+- 2026-12-13 P7b-b2 DONE. Long ICD-10 lists shrink to LIKE per category when the data has no other code there; abnormal lab and high cost are tested refusals (they need whole-cohort figures). P7b finished; next P8.
+
 - 2026-12-13 P7b-b1 DONE. Criteria for V3/V5: approved code_enrichment as plain SQL in EXISTS; parity with the run on planted data (record D). Left: abnormal lab, long code lists (P7b-b2).
 
 - 2026-12-13 P7b-a DONE. compileCriteria (V1/V2/V4): one WHERE expression on fhir_* tables, literal code lists, asOf literal; same patients as the run for every block on planted data; guard accepts. Refused: abnormal lab, high cost, V3/V5, long lists (P7b-b).

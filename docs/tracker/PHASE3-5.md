@@ -35,7 +35,9 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
 
 - [x] **P7b-b1. Criteria for V3 / V5** (DONE 2026-12-13). Decision: YES, approved `code_enrichment` text keys are plain SQL inside EXISTS (`normSql` of the record name = `text_key`, `ENRICH_OK` rule, source code wins). Tested: V3 and V5 cases in `pattern-compile-check.js` return the same patients as the run (planted record D). The cohort stays live, so it changes when decisions are approved later; if `code_enrichment` does not exist the criteria are written without it.
 
-- [ ] **P7b-b2. Criteria target, remaining parts**
+- [x] **P7b-b2. Criteria target, remaining parts** (DONE 2026-12-13)
+  - **Result.** Abnormal lab and high-cost stay refused on purpose, with a message naming the block: both depend on figures worked out from the whole cohort (most common range, flags, percentiles, ranking), so they cannot be a test on one patient. Long lists: when the criteria exceed 20000 characters, `compileModel` rewrites ICD-10 codes as `code LIKE 'E11%'` per 3-character category, only for categories where every code of that category in the data is already in the list (checked against the scoped view); SNOMED lists are not shortened and give the "too long" message. A live cohort with `LIKE` would also match a new code of that category added later. Also fixed: the earlier too-long test passed for the wrong reason (a validator error).
+  - (original plan, kept for history)
   - Do: lab "outside the reference range" (needs the Reference ranges logic as plain SQL), shorten long code lists (ICD-10 families as `LIKE`, only when the result is identical on the data), `high_cost` only if a per-patient form is found (otherwise keep the refusal and say so in the UI).
   - Done when: the same parity check passes for these cases or each one has a logged, tested refusal.
   - Test: `node pattern-builder-check.js`.

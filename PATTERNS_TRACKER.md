@@ -12,8 +12,8 @@ Prototype. Synthetic or de-identified data only. Not for clinical use. Every cod
 
 ## SNAPSHOT
 
-- Last task delivered: P7b-b1 (see LOG; cohort criteria now also for V3/V5 as plain SQL on code_enrichment)
-- Next task: P7b-b2 (abnormal lab, long code lists) or P8 (run); P5d (needs real Loinc.csv and clinician review) and P5e can run in parallel
+- Last task delivered: P7b-b2 (see LOG; long ICD-10 lists shrink to LIKE per category; abnormal lab is a tested refusal)
+- Next task: P8 (run); P5d (needs real Loinc.csv and clinician review) and P5e can run in parallel
 - Base commit at planning: f3b7104
 - Open questions: none blocking (section "Owner decisions")
 
@@ -48,7 +48,7 @@ Legend: `[x]` done, `[ ]` open. Order and dependencies: `docs/tracker/REFERENCE.
 | [x] | P6, P7 | Query model and logic canvas; compile to SQL | PHASE3-5 |
 | [x] | P7b-a | Criteria target: V1/V2/V4, all blocks but abnormal lab and high cost | PHASE3-5 |
 | [x] | P7b-b1 | Criteria target: V3/V5 | PHASE3-5 |
-| [ ] | P7b-b2 | Criteria target: abnormal lab, long code lists | PHASE3-5 |
+| [x] | P7b-b2 | Criteria target: long code lists, abnormal lab refusal | PHASE3-5 |
 | [ ] | P8 | Run | PHASE3-5 |
 | [ ] | P8b | Create cohort from result | PHASE3-5 |
 | [ ] | P9, P10 | English to query | PHASE3-5 |

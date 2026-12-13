@@ -125,7 +125,12 @@ module.exports = async PGlite => {
   const kc = (children, mode) => PB.compileModel(deps, { mode: mode || 'v4', enrich: ['dx'], root: { op: 'and', children } }, { target: 'criteria' });
   await assert.rejects(() => kc([{ block: 'high_cost', percent: 50 }]), e => e.status === 400 && /"High-cost[^"]*" block/.test(e.message));
   await assert.rejects(() => kc([lab({ abnormal: true })]), e => e.status === 400 && /reference range/.test(e.message));
-  await assert.rejects(() => kc([cond('44054006', 'x', { code: 'x' })].concat(Array(1).fill({ block: 'condition', codes: Array.from({ length: 150 }, (_, i) => ({ sys: 'snomed', code: String(100000 + i) + 'x'.repeat(130) })) }))), e => e.status === 400 && /too long/.test(e.message));
+  await assert.rejects(() => kc([{ block: 'condition', codes: Array.from({ length: 200 }, (_, i) => ({ sys: 'snomed', code: String(100000 + i).padEnd(99, '7') })) }]), e => e.status === 400 && /too long/.test(e.message));
+  // a long ICD-10 list shrinks to one LIKE per category when the data holds no other code of that category
+  const longList = { block: 'condition', codes: Array.from({ length: 200 }, (_, i) => ({ sys: 'icd10', code: ('E11.' + i).padEnd(99, 'x') })) };
+  const shrunk = await kc([longList], 'v2'); assert.ok(shrunk.criteria.includes("LIKE 'E11%'") && shrunk.criteria.length < 3000, shrunk.criteria.slice(0, 200));
+  await db.exec(`INSERT INTO fhir_patient_q VALUES ('F', 'male', '1970-01-01', '{}'); INSERT INTO fhir_diagnosis_q VALUES ('F', 'E11.9', 'http://hl7.org/fhir/sid/icd-10', '2025-05-01', '{}')`);
+  await assert.rejects(() => kc([longList], 'v2'), e => e.status === 400 && /too long/.test(e.message), 'E11.9 is in the data but not in the list: no shrinking');
   // warnings and refusals
   const w = await compile([lab({ value: gte8 }), { block: 'claim_count' }]); assert.deepStrictEqual(w.out.warnings, []);
   await assert.rejects(() => compile([{ block: 'lab', codes: [] }]), e => e.status === 400 && /choose at least one code/.test(e.message));

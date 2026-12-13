@@ -152,8 +152,24 @@ async function compileModel({ pool, engine, expand }, body, opts) {
     if (!x.total) warnings.push(`A "${b.label}" block matches no code in your data.`);
     if (x.noHierarchy.length) warnings.push(x.noHierarchy.map(s => s.label).join(', ') + ' has no hierarchy loaded, so its codes are matched exactly.');
   }
-  if (target === 'criteria') {   // P7b: the same model as one WHERE expression for a cohort (fhir_* tables, literal code lists, no views)
-    const enrichTable = !!(scope.enrich && scope.enrich.table), c = Q.compileCriteria(model, { codes, asOf: scope.asOf, enrichTable }), r = require('./security').sqlGuard.prepareCriteria(c.criteria);
+  if (target === 'criteria') {
+    // a list that is too long: write ICD-10 codes as one LIKE per category, only for categories where every code in the data is in the list
+    const prefixes = {}, enrichTable0 = !!(scope.enrich && scope.enrich.table), tryIt = pf => { const c = Q.compileCriteria(model, { codes, asOf: scope.asOf, enrichTable: enrichTable0, prefixes: pf }); return { c, r: require('./security').sqlGuard.prepareCriteria(c.criteria) }; };
+    let t = tryIt(null);
+    if (!t.r.ok && /too long/.test(t.r.error)) {
+      for (const n of leaves) {
+        const list = codes[n.id] || n.codes; if (!list || !PLAN_DOMAINS[n.block] || model.mode === 'v1') continue;
+        const cats = [...new Set(list.filter(c => c.sys === 'icd10').map(c => Q.icdCat(c.code)).filter(Boolean))]; if (!cats.length) continue;
+        const have = new Set(list.filter(c => c.sys === 'icd10').map(c => c.code)), ok = [];
+        for (const cat of cats) {
+          const view = PLAN_DOMAINS[n.block][0], rows = (await pool.query(`${scope.with} SELECT DISTINCT code FROM ${view} WHERE code LIKE '${cat}%'`)).rows;
+          if (rows.every(r => have.has(r.code))) ok.push(cat);
+        }
+        if (ok.length) prefixes[n.id] = ok;
+      }
+      if (Object.keys(prefixes).length) t = tryIt(prefixes);
+    }
+    const c = t.c, r = t.r;   // P7b: the same model as one WHERE expression for a cohort (fhir_* tables, literal code lists, no views)
     if (!r.ok) throw httpBad('These cohort criteria cannot be saved: ' + r.error + (/too long/.test(r.error) ? ' Use fewer codes, or "exact" instead of "descendants" on the blocks with long code lists.' : ''));
     return { model, scope, criteria: r.sql, out: { criteria: r.sql, explain: c.explain, warnings: [...new Set(warnings)], mode: model.mode, asOf: scope.asOf, cohort: scope.cohort, patientsInScope: scope.patients } };
   }

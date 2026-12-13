@@ -345,6 +345,7 @@
   // AND / OR / NOT map one to one. `asOf` (YYYY-MM-DD, the scope's data date) is written in as a literal: windows are fixed when the cohort is created.
   // Refused with a message that names the block (status 400, .errors): lab "outside the reference range" (P7b-b), high-cost percent (it ranks the whole cohort,
   // so it cannot be a per-patient test), time relations that need death, first / last / mean results, or reference ranges.
+  const icdCat = c => (/^[A-Za-z][0-9]{2}/.test(String(c)) ? String(c).slice(0, 3) : null);
   function compileCriteria(model, opts) {
     opts = opts || {};
     const K = require('./knowledge').snomedQuery._test, blocksList = require('./pattern-blocks').BLOCKS;
@@ -356,6 +357,13 @@
     const cmp = (expr, c) => (c.op === 'between' ? expr + ' BETWEEN ' + nl(c.value[0]) + ' AND ' + nl(c.value[1]) : expr + ' ' + SQL_OP[c.op] + ' ' + nl(c.value));
     const win = (col, days) => (days ? ' AND ' + col + ' > ' + REF + ' - ' + nl(days) + ' AND ' + col + ' <= ' + REF : '');
     const byId = new Map(); (function index(n) { byId.set(n.id, n); if (n.children) n.children.forEach(index); })(model.root);
+    // ICD-10 codes whose 3-character category the caller has checked against the data (opts.prefixes[node id]) become one LIKE per category
+    const inList = (col, sys, codes, n) => {
+      const pre = sys === 'icd10' && opts.prefixes && opts.prefixes[n.id] ? new Set(opts.prefixes[n.id]) : null, u = [...new Set(codes)];
+      const rest = pre ? u.filter(c => !pre.has(icdCat(c))) : u, parts = pre ? [...pre].map(c => col + ' LIKE ' + lit(c + '%')) : [];
+      if (rest.length) parts.push(col + ' IN (' + rest.map(lit).join(', ') + ')');
+      return parts.length > 1 ? '(' + parts.join(' OR ') + ')' : parts[0];
+    };
     const TBL = { dx: ['fhir_diagnosis', 'onset_date'], ob: ['fhir_observation', 'effective_date'], rx: ['fhir_medication', 'prescribed_date'], pr: ['fhir_procedure', 'performed_date'], al: ['fhir_allergy', null], im: ['fhir_immunization', 'occurrence_date'] };
     const CODECOL = { dx: 'code', ob: 'code', rx: 'medication_code', pr: 'code', im: 'vaccine_code' };
 
@@ -366,19 +374,19 @@
         const j = a + '.json_content', coding = k => j + "->'" + PATHS[view] + "'->'coding'->0->>'" + k + "'";
         const code = view === 'al' ? coding('code') : a + '.' + CODECOL[view];
         const sysExpr = view === 'dx' || view === 'ob' ? a + '.code_system' : coding('system');
-        if (n.abnormal) refuse(n, 'the "outside the reference range" test needs the reference ranges and is not available in cohort criteria yet (P7b-b). Compare the value instead.');
+        if (n.abnormal) refuse(n, 'the "outside the reference range" test depends on ranges worked out from all results in the cohort (most common range, flags, percentiles), so it cannot be written as a test on one patient. Compare the value instead.');
         let match;
         if (model.mode === 'v1') {
           const names = [...new Set(list.map(c => (c.display || '').trim()).filter(Boolean))].map(s => lit('%' + s.replace(/[\\%_]/g, '\\$&') + '%'));
           match = names.length ? 'COALESCE(' + coding('display') + ', ' + j + "->'" + PATHS[view] + "'->>'text') ILIKE ANY (ARRAY[" + names.join(', ') + '])' : 'FALSE';
         } else {
           const by = new Map(); for (const c of list) { if (!by.has(c.sys)) by.set(c.sys, []); by.get(c.sys).push(c.code); }
-          match = '(' + [...by].map(([sys, codes]) => '(' + code + ' IN (' + [...new Set(codes)].map(lit).join(', ') + ') AND ' + K.sysCase(view, code, sysExpr) + ' = ' + lit(sys) + ')').join(' OR ') + ')';
+          match = '(' + [...by].map(([sys, codes]) => '(' + inList(code, sys, codes, n) + ' AND ' + K.sysCase(view, code, sysExpr) + ' = ' + lit(sys) + ')').join(' OR ') + ')';
           if (ENRICHED.includes(model.mode) && (model.enrich || []).includes(view) && opts.enrichTable !== false) {   // V3 / V5: a record with no source code takes the approved code of its normalized text (code_enrichment, plain SQL)
             const E = require('./analytics').enrich, D = E.ENRICH_DOMAINS[view], colOf = view === 'al' ? null : CODECOL[view];
             const at = x => x.replace(/\bj\b/g, j).replace(/\bsubstance\b/g, a + '.substance').replace(/\(code\)/g, '(' + (colOf ? a + '.' + colOf : code) + ')');
             const ok = E.ENRICH_OK.replace(/\b(status|assertion|code)\b/g, 'e.$1');
-            const by2 = [...by].map(([sys, codes]) => '(btrim(e.code) IN (' + [...new Set(codes)].map(lit).join(', ') + ') AND ' + K.sysCase(view, 'btrim(e.code)', 'e.system') + ' = ' + lit(sys) + ')').join(' OR ');
+            const by2 = [...by].map(([sys, codes]) => '(' + inList('btrim(e.code)', sys, codes, n) + ' AND ' + K.sysCase(view, 'btrim(e.code)', 'e.system') + ' = ' + lit(sys) + ')').join(' OR ');
             match = '(' + match + ' OR (' + at(D.src) + ' IS NULL AND EXISTS (SELECT 1 FROM code_enrichment e WHERE e.domain = ' + lit(view) + ' AND e.text_key = ' + E.normSql(at(D.name)) + ' AND ' + ok + ' AND (' + by2 + '))))';
           }
         }
@@ -597,10 +605,12 @@
     refused(q([{ block: 'high_cost', percent: 10 }]), { asOf: '2025-12-20' }, /"High-cost[^"]*" block/);
     refused(q([Object.assign({}, lab, { value: undefined, abnormal: true })]), { asOf: '2025-12-20' }, /reference range/);
     refused(q([dm]), {}, /data date/);
+    const ic = good(q([{ block: 'condition', id: 'i', codes: [{ sys: 'icd10', code: 'E11.0' }, { sys: 'icd10', code: 'E11.9' }, { sys: 'icd10', code: 'I10' }] }], 'v2')), ki = compileCriteria(ic, { asOf: '2025-12-20', prefixes: { i: ['E11'] } });
+    assert.ok(ki.criteria.includes("(x.code LIKE 'E11%' OR x.code IN ('I10')) AND") && !ki.criteria.includes("'E11.0'"), ki.criteria);
     console.log('pattern-query selftest OK');
   }
 
-  const api = { validate, compile, compileCriteria, explain, comparisons, LIMITS, OPS, OP_ALIAS, CODED, COUNTABLE, EVENTS, RELS, DATED };
+  const api = { validate, compile, compileCriteria, icdCat, explain, comparisons, LIMITS, OPS, OP_ALIAS, CODED, COUNTABLE, EVENTS, RELS, DATED };
   if (typeof module !== 'undefined' && module.exports) { module.exports = Object.assign(api, { selftest }); if (require.main === module && process.argv.includes('--selftest')) selftest(); }
   else root.VRQuery = api;
 })(typeof window !== 'undefined' ? window : globalThis);
