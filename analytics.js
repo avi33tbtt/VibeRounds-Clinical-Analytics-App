@@ -87,7 +87,7 @@ const VIEWS = [
 ];
 const INSURANCE_VIEWS = [
   'cv(patient_id, payer_type_code, payer_name, plan_name, status, period_start date, period_end date) -- insurance coverage periods (payer_type_code: medicare, medicaid, commercial, self_pay, other_public; no period_end = still covered)',
-  'cl(patient_id, encounter_id, claim_type, status, outcome, service_start, billed_amount, allowed_amount, paid_amount, patient_amount) -- claims (claim_type: institutional, professional, pharmacy, other; outcome can be denied; synthetic or imported amounts, not for billing)'
+  'cl(patient_id, encounter_id, claim_type, status, outcome, service_start, billed_amount, allowed_amount, paid_amount, patient_amount, payer_type_code) -- claims (claim_type: institutional, professional, pharmacy, other; outcome can be denied; payer_type_code as on cv; synthetic or imported amounts, not for billing)'
 ];
 const viewLines = mode => (INSURANCE_MODES.includes(mode) ? [...VIEWS, ...INSURANCE_VIEWS] : VIEWS).join('\n');
 const USES_INSURANCE = /\b(?:from|join)\s+(?:[a-z_]\w*(?:\s+(?:as\s+)?[a-z_]\w*)?\s*,\s*)*(?:cv|cl)\b(?!\s*\.)/i;
@@ -1552,6 +1552,192 @@ module.exports = function extend(k) {
         SELECT count(*)::int AS discharges, count(*) FILTER (WHERE readm)::int AS readmissions_30d,
           ${pct('count(*) FILTER (WHERE readm)', 'count(*)')} AS readmission_rate_pct FROM idx`)
     ]
+  });
+
+  // ---- Phase I (I4): Insurance & cost analytics ---------------------------------------------------
+  // Descriptive and unadjusted, on the cv (coverage) and cl (claims) views. V2 uses no dates; V4 uses dates.
+  // Groups under MIN_CELL_FLOOR patients (pathways.js, env PATHWAY_MIN_CELL) are left out of every table.
+  // Only server-defined strings go into SQL; the chosen date and condition go through q.add().
+  const INS_MIN = require('./pathways').MIN_CELL_FLOOR;
+  const INS_NOTE = ' Descriptive and unadjusted, on synthetic or imported data; not for billing, pricing or reimbursement decisions. Groups under the minimum cell size are not shown.';
+  const INS_NA = 'No coverage data / no claims data: import Coverage and ExplanationOfBenefit resources or generate synthetic data with insurance on.';
+  const insAge = `CASE WHEN p.birth_date IS NULL THEN NULL ELSE EXTRACT(YEAR FROM age((SELECT d FROM ref), p.birth_date)) END`;
+  const insBand = bandCase(insAge);
+  const insSex = `COALESCE(lower(p.gender), 'unknown')`;
+  const insActive = `COALESCE(cv.status, 'active') NOT IN ('entered-in-error', 'draft')`;   // an ended period is often stored as 'cancelled' (the generator does); its dates still describe past coverage
+  const insDate = (a, q) => `COALESCE(${q.add(validDate(a.on), 'date')}, (SELECT d FROM ref))`;
+  const insWindow = col => `${col} > (SELECT d FROM ref) - interval '12 months' AND ${col} <= (SELECT d FROM ref) + 1`;
+  const insNoData = (c, tbl, label) => `${c.with} SELECT '${label}'::text AS note WHERE NOT EXISTS (SELECT 1 FROM ${tbl})`;
+  // one row per patient and payer type: V2 = ever covered, V4 = covered on the chosen date; patients with none get 'no_coverage_record'
+  const payerRows = (c, q, a, v4) => `${c.with},
+    cp0 AS (SELECT DISTINCT cv.patient_id, cv.payer_type_code AS payer FROM cv WHERE cv.payer_type_code IS NOT NULL AND ${insActive}
+      ${v4 ? `AND cv.period_start <= ${insDate(a, q)} AND (cv.period_end IS NULL OR cv.period_end >= ${insDate(a, q)})` : ''}),
+    cp AS (SELECT patient_id, payer FROM cp0 UNION ALL SELECT patient_id, 'no_coverage_record' FROM p WHERE patient_id NOT IN (SELECT patient_id FROM cp0))`;
+  // Every insurance analytic starts with a one-row "data" section, so a cohort without coverage or claims says so instead of showing empty tables.
+  const insDef = a => {
+    const tbl = a.uses, what = tbl === 'cv' ? 'coverage' : 'claims';
+    const data = c => S('data', `Insurance data in scope (${what})`, () => `${c.with}
+      SELECT count(*)::int AS ${what === 'coverage' ? 'coverage_periods' : 'claims'}, count(DISTINCT patient_id)::int AS patients_with_${what},
+        CASE WHEN count(*) = 0 THEN '${('No ' + what + ' data in this scope. ' + INS_NA.replace(/^No coverage data \/ no claims data: /, '')).replace(/'/g, "''")}' ELSE 'ok' END AS note FROM ${tbl}`);
+    const wrap = f => f && ((x, c) => [data(c), ...f(x, c)]);
+    def({ ...a, v3: wrap(a.v3), v4: wrap(a.v4) });
+  };
+  const payerMix = (v4) => (a, c) => [
+    S('by_payer', v4 ? 'Patients by payer type (covered on the chosen date)' : 'Patients by payer type (ever covered)', q => `${payerRows(c, q, a, v4)}
+      SELECT payer, count(*)::int AS patients, ${pct('count(*)', '(SELECT count(*) FROM p)')} AS pct_of_patients
+      FROM cp GROUP BY payer HAVING count(*) >= ${INS_MIN} ORDER BY patients DESC`),
+    S('uninsured', 'Uninsured share (no coverage record, or self-pay only)', q => `${payerRows(c, q, a, v4)},
+      u AS (SELECT p.patient_id, NOT EXISTS (SELECT 1 FROM cp WHERE cp.patient_id = p.patient_id AND cp.payer NOT IN ('self_pay', 'no_coverage_record')) AS uninsured FROM p)
+      SELECT count(*)::int AS patients, count(*) FILTER (WHERE uninsured)::int AS uninsured_patients, ${pct('count(*) FILTER (WHERE uninsured)', 'count(*)')} AS uninsured_pct
+      FROM u HAVING count(*) >= ${INS_MIN}`),
+    S('by_age_sex', 'Payer type by age band and sex', q => `${payerRows(c, q, a, v4)}
+      SELECT ${insBand} AS age_band, ${insSex} AS sex, cp.payer, count(*)::int AS patients
+      FROM cp JOIN p ON p.patient_id = cp.patient_id GROUP BY 1, 2, 3 HAVING count(*) >= ${INS_MIN} ORDER BY 1, 2, patients DESC`)
+  ];
+  insDef({
+    id: 'payer_mix', uses: 'cv', category: 'Insurance & cost', title: 'Payer mix', insurance: true, only: ['v2', 'v4'],
+    description: 'V2: patients by payer type (a patient with several payer types over time counts under each), the uninsured share (no coverage record or self-pay only) and the payer mix by age band and sex. V4: the same for the coverage in force on a chosen date (default: the as-of date).' + INS_NOTE,
+    params: [{ name: 'on', label: 'Covered on date', type: 'date', modes: ['v4', 'v5'] }],
+    v3: payerMix(false), v4: payerMix(true)
+  });
+
+  // coverage_continuity (V4): periods ordered per patient; a gap is time between the latest end so far and the next start
+  insDef({
+    id: 'coverage_continuity', uses: 'cv', category: 'Insurance & cost', title: 'Coverage continuity', insurance: true, only: ['v4'],
+    description: 'V4: per patient, months insured (overlaps counted once), gaps longer than N days between coverage periods, switches between payer types, and patients whose every coverage period ended before the as-of date (lost coverage). A period with no end date counts up to the as-of date.' + INS_NOTE,
+    params: [{ name: 'gapDays', label: 'Gap longer than (days)', type: 'number', default: 30, modes: ['v4', 'v5'] }],
+    v4: (a, c) => {
+      const base = q => `${c.with},
+        per AS (SELECT patient_id, payer_type_code AS payer, period_start AS s, COALESCE(period_end, (SELECT d FROM ref)) AS e FROM cv WHERE period_start IS NOT NULL AND payer_type_code IS NOT NULL AND ${insActive.replace(/cv\./g, '')}),
+        o AS (SELECT *, max(e) OVER (PARTITION BY patient_id ORDER BY s, e ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_end,
+                lag(payer) OVER (PARTITION BY patient_id ORDER BY s, e) AS prev_payer FROM per),
+        pp AS (SELECT patient_id, GREATEST(0, sum(GREATEST(0, e - GREATEST(s, COALESCE(prev_end, s)))))::int AS days,
+                 count(*) FILTER (WHERE prev_end IS NOT NULL AND s - prev_end > ${Math.min(3650, Math.max(1, Math.floor(num(a.gapDays, 30))))})::int AS gaps,
+                 count(*) FILTER (WHERE prev_payer IS NOT NULL AND payer <> prev_payer)::int AS switches, max(e) AS last_end FROM o GROUP BY patient_id)`;
+      return [
+        S('summary', 'Coverage continuity (patients with at least one coverage period)', q => `${base(q)}
+          SELECT count(*)::int AS patients, round(avg(days) / 30.4375, 1)::float8 AS avg_months_insured,
+            count(*) FILTER (WHERE gaps > 0)::int AS with_gap, ${pct('count(*) FILTER (WHERE gaps > 0)', 'count(*)')} AS with_gap_pct,
+            count(*) FILTER (WHERE switches > 0)::int AS with_switch, ${pct('count(*) FILTER (WHERE switches > 0)', 'count(*)')} AS with_switch_pct,
+            count(*) FILTER (WHERE last_end < (SELECT d FROM ref))::int AS lost_coverage, ${pct('count(*) FILTER (WHERE last_end < (SELECT d FROM ref))', 'count(*)')} AS lost_coverage_pct
+          FROM pp HAVING count(*) >= ${INS_MIN}`),
+        S('switches', 'Switches between payer types (from -> to)', q => `${base(q)}
+          SELECT prev_payer AS from_payer, payer AS to_payer, count(DISTINCT patient_id)::int AS patients FROM o
+          WHERE prev_payer IS NOT NULL AND payer <> prev_payer GROUP BY 1, 2 HAVING count(DISTINCT patient_id) >= ${INS_MIN} ORDER BY patients DESC`)
+      ];
+    }
+  });
+
+  const costCols = `count(*)::int AS claims, count(DISTINCT patient_id)::int AS patients,
+      round(sum(billed_amount), 2)::float8 AS billed, round(sum(allowed_amount), 2)::float8 AS allowed, round(sum(paid_amount), 2)::float8 AS paid, round(sum(patient_amount), 2)::float8 AS patient_share,
+      round(sum(paid_amount) / NULLIF(count(DISTINCT patient_id), 0), 2)::float8 AS paid_per_patient, round(sum(paid_amount) / NULLIF(count(DISTINCT encounter_id), 0), 2)::float8 AS paid_per_encounter,
+      ${pct('sum(patient_amount)', 'sum(allowed_amount)')} AS patient_share_pct_of_allowed`;
+  const costSummary = v4 => (a, c) => [
+    S('by_type', 'Claims by claim type', () => `${c.with}
+      SELECT CASE WHEN GROUPING(COALESCE(claim_type, 'unknown')) = 1 THEN 'All claim types' ELSE COALESCE(claim_type, 'unknown') END AS claim_type, ${costCols} FROM cl GROUP BY ROLLUP (COALESCE(claim_type, 'unknown'))
+      HAVING count(DISTINCT patient_id) >= ${INS_MIN} ORDER BY GROUPING(COALESCE(claim_type, 'unknown')), paid DESC`),
+    ...(v4 ? [S('by_year', 'Claims by service year', () => `${c.with}
+      SELECT EXTRACT(YEAR FROM service_start)::int AS year, ${costCols} FROM cl WHERE service_start IS NOT NULL GROUP BY 1 HAVING count(DISTINCT patient_id) >= ${INS_MIN} ORDER BY 1`)] : [])
+  ];
+  insDef({
+    id: 'cost_summary', uses: 'cl', category: 'Insurance & cost', title: 'Cost summary (billed, allowed, paid)', insurance: true, only: ['v2', 'v4'],
+    description: 'V2: billed, allowed, paid and patient share, per patient and per encounter, by claim type (a ROLLUP row gives the total). V4: also by service year. Amounts are as stored, in one currency, not converted. Per encounter divides by distinct encounters that have a claim.' + INS_NOTE,
+    params: [], v3: costSummary(false), v4: costSummary(true)
+  });
+
+  // high_cost_claimants: patients ranked by paid amount (ties broken by id); tiers by rank
+  const highCost = v4 => (a, c) => {
+    const win = v4 ? `AND ${insWindow('cl.service_start')}` : '', winEn = v4 ? `AND ${insWindow('en.start_date')}` : '';
+    const base = `${c.with},
+      pp AS (SELECT p.patient_id, COALESCE(sum(cl.paid_amount), 0) AS paid FROM p LEFT JOIN cl ON cl.patient_id = p.patient_id ${win} GROUP BY p.patient_id),
+      r AS (SELECT *, row_number() OVER (ORDER BY paid DESC, patient_id) AS rn, count(*) OVER () AS n FROM pp),
+      t AS (SELECT *, CASE WHEN rn <= ceil(n * 0.01) THEN '1 Top 1%' WHEN rn <= ceil(n * 0.05) THEN '2 Top 1-5%' ELSE '3 Everyone else' END AS tier FROM r)`;
+    return [
+      S('share', 'Share of total paid by tier' + (v4 ? ' (last 12 months)' : ''), () => `${base}
+        SELECT tier, count(*)::int AS patients, round(sum(paid), 2)::float8 AS paid, ${pct('sum(paid)', '(SELECT sum(paid) FROM t)')} AS pct_of_total_paid, round(avg(paid), 2)::float8 AS avg_paid
+        FROM t GROUP BY tier HAVING count(*) >= ${INS_MIN} ORDER BY tier`),
+      S('use', 'Inpatient and ED use by tier', () => `${base}
+        SELECT t.tier, count(DISTINCT t.patient_id)::int AS patients,
+          round(count(en.patient_id) FILTER (WHERE en.cls = 'IMP')::numeric / count(DISTINCT t.patient_id), 2)::float8 AS admissions_per_patient,
+          round(count(en.patient_id) FILTER (WHERE en.cls = 'EMER')::numeric / count(DISTINCT t.patient_id), 2)::float8 AS ed_visits_per_patient
+        FROM t LEFT JOIN en ON en.patient_id = t.patient_id ${winEn} GROUP BY t.tier HAVING count(DISTINCT t.patient_id) >= ${INS_MIN} ORDER BY t.tier`),
+      S('conditions', 'Most common diagnoses among the top 5% (patients with the code)', () => `${base}
+        SELECT dx.code, max(dx.j->'code'->'coding'->0->>'display') AS display, count(DISTINCT dx.patient_id)::int AS patients,
+          ${pct('count(DISTINCT dx.patient_id)', `(SELECT count(*) FROM t WHERE tier <> '3 Everyone else')`)} AS pct_of_top_5
+        FROM dx JOIN t ON t.patient_id = dx.patient_id AND t.tier <> '3 Everyone else' WHERE dx.code IS NOT NULL
+        GROUP BY dx.code HAVING count(DISTINCT dx.patient_id) >= ${INS_MIN} ORDER BY patients DESC LIMIT 10`)
+    ];
+  };
+  insDef({
+    id: 'high_cost_claimants', uses: 'cl', category: 'Insurance & cost', title: 'High-cost claimants', insurance: true, only: ['v2', 'v4'],
+    description: 'V2: patients ranked by total paid amount over all claims; the share of all paid held by the top 1% and the next 4%, their admissions and ED visits, and the diagnoses most common among the top 5%. V4: the same using only the last 12 months before the as-of date. Patients with no claims count with paid 0.' + INS_NOTE,
+    params: [], v3: highCost(false), v4: highCost(true)
+  });
+
+  // utilization_by_payer: V2 = the patient's payer type over time (one type, 'multiple_payer_types' or none); V4 = payer in force on the as-of date, encounters of the last 12 months
+  const utilByPayer = v4 => (a, c) => [S('by_payer', v4 ? 'Encounters in the last 12 months by payer on the as-of date' : 'Encounters by payer type (all time)', () => `${c.with},
+    pay AS (SELECT p.patient_id, ${v4
+      ? `COALESCE((SELECT cv.payer_type_code FROM cv WHERE cv.patient_id = p.patient_id AND cv.payer_type_code IS NOT NULL AND ${insActive} AND cv.period_start <= (SELECT d FROM ref) AND (cv.period_end IS NULL OR cv.period_end >= (SELECT d FROM ref)) ORDER BY cv.period_start DESC LIMIT 1), 'no_active_coverage')`
+      : `CASE WHEN x.n IS NULL THEN 'no_coverage_record' WHEN x.n = 1 THEN x.t ELSE 'multiple_payer_types' END`} AS payer
+      FROM p ${v4 ? '' : `LEFT JOIN (SELECT patient_id, count(DISTINCT payer_type_code) AS n, min(payer_type_code) AS t FROM cv WHERE payer_type_code IS NOT NULL GROUP BY 1) x ON x.patient_id = p.patient_id`}),
+    e AS (SELECT pay.payer, pay.patient_id, count(en.patient_id) FILTER (WHERE en.cls = 'AMB') AS amb, count(en.patient_id) FILTER (WHERE en.cls = 'EMER') AS emer, count(en.patient_id) FILTER (WHERE en.cls = 'IMP') AS imp
+      FROM pay LEFT JOIN en ON en.patient_id = pay.patient_id ${v4 ? `AND ${insWindow('en.start_date')}` : ''} GROUP BY pay.payer, pay.patient_id)
+    SELECT payer, count(*)::int AS patients, sum(amb)::int AS ambulatory, sum(emer)::int AS emergency, sum(imp)::int AS inpatient,
+      round(1000.0 * sum(amb) / count(*), 1)::float8 AS ambulatory_per_1000, round(1000.0 * sum(emer) / count(*), 1)::float8 AS emergency_per_1000, round(1000.0 * sum(imp) / count(*), 1)::float8 AS inpatient_per_1000,
+      round(sum(amb + emer + imp)::numeric / count(*), 2)::float8 AS encounters_per_patient
+    FROM e GROUP BY payer HAVING count(*) >= ${INS_MIN} ORDER BY patients DESC`)];
+  insDef({
+    id: 'utilization_by_payer', uses: 'cv', category: 'Insurance & cost', title: 'Utilization by payer', insurance: true, only: ['v2', 'v4'],
+    description: 'V2: ambulatory, emergency and inpatient encounters per patient and per 1,000 patients, by payer type (patients with several payer types over time form their own group). V4: payer type in force on the as-of date, encounters in the 12 months before it.' + INS_NOTE,
+    params: [], v3: utilByPayer(false), v4: utilByPayer(true)
+  });
+
+  // readmission_by_payer (V4): same discharge definition as readmission_drivers (rdBase); payer in force on the discharge date
+  insDef({
+    id: 'readmission_by_payer', uses: 'cv', category: 'Insurance & cost', title: 'Readmission by payer (30-day)', insurance: true, only: ['v4'],
+    description: 'V4: 30-day all-cause inpatient readmission rate by the payer type in force on the discharge date (same discharge and readmission definition as Readmission drivers).' + INS_NOTE,
+    params: [],
+    v4: (a, c) => [S('by_payer', '30-day readmission rate by payer at discharge', () => `${rdBase(c)},
+      x AS (SELECT i.*, COALESCE((SELECT cv.payer_type_code FROM cv WHERE cv.patient_id = i.patient_id AND cv.payer_type_code IS NOT NULL AND ${insActive} AND cv.period_start <= i.end_date::date AND (cv.period_end IS NULL OR cv.period_end >= i.end_date::date) ORDER BY cv.period_start DESC LIMIT 1), 'no_active_coverage') AS payer FROM idx i)
+      SELECT payer, count(*)::int AS discharges, count(DISTINCT patient_id)::int AS patients, count(*) FILTER (WHERE readm)::int AS readmissions_30d, ${pct('count(*) FILTER (WHERE readm)', 'count(*)')} AS readmission_rate_pct
+      FROM x GROUP BY payer HAVING count(DISTINCT patient_id) >= ${INS_MIN} ORDER BY discharges DESC`)]
+  });
+
+  const denials = v4 => (a, c) => {
+    const cols = `count(*)::int AS claims, count(DISTINCT patient_id)::int AS patients, count(*) FILTER (WHERE outcome = 'denied')::int AS denied,
+      ${pct(`count(*) FILTER (WHERE outcome = 'denied')`, 'count(*)')} AS denial_rate_pct, round(sum(patient_amount), 2)::float8 AS patient_share, ${pct('sum(patient_amount)', 'sum(allowed_amount)')} AS patient_share_pct_of_allowed`;
+    return [
+      S('by_payer', 'Denials and patient share by payer and claim type', () => `${c.with}
+        SELECT COALESCE(payer_type_code, 'unknown') AS payer, COALESCE(claim_type, 'unknown') AS claim_type, ${cols} FROM cl GROUP BY 1, 2
+        HAVING count(DISTINCT patient_id) >= ${INS_MIN} ORDER BY 1, 2`),
+      ...(v4 ? [S('by_year', 'Denials and patient share by service year and payer', () => `${c.with}
+        SELECT EXTRACT(YEAR FROM service_start)::int AS year, COALESCE(payer_type_code, 'unknown') AS payer, ${cols} FROM cl WHERE service_start IS NOT NULL GROUP BY 1, 2
+        HAVING count(DISTINCT patient_id) >= ${INS_MIN} ORDER BY 1, 2`)] : [])
+    ];
+  };
+  insDef({
+    id: 'denials_and_burden', uses: 'cl', category: 'Insurance & cost', title: 'Denials & patient burden', insurance: true, only: ['v2', 'v4'],
+    description: 'V2: claim denial rate (outcome denied) and the patient out-of-pocket share of the allowed amount, by payer type and claim type. V4: also by service year.' + INS_NOTE,
+    params: [], v3: denials(false), v4: denials(true)
+  });
+
+  // cost_by_condition: patients with the chosen condition (diagnosis code) versus everyone else in the cohort
+  const costByCondition = v4 => (a, c) => [S('compare', v4 ? 'Cost per patient, last 12 months: with the condition vs the rest' : 'Cost per patient: with the condition vs the rest', q => {
+    const k = T.CONDITIONS[a.concept] || T.CONDITIONS.diabetes;
+    return `${c.with},
+    g AS (SELECT p.patient_id, EXISTS (SELECT 1 FROM dx WHERE dx.patient_id = p.patient_id AND dx.code = ${q.add(k.code, 'text')}) AS has FROM p),
+    f AS (SELECT g.patient_id, g.has, count(cl.patient_id) AS claims, COALESCE(sum(cl.billed_amount), 0) AS billed, COALESCE(sum(cl.allowed_amount), 0) AS allowed, COALESCE(sum(cl.paid_amount), 0) AS paid, COALESCE(sum(cl.patient_amount), 0) AS pat
+      FROM g LEFT JOIN cl ON cl.patient_id = g.patient_id ${v4 ? `AND ${insWindow('cl.service_start')}` : ''} GROUP BY g.patient_id, g.has)
+    SELECT CASE WHEN has THEN ${q.add('With ' + (k.display || a.concept), 'text')} ELSE 'Everyone else in the cohort' END AS grp, count(*)::int AS patients,
+      count(*) FILTER (WHERE claims > 0)::int AS patients_with_claims, round(avg(claims), 2)::float8 AS claims_per_patient,
+      round(avg(billed), 2)::float8 AS billed_per_patient, round(avg(allowed), 2)::float8 AS allowed_per_patient, round(avg(paid), 2)::float8 AS paid_per_patient, round(avg(pat), 2)::float8 AS patient_share_per_patient
+    FROM f GROUP BY has HAVING count(*) >= ${INS_MIN} ORDER BY has DESC`;
+  })];
+  insDef({
+    id: 'cost_by_condition', uses: 'cl', category: 'Insurance & cost', title: 'Cost by condition', insurance: true, only: ['v2', 'v4'],
+    description: 'V2: claims, billed, allowed, paid and patient share per patient (patients without claims count as 0) for patients with the chosen condition (diagnosis code) versus the rest of the cohort, all time. V4: only claims in the 12 months before the as-of date. Unadjusted: age, sex and case mix are not accounted for.' + INS_NOTE,
+    params: [{ name: 'concept', label: 'Condition', type: 'select', default: 'diabetes', options: () => Object.entries(T.CONDITIONS).map(([k, v]) => ({ value: k, label: v.display })) }],
+    v3: costByCondition(false), v4: costByCondition(true)
   });
 
   // ---- Step 1.8: Seasonal pattern (V4) --------------------------------------------------
@@ -3205,9 +3391,9 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     // Insurance (I3): coded by construction, so never enriched. A batch without the table gives an empty view.
     const cv = `SELECT patient_id, payer_type_code, payer_name, plan_name, status, period_start, period_end FROM (${un('coverage', 'patient_id, payer_type_code, payer_name, plan_name, status, period_start, period_end', `NULL::text AS patient_id, NULL::text AS payer_type_code, NULL::text AS payer_name, NULL::text AS plan_name, NULL::text AS status, NULL::date AS period_start, NULL::date AS period_end`)}) u WHERE ${inP}`;
     // A bare Claim whose ExplanationOfBenefit arrived in another upload chunk was stored too: count the ExplanationOfBenefit only.
-    const clCols = 'patient_id, encounter_id, claim_type, status, outcome, service_start, billed_amount, allowed_amount, paid_amount, patient_amount';
+    const clCols = 'patient_id, encounter_id, claim_type, status, outcome, service_start, billed_amount, allowed_amount, paid_amount, patient_amount, payer_type_code';
     const clParts = suffixes.filter(s => names.has(tbl('eob', s))).map(s => `SELECT ${clCols} FROM ${tbl('eob', s)} c WHERE c.fhir_resource_type <> 'Claim' OR NOT EXISTS (SELECT 1 FROM ${tbl('eob', s)} e WHERE e.patient_id = c.patient_id AND e.fhir_resource_type = 'ExplanationOfBenefit' AND regexp_replace(e.json_content #>> '{claim,reference}', '^(urn:uuid:|.*Claim/)', '') = substr(c.fhir_resource_id, 7))`);
-    const cl = `SELECT ${clCols} FROM (${clParts.length ? clParts.join(' UNION ALL ') : `SELECT NULL::text AS patient_id, NULL::text AS encounter_id, NULL::text AS claim_type, NULL::text AS status, NULL::text AS outcome, NULL::timestamp AS service_start, NULL::numeric AS billed_amount, NULL::numeric AS allowed_amount, NULL::numeric AS paid_amount, NULL::numeric AS patient_amount WHERE false`}) u WHERE ${inP}`;
+    const cl = `SELECT ${clCols} FROM (${clParts.length ? clParts.join(' UNION ALL ') : `SELECT NULL::text AS patient_id, NULL::text AS encounter_id, NULL::text AS claim_type, NULL::text AS status, NULL::text AS outcome, NULL::timestamp AS service_start, NULL::numeric AS billed_amount, NULL::numeric AS allowed_amount, NULL::numeric AS paid_amount, NULL::numeric AS patient_amount, NULL::text AS payer_type_code WHERE false`}) u WHERE ${inP}`;
     // The columns each domain keeps as they are (besides its code, and its code system where it has one).
     const keep = { dx: ['patient_id', 'onset_date'], ob: ['patient_id', 'value', 'unit', 'effective_date'], rx: ['patient_id', 'prescribed_date'], pr: ['patient_id', 'performed_date'], im: ['patient_id', 'occurrence_date'] };
     const hasSystem = { dx: true, ob: true };
@@ -3641,6 +3827,22 @@ async function modeDispatchSelftest() {
     }
   }
   assert.ok(CATALOG.some(a => mo(a).includes('v2')) && CATALOG.some(a => mo(a).includes('v4')) && CATALOG.some(a => mo(a).includes('v1')));
+  // Insurance & cost (I4): V2 / V4 only (V1, V3, V5 are na), every section builds SQL with a bound parameter list, the minimum cell size is applied, and a data section comes first
+  { const INS = CATALOG.filter(a => a.category === 'Insurance & cost'), want = ['payer_mix', 'coverage_continuity', 'cost_summary', 'high_cost_claimants', 'utilization_by_payer', 'readmission_by_payer', 'denials_and_burden', 'cost_by_condition'];
+    assert.deepStrictEqual(INS.map(a => a.id), want, 'the eight insurance analytics, in order');
+    for (const a of INS) {
+      assert.ok(a.insurance === true && /not for billing/.test(a.description) && /descriptive and unadjusted/i.test(a.description), a.id + ' says descriptive, unadjusted, not for billing');
+      assert.ok(mo(a).every(m => m === 'v2' || m === 'v4') && mo(a).includes('v4'), a.id + ' offers only V2 / V4');
+      for (const m of ['v1', 'v3', 'v5']) assert.ok(!mo(a).includes(m), `${a.id}: ${m} is na`);
+      for (const m of mo(a)) {
+        const secs = a[m === 'v2' ? 'v3' : 'v4']({ concept: 'diabetes', on: '2025-01-01' }, { with: 'WITH p AS (SELECT 1), cv AS (SELECT 1), cl AS (SELECT 1), en AS (SELECT 1), dx AS (SELECT 1), ref AS (SELECT 1)' });
+        assert.strictEqual(secs[0].name, 'data', `${a.id} ${m}: the data section comes first`);
+        for (const s of secs) { const q = new Q(), sql = s.sql(q); assert.ok(sql.length > 30, `${a.id} ${m} ${s.name}`); for (let i = 1; i <= q.params.length; i++) assert.ok(sql.includes('$' + i), `${a.id} ${m} ${s.name}: $${i} used`);
+          if (s.name !== 'data') assert.ok(/HAVING|LIMIT|WHERE/.test(sql), `${a.id} ${m} ${s.name}: small groups are cut`); }
+      }
+    }
+    assert.ok(mo(INS.find(a => a.id === 'coverage_continuity')).join() === 'v4' && mo(INS.find(a => a.id === 'readmission_by_payer')).join() === 'v4', 'continuity and readmission need dates: V4 only');
+  }
   const lt = CATALOG.find(a => a.id === 'learned_terms'); if (lt) assert.deepStrictEqual(mo(lt), ['v2'], 'learned_terms is V2 only');
   // run(): the default mode is V2 and runs the old v3 function; V4 and V5 target v4; refusals are 400 with a clear message
   const calls = [];

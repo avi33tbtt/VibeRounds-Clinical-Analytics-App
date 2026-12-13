@@ -1983,17 +1983,17 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                 </tr>
                 <tr>
                     <td>Cost / Financial Analysis</td>
-                    <td>❌ Not supported</td>
-                    <td>❌ Not supported</td>
-                    <td>❌ Not supported</td>
-                    <td>❌ Not supported</td>
+                    <td>⚠️ Fair (descriptive)</td>
+                    <td>❌ Not possible</td>
+                    <td>⚠️ Fair</td>
+                    <td>✅ Good</td>
                 </tr>
                     </tbody>
                 </table>
                 <ul class="an-muted" style="font-size:12.5px;">
                     <li><strong>In-App</strong> ratings describe what the built-in catalog actually runs (for example Kaplan-Meier curves, rule-based risk points, ordered condition pairs, equity ratios). It has no regression, machine-learning or Cox models, and only keyword/synonym/simple-negation text matching rather than real NLP.</li>
                     <li><strong>V2</strong> (and V3) use no dates, so they cannot do sequencing, trends, longitudinal or time-to-event work; those need V4 (or V5). <strong>V1</strong> and <strong>V4</strong> do not replace NLP libraries: V4 ignores narrative text.</li>
-                    <li><strong>Cost / Financial</strong> is not supported by anyone: the schema holds no charge, claim or payment fields.</li>
+                    <li><strong>Cost / Financial</strong> is descriptive only: the <em>Insurance &amp; cost</em> analytics summarise payer mix, coverage continuity, billed / allowed / paid amounts, high-cost claimants, use, readmission and denials by payer, from imported or synthetic Coverage and ExplanationOfBenefit data (V2 without dates, V4 with dates; V1 has no text to match). They do <strong>not</strong> do pricing, risk adjustment, actuarial or reimbursement modelling, and are not for billing decisions.</li>
                 </ul>
                 
         </div>
@@ -9316,6 +9316,7 @@ const DASH_PLAYBOOKS = [
     { key: 'risk', title: 'Risk & case mix', desc: 'Who is sick, how sick, and which conditions cluster.', ids: ['risk_stratification', 'multimorbidity', 'condition_prevalence', 'comorbidity', 'demographics'] },
     { key: 'lab', title: 'Laboratory & diagnostics', desc: 'Results, ranges, ordering and co-ordering.', ids: ['lab_vital_summary', 'lab_ranges', 'test_ordering', 'lab_cooccurrence'] },
     { key: 'pathways', title: 'Care pathways & outcomes', desc: 'Sequences of care, timing and survival. Needs V4 dates.', ids: ['pathway_frequencies', 'checkpoint_timing', 'medication_sequence', 'treatment_patterns', 'kaplan_meier'] },
+    { key: 'insurance', title: 'Insurance & cost', desc: 'Payer mix, coverage continuity, cost, high-cost claimants, use, readmission and denials by payer. Needs coverage and claims data (import Coverage / ExplanationOfBenefit or generate synthetic data with insurance on). V2 or V4 only; descriptive, not for billing.', ids: ['payer_mix', 'coverage_continuity', 'cost_summary', 'high_cost_claimants', 'utilization_by_payer', 'readmission_by_payer', 'denials_and_burden', 'cost_by_condition'] },
     { key: 'equity', title: 'Population & equity', desc: 'Who is served and whether use differs between groups.', ids: ['demographics', 'equity_check', 'region_payer'] },
     { key: 'dm2', title: 'Disease: Type 2 diabetes', desc: 'Type 2 diabetes cohort: overview, control, treatment, monitoring, safety, complications and care gaps. Demo thresholds. Best with V4.', ids: ['dm2_overview', 'dm2_control', 'dm2_treatment', 'dm2_monitoring', 'dm2_safety', 'dm2_complications', 'dm2_care_gaps'] },
     { key: 'htn', title: 'Disease: Hypertension', desc: 'Hypertension cohort: overview, control, treatment, monitoring, safety and care gaps. Demo thresholds. Best with V4.', ids: ['htn_overview', 'htn_control', 'htn_treatment', 'htn_monitoring', 'htn_safety', 'htn_care_gaps'] },
@@ -9460,6 +9461,7 @@ const DASH_DOMAINS = [
     { key: 'pathways', title: 'Care pathways & outcomes', q: 'What sequence of care do patients follow, how fast, and what happens afterwards?', ids: ['pathway_frequencies', 'checkpoint_timing', 'medication_sequence', 'treatment_patterns', 'kaplan_meier'] },
     { key: 'meds', title: 'Prescribing & stewardship', q: 'What is prescribed, to how many patients, and is it first-line?', ids: ['medication_utilization'] },
     { key: 'lab', title: 'Laboratory & diagnostics', q: 'What is being ordered, how do results look, and what is ordered together?', ids: ['lab_vital_summary', 'lab_ranges', 'test_ordering', 'lab_cooccurrence'] },
+    { key: 'insurance', title: 'Insurance & cost', q: 'Who pays, what does care cost, and do use, denials and readmissions differ by payer? Descriptive only.', ids: ['payer_mix', 'coverage_continuity', 'cost_summary', 'high_cost_claimants', 'utilization_by_payer', 'readmission_by_payer', 'denials_and_burden', 'cost_by_condition'] },
     { key: 'equity', title: 'Population & health equity', q: 'Who do we serve, and do outcomes or use differ between groups?', ids: ['demographics', 'equity_check', 'region_payer'] },
     { key: 'trust', title: 'Data trust', q: 'How complete and plausible is the data behind every number above?', ids: ['data_quality'] },
     { key: 'disease', title: 'Disease modules', q: 'For type 2 diabetes, hypertension and both together: control, treatment, monitoring, safety and care gaps (demo thresholds).', ids: ['dm2_overview', 'dm2_control', 'dm2_treatment', 'dm2_monitoring', 'dm2_safety', 'dm2_complications', 'dm2_care_gaps', 'htn_overview', 'htn_control', 'htn_treatment', 'htn_monitoring', 'htn_safety', 'htn_care_gaps', 'dm2_htn_overview', 'dm2_htn_overlap', 'hf_overview', 'hf_control', 'hf_treatment', 'hf_monitoring', 'hf_safety', 'hf_complications', 'hf_care_gaps', 'copd_overview', 'copd_control', 'copd_treatment', 'copd_monitoring', 'copd_safety', 'copd_complications', 'copd_care_gaps'] },

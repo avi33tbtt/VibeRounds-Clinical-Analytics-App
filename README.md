@@ -172,6 +172,22 @@ Source codes always win over enriched ones. A run without a `mode` uses V2. Save
 | 13 | Multimorbidity burden | Chronic conditions per patient from text | Distinct chronic codes per patient | Accrual by year; time from 1st to 2nd chronic diagnosis |
 | 14 | Data quality and completeness | Narrative coverage | Coding coverage, unrecognised code systems | Date completeness, impossible dates, records per year |
 
+### Insurance & cost analytics (V2 and V4 only)
+Eight analytics in the category **Insurance & cost**, on the scoped views `cv` (coverage) and `cl` (claims). Descriptive and unadjusted, on synthetic or imported Coverage / ExplanationOfBenefit data; **not for billing, pricing or reimbursement decisions**. V1, V3 and V5 do not apply (insurance data is coded by construction). Groups under the minimum cell size (`PATHWAY_MIN_CELL`, default 5) are not shown. Each analytic starts with a small "Insurance data in scope" table, so a cohort without coverage or claims says so instead of showing empty tables.
+
+| Analytic | V2 (no dates) | V4 (with dates) |
+|---|---|---|
+| `payer_mix` | Patients by payer type (ever covered), uninsured share, by age band and sex | Same for the coverage in force on a chosen date |
+| `coverage_continuity` | (not offered) | Months insured, gaps longer than N days, switches between payer types, lost coverage |
+| `cost_summary` | Billed, allowed, paid, patient share by claim type, per patient and per encounter | Also by service year |
+| `high_cost_claimants` | Share of total paid by the top 1% and next 4%, their admissions and ED visits, common diagnoses | Last 12 months before the as-of date |
+| `utilization_by_payer` | Ambulatory, emergency and inpatient encounters per patient and per 1,000, by payer type | Payer on the as-of date, encounters of the last 12 months |
+| `readmission_by_payer` | (not offered) | 30-day readmission rate by payer on the discharge date (same definition as Readmission drivers) |
+| `denials_and_burden` | Denial rate and patient out-of-pocket share by payer and claim type | Also by service year |
+| `cost_by_condition` | Cost per patient with the chosen condition vs the rest of the cohort | Last 12 months before the as-of date |
+
+Not supported: pricing, risk adjustment, actuarial models. The dashboard has an "Insurance & cost" group and playbook. The `cl` view carries `payer_type_code` (as on `cv`) so claims can be grouped by payer.
+
 ### Scope
 Every run covers the population picked in **Population / Batch** (single batch, batch group, or all batches), restricted to the **active cohort**; with no active cohort the whole population is used. There is no switch to bypass an active cohort, so deactivate it to analyse everyone. Cohort criteria are applied to every batch the same way as in `GET /api/demographics/population-details`. V4 (and later V5) "as-of" date defaults to the latest date in the data (override with `args.asOf`).
 

@@ -491,6 +491,7 @@ function register(app, pool, engine, { fail }) {
 }
 
 module.exports = register;
+module.exports.MIN_CELL_FLOOR = MIN_CELL_FLOOR;
 module.exports.pure = { STAGES, buildStages, stagesCte, stageNodesSql, stageRibbonsSql, stageScopeSql, median, pct, assign, buildFlow, buildVariants, outcomesOf, expectedFor, buildGaps, makeLabeler, toPatient, parseParams, rawSql, sequenceSql, gapSql, topSql };
 
 // ---- self-test -----------------------------------------------------------------------------------------------------

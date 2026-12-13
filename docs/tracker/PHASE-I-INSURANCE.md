@@ -48,7 +48,7 @@ Payer categories: a small coded list in `knowledge.js` terminology (demo values,
   - Done when: a custom V2 query `SELECT payer_type_code, count(DISTINCT patient_id) FROM cv GROUP BY 1` runs, and the readiness report lists coverage and claims.
   - Test: `node analytics.js --selftest` plus the I5 check.
 
-- [ ] **I4. Insurance and cost analytics on the Analytics tab (owner question: "is it covered?" Answer: no, it is missing)**
+- [x] **I4. Insurance and cost analytics on the Analytics tab (owner question: "is it covered?" Answer: no, it is missing)**
   - Existing and kept: encounter utilization and readmissions (`encounter_utilization`, `high_utilizers`, `readmission_drivers`). New analytics, category "Insurance & cost", each V2 (no dates) and V4 (with dates) where meaningful, using the `cv` and `cl` views, small groups hidden below `MIN_CELL_FLOOR` (`pathways.js`):
     1. `payer_mix`: patients by payer type (V2: ever covered; V4: covered on a chosen date, default latest), uninsured share, by age band and sex.
     2. `coverage_continuity` (V4): months insured, gaps over N days, switches between payer types, patients who lost coverage.
