@@ -13,10 +13,12 @@ How to use this file: do one task per session, in order. At the end of each task
 - Last task delivered: P0a (2026-12-13), read only
 - Next task: P0b
 - Base commit when planning started: f3b7104
+- Plan revised 2026-12-13 (after reading the SNOMED query builder): section 2A (terminology stack), tasks P2b, P2c, P5a to P5e added, P5 rewritten, section 9 has two new questions
 - Open questions for the owner: see section 9
 
 ## PROGRESS LOG (newest first, one line per delivered task)
 
+- 2026-12-13 PLAN REVISED (no code): the owner asked that the Patterns page be as good as the SNOMED query builder (Analytics tab) for SNOMED, RxNorm, LOINC, ICD-10, with hierarchy and the online test servers. Reading `knowledge.js` and `index.html` ~5849-6560 showed the builder is already multi-system (hierarchy per system, online servers, loadable real dictionaries, status and value filters). Earlier plan text that said "LOINC, RxNorm, ICD-10 and CVX have no hierarchy, exact only" was wrong and is corrected. The builder's picker is inline in `index.html`, so a shared component is extracted first (P5a) and both the old modal and the new page use it.
 - 2026-12-13 P0a DONE (read only, no code changed). Inventory of the old Patterns code, see section 10 below. New findings that change P0b: (1) `emr-readonly.test.js` line 99 calls `GET /api/patterns` and expects 200 so the pattern tables get created, then checks `pattern_runs` is closed to the read-only role: this test breaks when the routes go and must be edited in P0b; (2) `readonly-lock.js` (SENSITIVE_TABLES) and `db-readonly.sql` (REVOKE loop, guarded by `to_regclass`) list `pattern_runs`: harmless if the table is gone, keep them; (3) the minimum cell size is NOT in `patterns.js`: it is `MIN_CELL_FLOOR` (env `PATHWAY_MIN_CELL`, default 5) in `pathways.js` line 41, so nothing to rescue, P3/P8 import it from there; (4) the read-only run wrapper already exists in `analytics.js` ~472-473 (`BEGIN READ ONLY` plus `SET LOCAL statement_timeout`), reuse it; (5) patient explorer link is `window.peOpen(id)` (index.html), use the same call in P8; (6) nothing outside `security.js`, `analytics.js` ~3498 and `server.js` ~1500 imports `patterns.js` or `pattern-ai.js`, so deleting them is safe once those three lines go.
 
 ---
@@ -41,7 +43,7 @@ Replace the current Patterns tab (`#tab11`, a pattern encyclopedia with a spec e
 |---|---|---|
 | Selected (active) cohort | `cohorts` table, `is_active`, `population_scope`; bar `#activeCohortBar`; resolved by `resolveScope` (cohort wins over batch dropdown) | `index.html` ~2259, ~7050; `analytics.js` ~3102 |
 | Modes V1 to V5, enrichment | `MODES`, `ENRICHED = {v3,v5}`, `DEFAULT_ENRICH`, `normalizeEnrich`, `ENRICH_READY = dx rx ob pr al im`; `resolveScope` joins approved `code_enrichment` rows. UI: `#anEnrichBox`, `.anEnrichDom` checkboxes | `analytics.js` ~14-25, ~2418-2440, ~3139-3191; `index.html` ~2935-2962 |
-| Dictionary build | `POST /api/snomed/dictionary/build { domains, ...scope }`, `GET /api/snomed/status`, `GET /api/snomed/search`, `POST /api/snomed/expand` (descendants via `snomed_isa`), `POST /api/snomed/query/build`; tables `snomed_dictionary`, `snomed_dictionary_meta` (has `scope_key`, `built_at`, `hier_version`), `snomed_isa`, `snomed_concept`. Needs a hierarchy loaded first (`/api/snomed/hierarchy/load`). Domains: `dx pr ob rx al im` | `knowledge.js` ~383, ~743-902, ~1084-1090; UI in the SNOMED CT query builder, `index.html` ~5849-6300 |
+| Dictionary build (see also section 2A) | `POST /api/snomed/dictionary/build { domains, ...scope }`, `GET /api/snomed/status`, `GET /api/snomed/search`, `POST /api/snomed/expand` (descendants via `snomed_isa`), `POST /api/snomed/query/build`; tables `snomed_dictionary`, `snomed_dictionary_meta` (has `scope_key`, `built_at`, `hier_version`), `snomed_isa`, `snomed_concept`. Needs a hierarchy loaded first (`/api/snomed/hierarchy/load`). Domains: `dx pr ob rx al im` | `knowledge.js` ~383, ~743-902, ~1084-1090; UI in the SNOMED CT query builder, `index.html` ~5849-6300 |
 | English to SQL | `POST /api/analytics/custom/generate`, `/custom/run`, `/custom/chat`, `checkQuery` (mode rules), `askModel`, `getConfig` (OpenRouter key and model saved in AI settings; key stays on the server) | `analytics.js` ~376-510; `evidence.js` ~40-160 |
 | Safe SQL | `NOT_ALLOWED_TABLES`, `sqlGuard.checkCriteria`, read-only `readPool` transaction | `analytics.js` ~63, `security.js` ~17 |
 | Query views | `p, dx, ob, rx, pr, en, al, im`, each with `patient_id`; date columns: dx `onset_date`, rx `prescribed_date`, ob `effective_date`, pr `performed_date`, en `start_date`, im `occurrence_date`, al none | `analytics.js` scoped views; old `patterns.js` `DOMAINS` |
@@ -50,9 +52,28 @@ Replace the current Patterns tab (`#tab11`, a pattern encyclopedia with a spec e
 ### Gaps found while reading the code (each has a task)
 
 1. **Custom queries refuse V3 and V5.** `CUSTOM_MODES = ['v1','v2','v4']`; `customBadMode` says "not available yet" for V3 and V5. The builder must support all five modes, so the custom run path has to learn the enrichment join (task P3).
-2. **Dictionary is per-domain, per-scope, and goes stale.** It needs a loaded SNOMED hierarchy and is keyed to a scope. The tab must show built time, scope and "stale" when the cohort or population changed (task P2).
-3. **LOINC, RxNorm, ICD-10, CVX have no hierarchy.** `snomed_dictionary` rolls each non-SNOMED code up to itself only. Blocks for those systems use exact match (or an explicit code list), not "descendants" (task P5 notes this in each block).
+2. **Dictionary is per-domain, per-scope, and goes stale.** It needs a loaded SNOMED hierarchy for descendants and is keyed to a scope. The tab must show built time, scope and "stale" when the cohort or population changed (task P2).
+3. **Hierarchy depends on what has been loaded, per system** (corrected after reading the code; see 2A). SNOMED CT: demo, CSV or RF2. ICD-10: derived from the code shape when the ICD-10-CM order file is loaded. RxNorm: from RXNREL (RN and RB links). LOINC and CVX: names only, no links, so exact match. The tab must show, per system, whether a hierarchy is loaded, and degrade to exact with a visible warning (the SNOMED builder already does this per rule). Task P2b.
+3b. **The dictionary only lists codes found in source records.** `expand()` filters on `in_data`, and approved enrichment codes (V3 / V5) are not source records, so descendants could miss enriched codes. Task P2c decides and fixes this before V3 / V5 results can be trusted.
 4. **Insurance and cost data may not exist in the schema.** The views list no Coverage, Claim or Encounter-cost table. Task P4a checks this first. If absent, insurance blocks are marked "needs data" and a separate import task is added instead of faking numbers.
+
+### 2A. The terminology stack the Patterns page must match (what the SNOMED builder does today)
+
+| Capability | How it works today | Where |
+|---|---|---|
+| Systems | `SNOMED CT, ICD-10, LOINC, RxNorm, CVX, Other`; domain to system hints: dx (SNOMED, ICD-10), pr (SNOMED), rx (RxNorm), al (SNOMED), ob (LOINC), im (CVX); user ticks which systems to search, saved in the browser (`vr.sq.codeSystems`, default SNOMED, LOINC, RxNorm on) | `index.html` `SYS_UI`, `HINT`; `knowledge.js` `SYS_LABEL`, `DICT_DOMAINS` |
+| Match types | exact, descendants, ancestors | `index.html` `MODES`; `knowledge.js` `expand()` using the view `code_edges` (SNOMED `snomed_isa` union `code_dict_isa`) |
+| Hierarchy per system | SNOMED: load demo / CSV / RF2 relationships (is-a `116680003`) and RF2 descriptions. Others: `code_dict_isa`. `hierSystems()` lists the systems that have links; a rule on a system without links is matched exactly and a warning says so | `knowledge.js` `loadHierarchy`, `loadCodeDict`, `hierSystems` |
+| Real code dictionaries | `POST /api/codedict/load` formats: `csv` (code,name[,parent]), `icd10cm-order` (ICD-10-CM order file; parents derived from code shape), `loinc-csv` (Loinc.csv, long common name), `rxnorm-rrf` (RXNCONSO names), `rxnorm-rel` (RXNREL links, after names). Replace or add. Names feed the picker only for the code types they belong to (drug names never suggest into diagnoses) | `knowledge.js` `DICT_FORMATS`, `parseDictRow` |
+| Online test servers (optional, off by default, setting `vr.sq.online`) | Called by the **server**, not the browser, 4 second timeout, 10 minute cache (300 entries): SNOMED CT via HL7 terminology server `tx.fhir.org/r4` (ValueSet `$expand`), ICD-10-CM and LOINC via NLM Clinical Tables, RxNorm via NLM RxNav. URLs can be changed with env `VR_FHIR_TX_URL`, `VR_NLM_CLINICAL_TABLES_URL`, `VR_RXNAV_URL` (private mirror or air-gapped network). `GET /api/snomed/online/test` probes all four and shows ok, count, ms or the error. Online hits are marked `fromOnline`, appear after local hits, and have 0 patients | `knowledge.js` `ONLINE`, `fetchOnline`, `search(online=1)` |
+| Picker results | search by name or code, local first (codes in the data ranked by patients with roll-up for SNOMED), then dictionary names, then online; each concept carries `patients`, `patientsRollup`, `inData`, `sys`, `hierarchy` | `knowledge.js` `search()` |
+| Rules | include or exclude, AND / OR between rules, up to three levels of parentheses and NOT around a group, status "active only" for dx, rx, al, value filter for labs (operator, number, **unit required**, warns about results in other units and that NOT with a value also keeps patients who never had the test) | `buildQuery`, `parseValueFilter`, `STATUS` |
+| Safety | warns when a rule matches no code in the data, when a code text also appears under another system, when a dictionary is missing or stale (`assertDictScope`) | `buildQuery`, `assertDictScope` |
+| Output | per-rule counts, patient count, criteria SQL for "Create Custom Cohort", full SQL | `buildQuery` |
+
+**Rule for this project:** the Patterns page reuses these routes and this code. It does not get its own terminology tables, its own search, or its own hierarchy loader. Where something must change (see P2b, P2c, P5a), change it in `knowledge.js` so the Analytics modal benefits too.
+
+**Parity checklist** (P5 is not done until every line is true on the Patterns page): systems toggles with the same defaults; exact, descendants and ancestors; hierarchy status per system with a plain "exact only, no hierarchy loaded" note; expansion preview with "adds N codes found in your data"; active-only status for dx, rx, al; lab value filter with unit and the other-unit warning; code dictionary names in the picker; online suggestions toggle with Test connection and the privacy note; the same warnings (no match in data, code under another system, missing or stale dictionary); per-rule patient counts.
 
 ---
 
@@ -83,11 +104,11 @@ The UI edits it, the LLM produces it, the compiler reads it. The LLM never write
   "root": {
     "op": "and",
     "children": [
-      { "block": "condition", "system": "snomed", "codes": ["44054006"], "match": "descendants" },
+      { "block": "condition", "codes": [{ "sys": "snomed", "code": "44054006" }], "match": "descendants", "status": "active" },
       { "op": "not", "children": [
-        { "block": "drug", "system": "rxnorm", "codes": ["6809"], "match": "exact" }
+        { "block": "drug", "codes": [{ "sys": "rxnorm", "code": "6809" }], "match": "descendants" }
       ]},
-      { "block": "lab", "system": "loinc", "codes": ["4548-4"], "value": { "op": "gte", "v": 8.0, "unit": "%" }, "pick": "last" },
+      { "block": "lab", "codes": [{ "sys": "loinc", "code": "4548-4" }], "value": { "op": "gte", "value": 8.0, "unit": "%" }, "pick": "last" },
       { "block": "utilization", "metric": "admissions", "count": { "op": "gte", "v": 2 }, "window_days": 365 }
     ]
   },
@@ -95,6 +116,7 @@ The UI edits it, the LLM produces it, the compiler reads it. The LLM never write
 }
 ```
 
+- **Codes are always `{sys, code}` pairs** (the same shape the SNOMED builder sends), never bare strings, so a code text that exists under two systems cannot be confused. `match` is `exact`, `descendants` or `ancestors`. `status` is `any` or `active` (dx, rx, al only). A lab `value` always has a unit.
 - **Logic nodes**: `and`, `or`, `not` (children are logic nodes or blocks). Depth limit and node limit (for example 6 and 40) enforced by the validator.
 - **Comparisons**: `lt lte gt gte eq ne between` on lab values, counts, days, age. `between` takes `[lo, hi]`.
 - **Time relations**: `within_days`, `before`, `after`, `same_encounter`, with an anchor (another block's date, or index date). Domains without a date (allergies) cannot be used in time relations (validator rejects).
@@ -104,7 +126,7 @@ The UI edits it, the LLM produces it, the compiler reads it. The LLM never write
 
 - Every block compiles to a `patient_id` set: `SELECT DISTINCT patient_id FROM <view> WHERE ...`. `and` is `INTERSECT`, `or` is `UNION`, `not` is `EXCEPT` against the cohort patient set (`p`).
 - All values are bound parameters. Codes go through a parameter array, never string concatenation.
-- `match: "descendants"` expands through `snomed_isa` (reuse `POST /api/snomed/expand` logic) before compiling; the expansion list is shown to the person.
+- `match: descendants` or `ancestors` expands through `code_edges` for **every system that has links loaded** (reuse `expand()` from `knowledge.js`, exported for this; do not copy it). A system without links is matched exactly and the result carries the same warning text the builder uses. The expansion list is shown to the person. Whether the expansion is limited to codes in source records is decided in P2c (V3 / V5 need enrichment codes).
 - Mode V1 compiles to text matching on display strings (the same approach as the existing V1 analytics); V2/V3 ignore dates; V4/V5 allow time relations. The validator rejects a time relation in V1/V2/V3 with a plain message, and the UI greys those controls out by mode.
 - V3/V5 use the same enrichment CTEs as `resolveScope` (not a second implementation).
 - Output goes through the read-only pool with a statement timeout and row cap, like `custom/run`.
@@ -112,6 +134,7 @@ The UI edits it, the LLM produces it, the compiler reads it. The LLM never write
 
 ### 3.4 English to query (LLM)
 
+- Terms are resolved **server side** before the model call, with the same `search()` the picker uses: local dictionary and loaded code dictionaries first; if "online suggestions" is switched on in the tab, unmatched terms also go to the online test servers (only the typed words leave the server, never patient data; shown as "from online server, not checked against your data"). Online-only codes are allowed in a query but flagged "0 patients in this cohort".
 - The model gets: the block catalog (ids, parameters, allowed systems), the query-model JSON schema, the selected mode, and **dictionary search results for the terms in the question** (code, display only). It never gets patient rows.
 - The model returns **query-model JSON**, not SQL. The server validates it with the same validator, then compiles it. A bad answer gets one automatic repair attempt (same pattern as `custom/generate`), then a plain error.
 - Codes the model suggests are checked against `snomed_dictionary` (or the terminology files). Unknown codes are dropped and reported ("these terms had no match: ...").
@@ -172,6 +195,22 @@ Legend: `[ ]` open, `[x]` done. Each task lists **Files**, **Do**, **Done when**
   - Done when: refreshing after changing the cohort clears the stale flag; building with no hierarchy gives a clear message, not a 500.
   - Test: add dictionary-status cases to `pattern-builder-check.js`.
 
+- [ ] **P2b. Terminology setup panel (hierarchies, real dictionaries, online servers)**
+  - Files: `pattern-builder.js` (one summary route), `pattern-builder-ui.js`; no new terminology code (reuse `knowledge.js` routes).
+  - Do: a collapsible "Terminology" panel, the same three groups as the SNOMED modal but as a status table first:
+    1. **Hierarchy status per system** (SNOMED CT, ICD-10, RxNorm, LOINC, CVX): names loaded, links loaded, source (demo, csv, rf2, icd10cm-order, rxnorm-rel), "hierarchy: yes / no (exact only)". New route `GET /api/pbuilder/terminology` that counts `snomed_concept`, `snomed_isa`, `code_dict`, `code_dict_isa` per system and returns `hierSystems()`.
+    2. **Load** buttons that call the existing routes: demo hierarchy, SNOMED CSV or RF2 file, and code dictionaries (ICD-10-CM order, LOINC table, RxNorm names then links, generic CSV), each with replace-or-add. Order hint shown for RxNorm (names, then links). Loading stays gated like the existing import routes (`IMPORT_GATED`, the import token).
+    3. **Online servers**: the on/off switch (same stored setting the modal uses, default off), a **Test connection** button calling `GET /api/snomed/online/test`, the four results (label, ok, count, ms, error), the privacy note ("only the words you type are sent, from the server, to tx.fhir.org and the NLM servers; no patient data"), and the env variable names for a private mirror.
+    4. A **Quick start** line: "No files yet? Load the demo hierarchy, switch on online suggestions, build the dictionary."
+  - Done when: after loading the ICD-10-CM order file the status table shows ICD-10 "hierarchy: yes"; after loading RxNorm names and links RxNorm shows "yes"; LOINC shows "no (exact only)" until a future grouping task exists; a failing online server shows its error and the page keeps working.
+  - Test: `pattern-builder.js --selftest` (route shapes with a mock pool); online probe with a mocked `fetch` (the builder already takes `opts.fetch`; the sandbox this plan was written in cannot reach the servers, so tests never depend on the network).
+
+- [ ] **P2c. Dictionary and enrichment codes (V3 / V5 correctness)**
+  - Files: `knowledge.js` (`buildDictionary`, `expand`), tests.
+  - Do: check on a population with approved `code_enrichment` rows whether `expand({ mode: 'descendants' })` returns enrichment codes. It filters on `snomed_dictionary.in_data`, and the dictionary is built from source records only, so approved enrichment codes are probably missing. Pick one fix and log why: (a) `buildDictionary` also inserts approved enrichment codes (domain, system, code) as `in_data` rows flagged `from_enrichment`, so counts show "N patients (M via enrichment)"; or (b) the Patterns compiler expands through the hierarchy without the `in_data` filter. Prefer (a) because the picker's patient counts also become right in V3 / V5, and mark the dictionary stale when enrichment is approved or changed (compare `max(reviewed_at)` as `resolveScope` already does for `enrichVersion`).
+  - Done when: a planted text-only diabetes record with an approved enrichment code is found in V3 under a parent code in descendants mode, and not in V2.
+  - Test: `node knowledge.js --selftest` plus a case in `pattern-builder-check.js`. Check that the Analytics modal behaves the same for V1 / V2 / V4 (no change) .
+
 - [ ] **P3. Mode V1 to V5 with the Analytics enrichment (and fix custom V3/V5)**
   - Files: `analytics.js` (custom run path), `pattern-builder.js`, `pattern-builder-ui.js`.
   - Do:
@@ -194,10 +233,10 @@ Legend: `[ ]` open, `[x]` done. Each task lists **Files**, **Do**, **Done when**
 
 | Group | Block | FHIR element | View | Terminology | Params |
 |---|---|---|---|---|---|
-| Disease | Condition | Condition | `dx` | SNOMED CT, ICD-10 | codes, match exact or descendants, onset window |
+| Disease | Condition | Condition | `dx` | SNOMED CT, ICD-10 (hierarchy per section 2A) | codes, match exact or descendants, onset window |
 | Labs | Lab result | Observation | `ob` | LOINC | codes, value op and number, unit, pick first / last / any, abnormal flag |
-| Drugs | Medication | MedicationRequest | `rx` | RxNorm, ATC | codes, class, exact or descendants, days supply later |
-| Procedures | Procedure | Procedure | `pr` | SNOMED CT (CPT/ICD-10-PCS if present) | codes, window |
+| Drugs | Medication | MedicationRequest | `rx` | RxNorm (ATC and drug classes are not in the stack yet; see P5e) | codes, class, exact or descendants, days supply later |
+| Procedures | Procedure | Procedure | `pr` | SNOMED CT (CPT and ICD-10-PCS are not in `SYS_LABEL`; add only if the data carries them) | codes, window |
 | Safety | Allergy | AllergyIntolerance | `al` | RxNorm, SNOMED CT | substance codes |
 | Prevention | Immunization | Immunization | `im` | CVX | codes |
 | Demographic | Age, sex | Patient | `p` | none | age op, sex |
@@ -213,10 +252,27 @@ Legend: `[ ]` open, `[x]` done. Each task lists **Files**, **Do**, **Done when**
   - Done when: catalog validates itself (every block has a view in the allowed list, every param has bounds).
   - Test: `node pattern-blocks.js --selftest`.
 
-- [ ] **P5. Block picker UI with terminology codes**
-  - Do: grouped palette on the left (Disease, Labs, Drugs, Procedures, Hospital and utilization, Insurance, Demographic). Clicking a block adds it to the canvas. A block's code field is a **typeahead over the built dictionary** (`GET /api/snomed/search` or a new `/api/pbuilder/codes?domain=&q=`) showing code, display and patient count in the cohort. Chips show `system|code|display`. SNOMED blocks get an exact / descendants toggle with "expands to N codes" and a link to see them. Non-SNOMED systems show "exact only". Blocks whose data is missing show "needs data" and cannot be added. If the dictionary for that domain is not built, show "Build dictionary first" with a button.
-  - Done when: a condition, a lab with a value, a drug and a utilization block can all be added and show their codes.
-  - Test: `pattern-builder-check.js` for the code search route (counts match the dictionary).
+- [ ] **P5a. Extract the code picker into a shared component**
+  - Files: new `code-picker-ui.js` (served like `case-file-ui.js`), `index.html` (the modal's inline script at ~5849-6560 becomes a thin caller), `server.js` (static route).
+  - Do: move the picker pieces out of the 700 line inline script: system toggles, search box with debounce, result list (concept, system badge, patients, roll-up, "in data", "online" tag, hierarchy badge), selected chips, match type, status, value filter editor, expansion preview. Export `window.VRCodePicker.mount(el, { domain, scope, onChange })`. The SNOMED modal calls it with **no change in behaviour**. Keep the inline script's other parts (dictionary prepare, hierarchy and dictionary loading, online settings) where they are until P2b needs them; P2b can call the same functions.
+  - Done when: the Analytics "Build Code Query" modal works exactly as before (build a rule, generate SQL, same counts) and the picker mounts on a blank test div.
+  - Test: before and after, build the same three-rule query in the modal and compare the generated SQL text; `node --test` UI hook test as in `case-file-ui.test.js`.
+
+- [ ] **P5b. Block picker on the page, backed by the shared component**
+  - Do: grouped palette (Disease, Labs, Drugs, Procedures, Safety, Prevention, Hospital and utilization, Insurance, Demographic). A coded block mounts `VRCodePicker` for its domain with that domain's default systems (dx: SNOMED, ICD-10; ob: LOINC; rx: RxNorm; pr and al: SNOMED; im: CVX) and the user's saved system choice. The picker shows, per concept, the system, code, display, patients and roll-up, and a badge "hierarchy" or "exact only". Descendants and ancestors are offered per concept only for systems that have links; otherwise the control is disabled with the reason (it never silently downgrades). Blocks whose data is missing (P4a) show "needs data". If the domain dictionary is not built or is stale, the block shows "Build dictionary first" with the P2 button.
+  - Done when: a condition (SNOMED, descendants), a second condition picked by ICD-10, a lab (LOINC) with a value and unit, and an RxNorm drug can all be added and show their codes and counts.
+  - Test: `pattern-builder-check.js` for the search route (counts equal the dictionary).
+
+- [ ] **P5c. Value and unit handling for labs and vitals**
+  - Do: reuse `parseValueFilter` and `unitCounts` (export them). The lab block shows the units found for the chosen LOINC codes in the cohort (with counts), requires a unit, warns "N results in another unit are not compared", and for NOT with a value shows the existing note about patients who never had the test. Add `pick` (first, last, any, mean) and an optional window. Abnormal flag option uses the existing lab-range logic and the Reference ranges tab, not new thresholds.
+  - Done when: HbA1c at least 8 % ignores a result stored in mmol/mol and says so.
+  - Test: planted results in two units.
+
+- [ ] **P5d. (optional, needs clinician review) LOINC grouping**
+  - LOINC has no link file in the loaders, so LOINC blocks are exact. If the owner wants "all glucose tests", add a format `loinc-groups` that makes parents from the `COMPONENT` column of Loinc.csv (same analyte, different specimen or method) into `code_dict_isa` with `sys = 'loinc'`, labelled "grouped by component, not an official LOINC hierarchy". Do only after question 7 in section 9 is answered.
+
+- [ ] **P5e. (optional, verify first) Cross-walk and drug classes**
+  - Ideas, each to be verified against the real servers before building: (1) when the person picks SNOMED diabetes, offer the ICD-10 codes for it using the terminology server's ConceptMap `$translate` (so a cohort coded in ICD-10 is not missed); the builder today only warns when one code text sits under two systems; (2) ATC or RxNorm drug classes (VA class, ingredient to clinical drug is already covered by RxNorm links); (3) CPT / ICD-10-PCS if the data carries them. Not needed for P6 to P10.
 
 ### Phase 3: Logic and query
 
@@ -277,10 +333,11 @@ Legend: `[ ]` open, `[x]` done. Each task lists **Files**, **Do**, **Done when**
 ## 5. Order and dependencies
 
 ```
-P0a -> P0b -> P1 -> P2 -> P3 -> P4a -> P4b -> P5 -> P6 -> P7 -> P8 -> P9 -> P10 -> P11 .. P14
+P0a -> P0b -> P1 -> P2 -> P2b -> P2c -> P3 -> P4a -> P4b -> P5a -> P5b -> P5c -> P6 -> P7 -> P8 -> P9 -> P10 -> P11 .. P14
+(P5d and P5e are optional and can be done any time after P5b)
 ```
 
-P3 (V3/V5 in custom runs) must land before P8. P4a must land before the insurance blocks in P4b are marked buildable. P9 needs P4b and P6 (it produces their model).
+P3 (V3/V5 in custom runs) and P2c (enrichment codes in the dictionary) must land before P8. P5a must land before P5b because the page reuses the extracted picker. P4a must land before the insurance blocks in P4b are marked buildable. P9 needs P4b and P6 (it produces their model).
 
 ## 6. Test plan summary
 
@@ -297,7 +354,9 @@ Statistical models, survival curves, review and certainty workflow from the old 
 
 ## 8. Risks
 
-- Hierarchies exist only for SNOMED CT; LOINC, RxNorm, ICD-10 and CVX are exact-match unless a hierarchy loader is added later.
+- Hierarchy exists only for systems whose links were loaded. SNOMED CT RF2, ICD-10-CM and RxNorm files are licensed or large downloads the owner must supply; without them the page works with the demo hierarchy and exact matching and says so. LOINC and CVX have no link loader (P5d is optional).
+- The online servers (`tx.fhir.org`, NLM Clinical Tables, NLM RxNav) are public test services: slow or down at times, not for production, and every typed search term leaves the server. They stay off by default.
+- Extracting the picker (P5a) touches a 700 line inline script in an 11,000 line `index.html`; the check is a before and after comparison of generated SQL in the old modal.
 - Insurance and cost may not be in the data at all (P4a decides).
 - LLM output quality depends on the model saved in AI settings; that is why the model returns checked JSON, not SQL.
 - Old Patterns tables hold data; dropping them is a separate, confirmed step.
@@ -308,6 +367,9 @@ Statistical models, survival curves, review and certainty workflow from the old 
 2. Keep `vibe-rounds-project-patterns-approach.html` as a design history document, or delete it?
 3. Keep the `reviewer` role / `patterns:review` permission for the new tab's saved queries, or remove it?
 4. Should the English box be able to query on **all** modes, or default to the mode selected in the tab? (Plan: the tab's mode wins.)
+6. Do you have the real files: SNOMED CT RF2 (relationships and descriptions), ICD-10-CM order file, Loinc.csv, RxNorm RRF (RXNCONSO and RXNREL)? If not, the page runs on the demo hierarchy plus online suggestions.
+7. Do you want LOINC grouping by component (P5d), cross-walks (P5e)? Both are optional.
+8. May the server call `tx.fhir.org`, `clinicaltables.nlm.nih.gov` and `rxnav.nlm.nih.gov` (hospital network rules), or should the env URLs point to a private mirror?
 5. Is there Coverage / Claim data in your FHIR feed? If yes, share a sample resource shape so P4a can map it.
 
 ---
