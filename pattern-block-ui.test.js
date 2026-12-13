@@ -56,6 +56,7 @@ function setup(o) {
     else if (/^\/api\/pbuilder\/queries\/\d+\/export$/.test(url)) { const q = state.saved.find(x => x.id === Number(url.split('/')[4])); out = { kind: 'vibe-rounds-pattern-query', version: 1, name: q.name, model: q.model }; }
     else if (/^\/api\/pbuilder\/queries\/\d+$/.test(url) && method === 'GET') { const q = state.saved.find(x => x.id === Number(url.split('/')[4])); out = q ? { success: true, query: { id: q.id, name: q.name, mode: q.model.mode, model: q.model }, cohortChanged: state.cohortChanged } : { success: false, error: 'Saved query not found.' }; }
     else if (/^\/api\/pbuilder\/queries\/\d+$/.test(url) && method === 'DELETE') { const i = state.saved.findIndex(x => x.id === Number(url.split('/')[4])); if (i >= 0) state.saved.splice(i, 1); out = { success: true, deleted: 1 }; }
+    else if (url === '/api/pbuilder/compare') out = o.compareError ? { success: false, error: o.compareError } : { success: true, pair: body.pair, enrichUsed: body.model.enrich.length ? body.model.enrich : ['dx', 'rx'], enrichDefaulted: !body.model.enrich.length, low: { mode: body.pair === 'v2v3' ? 'v2' : 'v4', total: 2, percent: 5, hidden: null }, high: o.compareHidden ? { mode: 'v3', total: null, percent: null, hidden: 'x' } : { mode: body.pair === 'v2v3' ? 'v3' : 'v5', total: 3, percent: 7.5, hidden: null }, difference: o.compareHidden ? null : 1, summary: o.compareHidden ? 'One of the counts is under the minimum cell size, so the difference is not shown.' : 'Enrichment added 1 patient.', cohort: { id: 7, name: 'HF' }, cohortSize: 40, asOf: '2026-12-01', warnings: body.model.enrich.length ? [] : ['No enrichment domain was ticked, so all six were used for the second run.'] };
     else out = { success: false, error: 'unexpected ' + url };
     return { ok: out.success !== false, status: out.success === false ? 404 : 200, json: async () => out, text: async () => JSON.stringify(out) };
   };
@@ -443,5 +444,34 @@ test('P11: a server refusal on save is shown and nothing is marked saved', { ski
   t.doc.querySelector('[data-pb=saved-name]').value = 'X'; t.doc.querySelector('[data-act=save-new]').click(); await wait(30);
   assert.match(t.doc.querySelector('[data-pb=saved-msg]').textContent, /Could not save: Block n1 is not valid/);
   assert.strictEqual(t.doc.querySelector('[data-act=save-update]').style.display, 'none');
+  t.api.destroy();
+});
+
+test('P12: Compare shows both counts and the difference for the chosen method; V1 has no compare; old results go away', { skip: !JSDOM }, async () => {
+  const t = setup(); await t.api.load(); await pickFirst(await addAndWait(t, 'condition'));
+  const btn = () => t.doc.querySelector('[data-act=compare-modes]');
+  assert.match(btn().textContent, /Compare V2 and V3/);
+  btn().click(); await wait(40);
+  const sent = t.calls.find(c => c.url === '/api/pbuilder/compare').body; assert.strictEqual(sent.pair, 'v2v3'); assert.strictEqual(sent.model.cohortId, 7); assert.ok(sent.cohortStamp);
+  assert.strictEqual(t.doc.querySelector('[data-pb=compare-summary]').textContent, 'Enrichment added 1 patient.');
+  const tb = t.doc.querySelector('[data-pb=compare-table]').textContent; assert.match(tb, /V2 \(no enrichment\)/); assert.match(tb, /V3 \(enrichment: dx, rx\)/); assert.match(tb, /2 patients \(5%\)/); assert.match(tb, /3 patients \(7\.5%\)/); assert.match(tb, /\+1/);
+  assert.match(t.doc.querySelector('[data-pb=compare]').textContent, /No enrichment domain was ticked/);
+  assert.ok(!t.calls.some(c => c.url === '/api/pbuilder/run'), 'compare does not use Run');
+  // the query changes: the comparison is removed
+  await addAndWait(t, 'death'); await wait(20); assert.strictEqual(t.doc.querySelector('[data-pb=compare]').textContent, '');
+  // V4 offers the other pair
+  t.doc.querySelector('input[name=pbMode][value=v4]').checked = true; t.doc.querySelector('input[name=pbMode][value=v4]').dispatchEvent(new t.dom.window.Event('change', { bubbles: true })); await wait(30);
+  assert.match(btn().textContent, /Compare V4 and V5/);
+  t.api.destroy();
+});
+
+test('P12: a hidden count and a server refusal are shown plainly', { skip: !JSDOM }, async () => {
+  let t = setup({ compareHidden: true }); await t.api.load(); await pickFirst(await addAndWait(t, 'condition'));
+  t.doc.querySelector('[data-act=compare-modes]').click(); await wait(40);
+  assert.match(t.doc.querySelector('[data-pb=compare-summary]').textContent, /minimum cell size/); assert.match(t.doc.querySelector('[data-pb=compare-table]').textContent, /hidden \(under the minimum\).*not shown/);
+  t.api.destroy();
+  t = setup({ compareError: 'The active cohort was edited since this query was created.' }); await t.api.load(); await pickFirst(await addAndWait(t, 'condition'));
+  t.doc.querySelector('[data-act=compare-modes]').click(); await wait(40);
+  assert.match(t.doc.querySelector('[data-pb=compare]').textContent, /Could not compare: The active cohort was edited/);
   t.api.destroy();
 });

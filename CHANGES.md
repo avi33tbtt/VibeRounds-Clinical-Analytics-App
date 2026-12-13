@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-13: compare modes (P12)
+
+- Next to Run, a **Compare V2 and V3** button (or **Compare V4 and V5**, matching the chosen method) runs the same blocks twice, without and with enrichment, and shows both counts side by side with the difference, for example "Enrichment added 1 patient." V1 has no compare.
+- The second run uses the approved enrichment codes of the ticked domains; if none is ticked, all six are used and the result says so. Counts only (no patient ids). A count under the minimum cell size is hidden, and then the difference is not shown either. The result is cleared when the query changes.
+- New: `POST /api/pbuilder/compare { model, pair: "v2v3" | "v4v5" }`, `compareModes` in `pattern-builder.js`. Check: `npm run check:pbuilder` (planted enrichment row; needs `npm install --no-save @electric-sql/pglite`), `npm run test:blocks` (needs jsdom). Not tested in a real browser or on a real Postgres. Audit entry for the route comes in P13.
+
 ## 2026-12-13: save, open, export and import queries (P11)
 
 - The Patterns tab has a "Saved queries" panel: name the query on the canvas and Save as new, or Update the one you opened; Open puts its blocks back on the canvas (Undo brings back what was there); Export downloads a `.pattern-query.json` file; Import reads one back; Delete asks twice. Each person sees only their own queries.

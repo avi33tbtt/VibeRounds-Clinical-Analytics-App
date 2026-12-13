@@ -88,7 +88,7 @@ Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md` (read t
   - Do: new table `pattern_queries` (id, name, model JSON, mode, enrich, cohort id, created by, created at) created lazily (`CREATE TABLE IF NOT EXISTS`), routes to list, save, load, delete; export and import as JSON (re-validated on import). Show "cohort changed since saved" on load.
   - Test: `pattern-builder-check.js`.
 
-- [ ] **P12. Compare modes**
+- [x] **P12. Compare modes**
   - Do: "Run in V2 and V3" or "V4 and V5" buttons that show the two counts side by side and the difference ("enrichment added N patients"), like the compare buttons on the Analytics tab.
   - Test: planted enrichment rows.
 

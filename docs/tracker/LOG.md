@@ -1,3 +1,5 @@
+- 2026-12-13 P12 DONE. compareModes + POST /api/pbuilder/compare (v2v3, v4v5; no enrichment vs ticked domains, all six if none ticked, small cells hide the difference); Compare button and side-by-side table on the tab. Planted enrichment row (PGlite), jsdom.
+
 - 2026-12-13 P11 DONE. pattern-saved.js: table pattern_queries (lazy), routes list/save/load/delete/export/import (per person, model re-validated, no cohort id stored), "cohort changed since saved" on load; Saved queries panel on the tab. PGlite + jsdom; no real browser.
 
 - 2026-12-13 P10 DONE. English box on the tab (examples, AI notes, unmatched terms, blocks editable, Undo). jsdom only; no real LLM call.

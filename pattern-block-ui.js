@@ -4,7 +4,7 @@
 // systems and default systems (the person's saved choice per domain wins). Blocks with no data say "needs data". A coded block whose dictionary is
 // not built or is stale says "Build dictionary first" with a button that runs the same build as the Dictionary panel (POST /api/snomed/dictionary/build).
 // P6: blocks sit in nested AND / OR groups, any block or group can be NOT, moved (drag, or the "Move to" list) and undone. getModel() gives the query
-// model and VRQuery (pattern-query.js) checks it on every change. P11: the "Saved queries" panel saves, opens, exports, imports and deletes queries (routes in pattern-saved.js). The query lives in memory here; "Create query" (P7) shows the SQL the server compiles; "Run" (P8) finds the patients.
+// model and VRQuery (pattern-query.js) checks it on every change. P11: the "Saved queries" panel saves, opens, exports, imports and deletes queries (routes in pattern-saved.js). The query lives in memory here; "Create query" (P7) shows the SQL the server compiles; "Run" (P8) finds the patients; "Compare" (P12) runs it without and with enrichment.
 (function (root) {
   'use strict';
   const CODED = ['condition', 'lab', 'medication', 'procedure', 'allergy', 'immunization'];
@@ -155,6 +155,25 @@
       make.addEventListener('click', () => cohortForm(form));
       runEl.append(make, form);
     }
+    // P12: the same blocks without and with enrichment (V2 and V3, or V4 and V5), counts side by side. Nothing is saved.
+    async function compareQuery(pair) {
+      const model = getModel(), key = JSON.stringify(model), c = S.ctx && S.ctx.cohort ? S.ctx.cohort : null;
+      S.cmp = key; cmpEl.textContent = 'Comparing…';
+      let j;
+      try { j = await http('POST', '/api/pbuilder/compare', { model: c ? Object.assign({}, model, { cohortId: c.id }) : model, pair, cohortStamp: c && c.updated_at ? c.updated_at : undefined }); }
+      catch (e) { if (S.cmp === key) { cmpEl.textContent = ''; cmpEl.append(node('div', 'Could not compare: ' + e.message, 'color:#b00020;')); } return; }
+      if (S.cmp !== key) return;
+      cmpEl.textContent = '';
+      const cell = r => r.hidden ? 'hidden (under the minimum)' : r.total + ' patient' + (r.total === 1 ? '' : 's') + (r.percent === null ? '' : ' (' + r.percent + '%)');
+      const tb = node('table', undefined, 'border-collapse:collapse;margin:6px 0;'); tb.setAttribute('data-pb', 'compare-table');
+      const hr = node('tr'); for (const h of [j.low.mode.toUpperCase() + ' (no enrichment)', j.high.mode.toUpperCase() + ' (enrichment: ' + j.enrichUsed.join(', ') + ')', 'Difference']) hr.append(node('th', h, 'text-align:left;padding:2px 14px 2px 0;'));
+      const dr = node('tr'); dr.append(node('td', cell(j.low), 'padding:2px 14px 2px 0;'), node('td', cell(j.high), 'padding:2px 14px 2px 0;'), node('td', j.difference === null ? 'not shown' : (j.difference > 0 ? '+' : '') + j.difference, 'padding:2px 0;font-weight:600;'));
+      tb.append(hr, dr);
+      const sum = node('div', j.summary, 'font-weight:600;margin:8px 0 2px;'); sum.setAttribute('data-pb', 'compare-summary');
+      cmpEl.append(sum, tb);
+      for (const w of j.warnings || []) cmpEl.append(node('div', w, 'color:#b45309;'));
+      cmpEl.append(node('div', 'Only approved enrichment codes are used. Cohort ' + (j.cohort ? j.cohort.name + ' (' + j.cohortSize + ' patients)' : 'as selected') + ' · data as of ' + j.asOf + '.', 'color:#666;font-size:12px;'));
+    }
     // P8b: save the query as a cohort. The server compiles and checks it again; the preview shows its patient count and fills the description.
     function cohortForm(host) {
       host.textContent = '';
@@ -257,6 +276,7 @@
       const now = S.cat && S.root.children.length ? JSON.stringify(getModel()) : '';
       if (now !== S.compiled) { S.compiled = null; sqlEl.textContent = ''; }
       if (now !== S.ran) { S.ran = null; runEl.textContent = ''; }   // results of an older version of the query are removed
+      if (now !== S.cmp) { S.cmp = null; cmpEl.textContent = ''; }   // so is a comparison of modes (P12)
       if (!S.cat || !S.root.children.length) return;
       const r = validate();
       if (!r) { checkEl.append(node('div', 'The query checker did not load.', 'color:#b00020;')); return; }
@@ -264,6 +284,8 @@
         checkEl.append(node('div', 'The query is complete. Create query shows the SQL; Run finds the patients in the selected cohort.', 'color:#2e7d32;'));
         const go = node('button', 'Create query', 'padding:5px 14px;cursor:pointer;margin-top:6px;'); go.type = 'button'; go.setAttribute('data-act', 'create-query'); go.addEventListener('click', createQuery);
         const rn = node('button', 'Run', 'padding:5px 14px;cursor:pointer;margin:6px 0 0 6px;'); rn.type = 'button'; rn.setAttribute('data-act', 'run-query'); rn.addEventListener('click', () => runQuery(0)); checkEl.append(go, rn);
+        const pair = { v2: 'v2v3', v3: 'v2v3', v4: 'v4v5', v5: 'v4v5' }[modeOf(doc)];
+        if (pair) { const cb = node('button', pair === 'v2v3' ? 'Compare V2 and V3' : 'Compare V4 and V5', 'padding:5px 14px;cursor:pointer;margin:6px 0 0 6px;'); cb.type = 'button'; cb.setAttribute('data-act', 'compare-modes'); cb.title = 'Run the same blocks without and with enrichment and show both counts'; cb.addEventListener('click', () => compareQuery(pair)); checkEl.append(cb); }
         return;
       }
       checkEl.append(node('div', 'The query is not ready:', 'color:#b45309;font-weight:600;'));
@@ -284,6 +306,7 @@
     list.addEventListener('input', () => check()); list.addEventListener('change', () => check());
     const sqlEl = node('div', undefined, 'font-size:13px;'); sqlEl.setAttribute('data-pb', 'sql');
     const runEl = node('div', undefined, 'font-size:13px;margin-top:8px;'); runEl.setAttribute('data-pb', 'run'); runEl.setAttribute('aria-live', 'polite');
+    const cmpEl = node('div', undefined, 'font-size:13px;margin-top:8px;'); cmpEl.setAttribute('data-pb', 'compare'); cmpEl.setAttribute('aria-live', 'polite');
     // ---- P10: describe the patients in English. The server builds blocks (POST /api/pbuilder/ask); they land on the canvas to check and change. -------
     const EXAMPLES = ['Diabetic patients with HbA1c over 8 who were readmitted within 30 days', 'Heart failure on an ACE inhibitor but no beta blocker'];
     const eng = node('div', undefined, 'margin:8px 0;padding:8px 10px;border:1px solid #ddd;border-radius:8px;background:#fafafa;'); eng.setAttribute('data-pb', 'english');
@@ -406,7 +429,7 @@
       if (file.size > 256 * 1024) { svSay('The file is too large (limit 256 KB).', true); fileIn.value = ''; return; }
       const fr = new win.FileReader(); fr.onload = () => { importText(String(fr.result)); fileIn.value = ''; }; fr.onerror = () => svSay('Could not read the file.', true); fr.readAsText(file);
     });
-    box.append(head, msg, eng, sv, palette, tools, list, checkEl, sqlEl, runEl); el.appendChild(box);
+    box.append(head, msg, eng, sv, palette, tools, list, checkEl, sqlEl, runEl, cmpEl); el.appendChild(box);
 
     function say(t, bad) { msg.textContent = t || ''; msg.style.color = bad ? '#b00020' : ''; }
 

@@ -157,6 +157,26 @@ module.exports = async PGlite => {
     INSERT INTO code_enrichment (domain, text_key, system, code, display, status, reviewed_at) VALUES ('dx', 'sugar disease', '${SN}', '44054006', 'Type 2 diabetes mellitus', 'approved', now())`);
   await run('v2 ignores enrichment', 'AB', [DM], 'v2'); await run('v3 uses it', 'ABD', [DM], 'v3'); await run('v5 uses it', 'ABD', [DM], 'v5');
   rr = await PB.runModel(deps2, mb([DM], 'v3')); assert.deepStrictEqual(rr.ids, ['A', 'B', 'D'], 'an approved enrichment row adds D to the run'); rr = await PB.runModel(deps2, mb([DM], 'v2')); assert.deepStrictEqual(rr.ids, ['A', 'B']);
+  // ---- P12: compare modes. Same blocks, no enrichment vs approved enrichment: D is the one the enrichment adds ----
+  let cm = await PB.compareModes(deps2, { pair: 'v2v3', model: mb([DM], 'v2').model });
+  assert.deepStrictEqual([cm.low.mode, cm.low.total, cm.high.mode, cm.high.total, cm.difference], ['v2', 2, 'v3', 3, 1]); assert.strictEqual(cm.summary, 'Enrichment added 1 patient.');
+  assert.deepStrictEqual(cm.enrichUsed, ['dx']); assert.strictEqual(cm.enrichDefaulted, false); assert.strictEqual(cm.cohortSize, 5);
+  assert.ok(!('ids' in cm) && !('sql' in cm), 'counts only');
+  cm = await PB.compareModes(deps2, { pair: 'v4v5', model: mb([DM], 'v4').model }); assert.deepStrictEqual([cm.low.total, cm.high.total, cm.difference], [2, 3, 1]);
+  cm = await PB.compareModes(deps2, { pair: 'v2v3', model: Object.assign({}, mb([DM]).model, { enrich: ['rx'] }) });   // enrichment ticked for another domain: nothing added
+  assert.deepStrictEqual([cm.difference, cm.summary], [0, 'Enrichment changed nothing: both runs give 2 patients.']);
+  cm = await PB.compareModes(deps2, { pair: 'v2v3', model: Object.assign({}, mb([DM]).model, { enrich: [] }) });   // none ticked: all six, said so
+  assert.strictEqual(cm.enrichDefaulted, true); assert.strictEqual(cm.enrichUsed.length, 6); assert.strictEqual(cm.difference, 1); assert.ok(cm.warnings.some(w => /No enrichment domain was ticked/.test(w)));
+  cm = await PB.compareModes(deps2, { pair: 'v2v3', model: mb([DM, not(MET)], 'v2').model }); assert.deepStrictEqual([cm.low.total, cm.high.total, cm.difference], [1, 2, 1], 'D has no metformin, so NOT metformin keeps D');
+  // small cells: a hidden count hides the difference too
+  cm = await PB.compareModes(Object.assign({}, deps2, { minCell: 3 }), { pair: 'v2v3', model: mb([DM], 'v2').model });
+  assert.deepStrictEqual([cm.low.total, cm.low.hidden === null, cm.high.total, cm.difference], [null, false, 3, null]); assert.match(cm.summary, /minimum cell size/);
+  // refusals
+  const bad = b => assert.rejects(() => PB.compareModes(deps2, b), e => e.status === 400);
+  await bad({ model: mb([DM]).model }); await bad({ pair: 'v1v2', model: mb([DM]).model }); await bad({ pair: 'v2v3' }); await bad({ pair: 'v2v3', model: [] });
+  await bad({ pair: 'v2v3', model: Object.assign({}, mb([DM]).model, { enrich: 'dx' }) }); await bad({ pair: 'v2v3', model: Object.assign({}, mb([DM]).model, { enrich: ['zz'] }) });
+  await bad({ pair: 'v2v3', model: mb([{ block: 'lab', codes: [] }]).model });
+  await assert.rejects(() => PB.compareModes(deps2, { pair: 'v2v3', model: mb([DM]).model, cohortStamp: '2001-01-01T00:00:00Z' }), e => e.status === 409 && /edited/.test(e.message));
   // ---- P8b: create a cohort from the query (same store as POST /api/cohorts), then read it back the way the Analytics tab does ----
   await db.exec(`ALTER TABLE cohorts ADD COLUMN description text, ADD COLUMN source_query jsonb`);
   const store = { withCohortLock: async fn => fn({ query: q }), listBatchSuffixes: async () => ['q'] };

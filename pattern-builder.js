@@ -225,6 +225,31 @@ SELECT (SELECT count(*)::int FROM res) AS total, (SELECT count(*)::int FROM p) A
   };
 }
 
+// ---- P12: compare modes -----------------------------------------------------------------------------------------------
+// The same blocks run twice: V2 and V3 (no dates) or V4 and V5 (with dates). The first run has no enrichment, the second uses the approved
+// enrichment codes of the ticked domains (none ticked: all six, and the answer says so). Counts only; small cells are hidden as in a run,
+// and then the difference is not shown either. Two reads of the same cohort, nothing is written.
+const COMPARE_PAIRS = { v2v3: ['v2', 'v3'], v4v5: ['v4', 'v5'] };
+async function compareModes(deps, body) {
+  body = body || {};
+  const pair = COMPARE_PAIRS[body.pair];
+  if (!pair) throw httpBad('Choose V2 and V3, or V4 and V5.');
+  const m = body.model;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) throw httpBad('The query must be an object.');
+  if (m.enrich !== undefined && !Array.isArray(m.enrich)) throw httpBad('Enrich must list domains.');
+  const defaulted = !(m.enrich && m.enrich.length), enrichUsed = defaulted ? DOMAIN_ORDER.slice() : m.enrich;
+  const one = async (mode, enrich) => runModel(deps, { model: Object.assign({}, m, { mode, enrich }), page: 0, pageSize: 1, cohortStamp: body.cohortStamp });
+  const low = await one(pair[0], []), high = await one(pair[1], enrichUsed);
+  const side = r => ({ mode: r.mode, total: r.total, percent: r.percent, hidden: r.hidden });
+  const diff = low.total === null || high.total === null ? null : high.total - low.total;
+  const n = x => Math.abs(x) + ' patient' + (Math.abs(x) === 1 ? '' : 's');
+  const summary = diff === null ? 'One of the counts is under the minimum cell size, so the difference is not shown.'
+    : diff > 0 ? `Enrichment added ${n(diff)}.` : diff < 0 ? `Enrichment removed ${n(diff)} (a NOT block can lose patients when records gain codes).` : `Enrichment changed nothing: both runs give ${n(low.total)}.`;
+  const warnings = [...new Set([...(low.warnings || []), ...(high.warnings || [])])];
+  if (defaulted) warnings.push('No enrichment domain was ticked, so all six were used for the second run.');
+  return { pair: body.pair, enrichUsed, enrichDefaulted: defaulted, low: side(low), high: side(high), difference: diff, summary, cohort: high.cohort, cohortSize: high.cohortSize, asOf: high.asOf, warnings };
+}
+
 // ---- P8b: create a cohort from the query ---------------------------------------------------------------------------
 // The SQL is always compiled here from the model (nothing from the browser). scope 'narrow' = the selected cohort's criteria AND the pattern;
 // 'whole' = the pattern on the whole population. Before anything is saved, the patients the criteria select on the tables (how the Analytics tab reads a
@@ -340,6 +365,18 @@ function register(app, pool, engine, { fail, readPool, askModel, getConfig, fetc
     } catch (err) {
       if (err && (err.status === 400 || err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message, errors: err.errors });
       fail(res, 'Pattern Builder run', err);
+    }
+  });
+
+  // POST /api/pbuilder/compare { model, pair: 'v2v3' | 'v4v5', cohortStamp? } -> two counts side by side and the difference (P12)
+  if (app.post) app.post('/api/pbuilder/compare', async (req, res) => {
+    try {
+      const out = await compareModes({ pool, readPool, engine, expand: app.locals && app.locals.vrExpand }, req.body || {});
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, ...out });
+    } catch (err) {
+      if (err && (err.status === 400 || err.status === 404 || err.status === 409)) return res.status(err.status).json({ success: false, error: err.message, errors: err.errors });
+      fail(res, 'Pattern Builder compare', err);
     }
   });
 
@@ -464,6 +501,7 @@ module.exports.resolveForMode = resolveForMode;
 module.exports.enrichHint = enrichHint;
 module.exports.countFacts = countFacts;
 module.exports.compileModel = compileModel;
+module.exports.compareModes = compareModes;
 module.exports.runModel = runModel;
 module.exports.previewCohort = previewCohort;
 module.exports.saveCohort = saveCohort;
