@@ -18,7 +18,8 @@ function paths(env = process.env) {
 function ensureDefaults(env = process.env, dir = path.join(__dirname, 'disease-modules')) {
   const p = paths(env);
   let state; try { state = M.loadInstalled(p.file); } catch (e) { console.warn('[marketplace] the installed list is damaged; built-in modules are not seeded'); return []; }
-  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith('_')).sort().map(f => ({ id: f.replace(/\.json$/, ''), bytes: fs.readFileSync(path.join(dir, f)) })) : [];
+  const packOf = id => { const f = path.join(dir, 'rules', `${id}.rules.json`); return fs.existsSync(f) ? fs.readFileSync(f) : undefined; };   // S34.08d1: a version 2 built-in sits beside rules/<id>.rules.json
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith('_')).sort().map(f => { const id = f.replace(/\.json$/, ''), rulesBytes = packOf(id); return { id, bytes: fs.readFileSync(path.join(dir, f)), ...(rulesBytes ? { rulesBytes } : {}) }; }) : [];
   const next = M.seedDefaults(state, files, { by: 'built-in', at: new Date().toISOString().replace(/\.\d+Z$/, 'Z') }, { copiesDir: p.copies });
   if (next === state) return [];
   M.saveInstalled(p.file, next);

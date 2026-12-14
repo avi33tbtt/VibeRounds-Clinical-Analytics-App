@@ -111,3 +111,40 @@ test('a version 1 module installs as before: no pack, no rules on the item', asy
   assert.strictEqual(s1.items[0].rules, undefined);
   assert.deepStrictEqual(M.activeItems(s1, copies).items[0].content, v1);
 });
+
+// ---- S34.08d1: seeding the built-ins reads the pack ----
+const A = require('./market-active');
+const seedWho = { by: 'built-in', at: '2026-12-14T08:00:00Z' };
+
+test('seed: a version 2 built-in is seeded with its pack, and the active content is the same profile as the version 1 file', () => {
+  const copies = fs.mkdtempSync(path.join(os.tmpdir(), 'seed2-')), { body, packBytes } = split(v1);
+  const s = M.seedDefaults(M.emptyInstalled(), [{ id: 'dm2', bytes: Buffer.from(JSON.stringify(body)), rulesBytes: packBytes }], seedWho, { copiesDir: copies });
+  assert.strictEqual(s.items[0].rules.checksum, 'sha256:' + sha(packBytes));
+  assert.ok(M.validateInstalled(s).ok);
+  assert.deepStrictEqual(M.activeItems(s, copies).items[0].content, v1);
+});
+
+test('seed: a version 2 built-in without its pack, a stray pack, or a pack that is not the pinned one is refused; nothing is written', () => {
+  const copies = fs.mkdtempSync(path.join(os.tmpdir(), 'seed2-')), { body, packBytes } = split(v1), b = Buffer.from(JSON.stringify(body));
+  assert.throws(() => M.seedDefaults(M.emptyInstalled(), [{ id: 'dm2', bytes: b }], seedWho, { copiesDir: copies }), /rule pack is missing/);
+  assert.throws(() => M.seedDefaults(M.emptyInstalled(), [{ id: 'dm2', bytes: Buffer.from(JSON.stringify(v1)), rulesBytes: packBytes }], seedWho, { copiesDir: copies }), /not a version 2 module that takes one/);
+  assert.throws(() => M.seedDefaults(M.emptyInstalled(), [{ id: 'dm2', bytes: b, rulesBytes: Buffer.concat([packBytes, Buffer.from(' ')]) }], seedWho, { copiesDir: copies }), /checksum differs/);
+  assert.deepStrictEqual(listCopies(copies), []);
+});
+
+test('ensureDefaults: reads rules/<id>.rules.json beside a version 2 built-in and seeds both; a second call seeds nothing', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ens-')), dir = path.join(root, 'disease-modules'), data = path.join(root, 'data');
+  const { body, packBytes } = split(v1);
+  fs.mkdirSync(path.join(dir, 'rules'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'dm2.json'), JSON.stringify(body)); fs.writeFileSync(path.join(dir, 'rules', 'dm2.rules.json'), packBytes);
+  const env = { MARKET_DATA_DIR: data };
+  assert.deepStrictEqual(A.ensureDefaults(env, dir), ['dm2']);
+  assert.deepStrictEqual(A.ensureDefaults(env, dir), []);
+  const a = A.active(env);
+  assert.deepStrictEqual(a.problems, []);
+  assert.deepStrictEqual(a.items[0].content, v1);
+  assert.deepStrictEqual(a.seeded, ['dm2']);
+  // the loader leaves the built-in file out and uses the installed pair
+  const r = DM.loadProfilesChecked(dir, a);
+  assert.deepStrictEqual([r.errors, r.profiles.get('dm2')], [[], v1]);
+});

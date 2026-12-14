@@ -9,7 +9,7 @@
 //   setOn(state, { kind, id }, on, who) / removeItem(state, { kind, id }, who)
 //   readInstalled(state, copiesDir)  -> [{ item, content }] only copies whose bytes still have the pinned checksum
 //   activeItems(state, copiesDir)    -> { items: [{ item, content }], problems: [{ kind, id, error }] } ONLY items that are on (S3.11c2); an on item whose copy is missing, altered or not JSON is a problem, never used
-//   seedDefaults(state, files, { by, at }, { copiesDir })  -> new state (S13.06b1). The built-in modules (DM2, HTN, CKD...) become installed items, once each: `files` is [{ id, bytes }],
+//   seedDefaults(state, files, { by, at }, { copiesDir })  -> new state (S13.06b1; S34.08d1: a version 2 file is `{ id, bytes, rulesBytes }` and is seeded with its pack, both or neither). The built-in modules (DM2, HTN, CKD...) become installed items, once each: `files` is [{ id, bytes }],
 //                                     recorded as a `seed` history entry (who: the app) and a pinned copy; an id that has a `seed` entry is never seeded again, so a removed one stays removed
 //   seededIds(state)                  -> ids that were seeded at any time (the loader leaves the built-in file of these out and uses the installed copy, or nothing if removed)
 // S34.08c: a version 2 module (schema vibe-rounds-disease-module/2) comes with its rule pack (fhir/cohort/modules/rules/<id>.rules.json, role disease-rules). Both are checked against the
@@ -87,6 +87,13 @@ function saveInstalled(file, state) {
 const copyPath = (dir, x) => path.join(dir, x.kind, `${x.id}.${x.checksum.replace('sha256:', '')}.json`);
 const rulesCopyPath = (dir, x) => path.join(dir, x.kind, `${x.id}.${x.checksum.replace('sha256:', '')}.rules.json`);   // beside its body, named by the body's checksum
 
+// Writes copies [[file, bytes], ...] all or none: a failed write removes the ones already written, then throws.
+function writeAll(files) {
+  const written = [];
+  try { for (const [f, b] of files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, b); written.push(f); } }
+  catch (e) { for (const f of written) { try { fs.unlinkSync(f); } catch (e2) { /* already gone */ } } throw e; }
+}
+
 function installItem(state, mp, { kind, id }, { by, at } = {}, { copiesDir } = {}) {
   checked(state);
   const item = offered(mp).find(x => x.kind === kind && x.id === id);
@@ -109,10 +116,7 @@ function installItem(state, mp, { kind, id }, { by, at } = {}, { copiesDir } = {
   const entry = { kind, id, version: item.version, checksum: item.checksum, status: item.status, draft: item.draft, title: item.title, path: item.path, on: true, sliceId: null, by, at, ...(item.rules ? { rules: { checksum: item.rules.checksum } } : {}) };
   const next = checked({ ...state, items: [...state.items.filter(x => x !== old), entry].sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1)), history: [...state.history, { action: 'install', kind, id, version: item.version, checksum: item.checksum, by, at }] });
   if (copiesDir) {   // both copies or neither: a failed second write removes the first
-    const files = [[copyPath(copiesDir, entry), bytes], ...(packBytes ? [[rulesCopyPath(copiesDir, entry), packBytes]] : [])];
-    const written = [];
-    try { for (const [f, b] of files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, b); written.push(f); } }
-    catch (e) { for (const f of written) { try { fs.unlinkSync(f); } catch (e2) { /* already gone */ } } throw e; }
+    writeAll([[copyPath(copiesDir, entry), bytes], ...(packBytes ? [[rulesCopyPath(copiesDir, entry), packBytes]] : [])]);
   }
   return next;
 }
@@ -138,12 +142,17 @@ function seedDefaults(state, files, { by, at } = {}, { copiesDir } = {}) {
     if (done.has(f.id)) continue;
     if (typeof f.id !== 'string' || !ID.test(f.id)) throw new Error(`seed: bad id ${JSON.stringify(f.id)}`);
     const c = JSON.parse(Buffer.from(f.bytes).toString('utf8')), checksum = 'sha256:' + sha(f.bytes);
+    // S34.08d1: a version 2 built-in is seeded with its rule pack (f.rulesBytes), both or neither; a version 1 built-in has none
+    const v2 = c && c.schema === BODY_SCHEMA && c.includes === undefined;
+    if (v2 && f.rulesBytes === undefined) throw new Error(`seed: ${f.id} is a version 2 module and its rule pack is missing`);
+    if (!v2 && f.rulesBytes !== undefined) throw new Error(`seed: ${f.id} has a rule pack but is not a version 2 module that takes one`);
+    if (v2) { try { joinRules(c, f.rulesBytes); } catch (e) { throw new Error(`seed: ${f.id}: ${e.message}`); } }
     const status = typeof c.status === 'string' ? c.status : 'demo';
     const version = typeof c.version === 'string' && c.version ? c.version : 'sha-' + checksum.slice(7, 15);
     const own = next.items.find(x => keyOf(x) === keyOf({ kind: 'module', id: f.id }));   // an admin's own install of this id wins: only the marker is written
-    const entry = own ? null : { kind: 'module', id: f.id, version, checksum, status, draft: status !== 'reviewed', title: typeof c.title === 'string' ? c.title : f.id, path: `disease-modules/${f.id}.json`, on: true, sliceId: null, by, at };
+    const entry = own ? null : { kind: 'module', id: f.id, version, checksum, status, draft: status !== 'reviewed', title: typeof c.title === 'string' ? c.title : f.id, path: `disease-modules/${f.id}.json`, on: true, sliceId: null, by, at, ...(v2 ? { rules: { checksum: 'sha256:' + sha(f.rulesBytes) } } : {}) };
     next = checked({ ...next, items: entry ? [...next.items, entry].sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1)) : next.items, history: [...next.history, { action: 'seed', kind: 'module', id: f.id, version: own ? own.version : version, checksum: own ? own.checksum : checksum, by, at }] });
-    if (entry && copiesDir) { const file = copyPath(copiesDir, entry); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, f.bytes); }
+    if (entry && copiesDir) writeAll([[copyPath(copiesDir, entry), f.bytes], ...(v2 ? [[rulesCopyPath(copiesDir, entry), f.rulesBytes]] : [])]);
   }
   return next;
 }
