@@ -13,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { validateV2Fields } = require('./market-copy/scripts/package-v2-schema');
+const { validateV2Fields, validateReviewer } = require('./market-copy/scripts/package-v2-schema');
 const { joinRules, BODY_SCHEMA, checksum } = require('./disease-rules');
 const { validateProfile } = require('./disease-module');
 
@@ -95,7 +95,8 @@ function exportProfile(key, { out = path.join(__dirname, 'export', 'v2'), dir = 
 }
 
 // The manifest alone: shape, the Marketplace's v2 field rules, drafts only, dataEgress, and the package checksum.
-function checkManifest(m) {
+// allowReviewed (import only): a package may be draft or reviewed; reviewed needs a named reviewer, a date and a scope. An export is always a draft.
+function checkManifest(m, { allowReviewed = false } = {}) {
   if (!isObj(m)) return ['package.json: must be an object'];
   const out = [];
   for (const k of Object.keys(m)) if (!MANIFEST_FIELDS.includes(k)) out.push(`package.json: unknown field "${k}"`);
@@ -103,7 +104,7 @@ function checkManifest(m) {
   if (m.type !== 'disease-module') out.push('type: must be "disease-module"');
   if (typeof m.id !== 'string' || !KEY.test(m.id)) out.push('id: must be a plain lower-case key');
   if (typeof m.version !== 'string' || !m.version) out.push('version: is required');
-  if (m.status !== 'draft') out.push('status: an exported profile is a draft; review happens in the Marketplace');
+  if (allowReviewed ? !['draft', 'reviewed'].includes(m.status) : m.status !== 'draft') out.push(allowReviewed ? 'status: must be draft or reviewed' : 'status: an exported profile is a draft; review happens in the Marketplace');
   if (!['none', 'external'].includes(m.dataEgress)) out.push('dataEgress: must be "none" or "external" (it is required)');
   else if (m.dataEgress !== 'none') out.push('dataEgress: a Cohort profile runs inside read-only queries and sends nothing out; it must be "none"');
   for (const f of ['publisher', 'origin', 'runtime', 'compatibleApps']) if (m[f] === undefined) out.push(`${f}: is required`);
@@ -111,7 +112,13 @@ function checkManifest(m) {
   if (isObj(m.runtime) && Array.isArray(m.runtime.requires) && m.runtime.requires.length) out.push('runtime: a Cohort profile needs no capability (requires must be empty)');
   const g = m.governance;
   if (!isObj(g) || typeof g.provenance !== 'string' || !g.provenance.trim()) out.push('governance.provenance: is required (who or what wrote it)');
-  if (isObj(g)) for (const k of ['reviewer', 'coReviewers', 'reviewedOn', 'scope', 'endorsedBy']) if (g[k] !== undefined) out.push(`governance.${k}: a draft carries no review record`);
+  if (isObj(g) && m.status === 'reviewed') {   // S34.10: a non-demo package needs its reviewed-by record, in words
+    if (g.reviewer === undefined || g.reviewer === '') out.push('governance.reviewer: a reviewed package must name who reviewed it (name and role)');
+    else if (typeof g.reviewer === 'string') out.push('governance.reviewer: must be { name, role } (plain text is not enough for a reviewed profile)');
+    else out.push(...validateReviewer(g.reviewer, 'governance.reviewer'));
+    if (!(typeof g.reviewedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(g.reviewedOn))) out.push('governance.reviewedOn: a reviewed package needs the review date (YYYY-MM-DD)');
+    if (!(typeof g.scope === 'string' && g.scope.trim())) out.push('governance.scope: a reviewed package must say what was reviewed');
+  } else if (isObj(g)) for (const k of ['reviewer', 'coReviewers', 'reviewedOn', 'scope', 'endorsedBy']) if (g[k] !== undefined) out.push(`governance.${k}: a draft carries no review record`);
   if (isObj(g) && !(typeof g.license === 'string' && g.license.trim())) out.push('governance.license: is required');
   if (!Array.isArray(m.files) || m.files.length === 0) return [...out, 'files: must be a non-empty list'];
   const seen = new Set();
@@ -128,10 +135,10 @@ function checkManifest(m) {
 }
 
 // A folder as written by exportProfile: the manifest, every file by its checksum and size, no file that is not listed, and the pair joins and validates as the loader would.
-function checkPackage(packageDir) {
+function checkPackage(packageDir, opts = {}) {
   let m;
   try { m = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8')); } catch { return ['package.json: missing or not JSON']; }
-  const out = checkManifest(m);
+  const out = checkManifest(m, opts);
   if (out.length) return out;
   const bytes = new Map();
   for (const f of m.files) {
@@ -157,7 +164,7 @@ function checkPackage(packageDir) {
   return out;
 }
 
-module.exports = { FORMAT, PackageError, exportProfile, checkPackage, checkManifest, packageChecksum };
+module.exports = { FORMAT, PackageError, exportProfile, checkPackage, checkManifest, packageChecksum, BODY_REL, RULES_REL };
 
 if (require.main === module) {
   const args = process.argv.slice(2);

@@ -107,8 +107,10 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `market-ui.js` (95 lines): Marketplace install, screen (S3.11c1; S13.06b3: the built-in modules show as installed, "built in", and a removed one is offered again after a Sync). Card in the Import d
 - `market-ui.test.js` (25 lines): S3.11c1: the Marketplace card in the Import data tab and its script. The browser check is market-ui.check.py.
 - `market-use.test.js` (131 lines): S3.11c2b: installed Marketplace modules that are ON are used from the next server start. Off, removed and altered copies are not.
-- `package-export.js` (174 lines): S34.09 (Z2): export one built-in disease profile as a package in format v2 (manifest, file checksums, `dataEgress`, drafts only); `checkPackage` checks a folder. Data only, nothing is published.
+- `package-export.js` (181 lines): S34.09 (Z2): export one built-in disease profile as a package in format v2 (manifest, file checksums, `dataEgress`, drafts only); `checkPackage` checks a folder. Data only, nothing is published.
 - `package-export.test.js` (113 lines): S34.09: every built-in profile exports; planted faults are refused in words; the Marketplace's own checkers accept the files.
+- `package-import.js` (97 lines): S34.10 (Z3): import one disease-profile package into disease-modules/ after the manifest, checksum, join and validateProfile checks; reviewed needs a named reviewer; both files or neither; never replaces a profile.
+- `package-import.test.js` (131 lines): S34.10: round trip of all four profiles; an unreviewed non-demo package, a tampered or extra file, a changed pin, a bad number and a profile already present are refused.
 - `pathways.js` (586 lines): Care pathways: what the patients of the current scope actually went through after a chosen diagnosis.
 - `pattern-ask.js` (185 lines): Pattern Builder, English to query (task P9). POST /api/pbuilder/ask { question, mode, enrich } -> { model, notes, unmatched, explain, warnings }.
 - `pattern-block-ui.js` (701 lines): Pattern block palette (task P5b). Fills #pbBlocks on the Patterns tab. Text nodes only, never HTML strings.
@@ -143,7 +145,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `vaccine-custom-sql-check.js` (61 lines): id, sex, birth, diabetes?, [dose dates]
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (53 lines)
-- `ARCHITECTURE.md` (330 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (341 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
