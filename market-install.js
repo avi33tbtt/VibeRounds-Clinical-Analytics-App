@@ -163,7 +163,10 @@ function loadCopy(item, copiesDir) {
   try { b = fs.readFileSync(copyPath(copiesDir, item)); } catch (e) { throw new Error('the installed copy cannot be read'); }
   if ('sha256:' + sha(b) !== item.checksum) throw new Error('the installed copy no longer matches its checksum');
   let content; try { content = JSON.parse(b.toString('utf8')); } catch (e) { throw new Error('the installed copy cannot be read'); }
-  if (!item.rules) return content;
+  if (!item.rules) {   // S34.09 fix: a version 2 combined profile (`includes`) has no pack of its own but must still be joined to the version 1 shape; any other version 2 body without its pin is refused in words
+    if (content && content.schema === BODY_SCHEMA) { try { return joinRules(content, undefined); } catch (e) { throw new Error(e.message); } }
+    return content;
+  }
   let pb; try { pb = fs.readFileSync(rulesCopyPath(copiesDir, item)); } catch (e) { throw new Error('the installed rule pack is missing'); }
   if ('sha256:' + sha(pb) !== item.rules.checksum) throw new Error('the installed rule pack no longer matches its checksum');
   try { return joinRules(content, pb); } catch (e) { throw new Error(e.message); }

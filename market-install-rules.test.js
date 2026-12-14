@@ -148,3 +148,19 @@ test('ensureDefaults: reads rules/<id>.rules.json beside a version 2 built-in an
   const r = DM.loadProfilesChecked(dir, a);
   assert.deepStrictEqual([r.errors, r.profiles.get('dm2')], [[], v1]);
 });
+
+test('S34.09 fix: every built-in (ckd, dm2, htn and the combined dm2-htn, a version 2 body with no pack) is seeded and read back as its joined profile, no problems', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mi-all-'));
+  const env = { MARKET_DATA_DIR: dir };
+  const A = require('./market-active');
+  A.ensureDefaults(env);
+  const { items, problems } = A.active(env);
+  assert.deepStrictEqual(problems, []);
+  for (const key of ['ckd', 'dm2', 'htn', 'dm2-htn']) {
+    const it = items.find(i => i.item.id === key);
+    assert.ok(it, `${key} is active`);
+    assert.strictEqual(it.content.schema, 'vibe-rounds-disease-module/1', `${key} comes back in the version 1 shape`);
+    assert.deepStrictEqual(it.content, R.readBuiltin(key), `${key} is the same joined profile as the built-in`);
+    assert.ok(DM.validateProfile(it.content).ok, `${key} validates`);
+  }
+});

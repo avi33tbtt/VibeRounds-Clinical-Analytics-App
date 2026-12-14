@@ -25,6 +25,11 @@
       "sha256": "60ab7fa8a6718c43b57e04a749fd42f7a957f0d04671ca0c227565b25f65c859"
     },
     {
+      "upstream": "scripts/package-v2-schema.js",
+      "local": "market-copy/scripts/package-v2-schema.js",
+      "sha256": "c857e6866e313dff32fb30923e910d6053223c3975cd075267be96c55631af03"
+    },
+    {
       "upstream": "encyclopedia/encyclopedia-element/ckd.core/0.1.0.json",
       "local": "market-copy/encyclopedia/encyclopedia-element/ckd.core/0.1.0.json",
       "sha256": "b85a8fc2e51be1eee7d5a7d3cc826f13c8b75ad20d676a31b5357b311fecb23b"

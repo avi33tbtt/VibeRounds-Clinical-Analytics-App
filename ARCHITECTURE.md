@@ -107,6 +107,8 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `market-ui.js` (95 lines): Marketplace install, screen (S3.11c1; S13.06b3: the built-in modules show as installed, "built in", and a removed one is offered again after a Sync). Card in the Import d
 - `market-ui.test.js` (25 lines): S3.11c1: the Marketplace card in the Import data tab and its script. The browser check is market-ui.check.py.
 - `market-use.test.js` (131 lines): S3.11c2b: installed Marketplace modules that are ON are used from the next server start. Off, removed and altered copies are not.
+- `package-export.js` (174 lines): S34.09 (Z2): export one built-in disease profile as a package in format v2 (manifest, file checksums, `dataEgress`, drafts only); `checkPackage` checks a folder. Data only, nothing is published.
+- `package-export.test.js` (113 lines): S34.09: every built-in profile exports; planted faults are refused in words; the Marketplace's own checkers accept the files.
 - `pathways.js` (586 lines): Care pathways: what the patients of the current scope actually went through after a chosen diagnosis.
 - `pattern-ask.js` (185 lines): Pattern Builder, English to query (task P9). POST /api/pbuilder/ask { question, mode, enrich } -> { model, notes, unmatched, explain, warnings }.
 - `pattern-block-ui.js` (701 lines): Pattern block palette (task P5b). Fills #pbBlocks on the Patterns tab. Text nodes only, never HTML strings.
@@ -328,6 +330,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `analytics-spec-reader.js` (69 lines): Encyclopedia chunk 7.3 (S7.09d): the one reader the Case and Cohort apps can reuse for an analytics spec. No LLM, no network, no patient data.
 - `analytics-spec-schema.js` (136 lines): Encyclopedia chunk 4.4: analytics specs, what the case and cohort apps may compute on elements. Pure, no dependencies.
 - `graph-queries.js` (110 lines): Encyclopedia chunk 3.4: graph queries over the relation sets. By code and id only, no LLM, no patient data kept. Prototype, synthetic data only.
+- `package-v2-schema.js` (231 lines): S25.02 (W73): package format v2, ONE schema. Copied from the Marketplace; the export uses it for the v2 fields.
 - `resolve-inbound.js` (69 lines): Encyclopedia chunk 2.3: inbound resolver, a code from any system -> element. By code only, no LLM, no network, no patient data.
 
 ### `market-copy/shared/`
