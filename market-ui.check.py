@@ -3,6 +3,11 @@
 import hashlib, json, os, socket, subprocess, sys, tempfile, time, urllib.request
 from playwright.sync_api import sync_playwright
 root = os.path.dirname(os.path.abspath(__file__))
+def until(pg, js, arg=None, timeout=15000):   # polls: the page's Content-Security-Policy can make wait_for_function fail
+    for _ in range(timeout // 100):
+        if pg.evaluate(js, arg): return
+        pg.wait_for_timeout(100)
+    raise TimeoutError(js)
 ok = fail = 0
 def check(name, cond):
     global ok, fail
@@ -27,7 +32,7 @@ def start():
         try: urllib.request.urlopen(base + '/market-ui.js'); break
         except Exception: time.sleep(0.1)
     return srv, base, data
-def msg(pg, part): pg.wait_for_function('t => document.getElementById("mkMsg").textContent.includes(t)', arg=part)
+def msg(pg, part): until(pg, 't => document.getElementById("mkMsg").textContent.includes(t)', arg=part)
 with sync_playwright() as p:
     b = p.chromium.launch()
     for w in (1200, 375):

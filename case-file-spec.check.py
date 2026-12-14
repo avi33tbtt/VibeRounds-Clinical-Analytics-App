@@ -5,6 +5,11 @@ from playwright.sync_api import sync_playwright
 root = os.path.dirname(os.path.abspath(__file__))
 fx = lambda n: os.path.join(root, 'fixtures', 'emr-bundles', n + '.json')
 ok = fail = 0
+def until(pg, js, secs=15):   # polls: the page's Content-Security-Policy blocks wait_for_function
+    for _ in range(secs * 10):
+        if pg.evaluate(js): return
+        pg.wait_for_timeout(100)
+    raise TimeoutError(js)
 def check(name, cond):
     global ok, fail
     if cond: ok += 1
@@ -33,7 +38,7 @@ with sync_playwright() as p:
                 pg.goto(base + '/', wait_until='domcontentloaded'); pg.click('.tab[data-tab="tab4"]')
                 def run(*names):
                     pg.set_input_files('#cfFiles', [fx(n) for n in names]); pg.click('#cfCheck')
-                    pg.wait_for_function("document.getElementById('cfMsg').textContent.startsWith('Checked')", timeout=15000)
+                    until(pg, "document.getElementById('cfMsg').textContent.startsWith('Checked')")
                     return pg.inner_text('#cfSpecs')
                 t = run('pt-dm2htn-c', 'pt-dm2-a', 'pt-fever-d')
                 if mode == 'demo':

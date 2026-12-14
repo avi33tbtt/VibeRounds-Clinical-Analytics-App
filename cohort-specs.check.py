@@ -5,6 +5,11 @@ from playwright.sync_api import sync_playwright
 root = os.path.dirname(os.path.abspath(__file__)); DB = os.environ.get('TEST_DATABASE_URL')
 if not DB: print('TEST_DATABASE_URL not set'); sys.exit(2)
 ok = fail = 0
+def until(pg, js, secs=15):   # polls: the page's Content-Security-Policy blocks wait_for_function
+    for _ in range(secs * 10):
+        if pg.evaluate(js): return
+        pg.wait_for_timeout(100)
+    raise TimeoutError(js)
 def check(name, cond):
     global ok, fail
     if cond: ok += 1
@@ -46,10 +51,10 @@ with sync_playwright() as p:
                 pg.route(lambda u: not u.startswith((base, 'data:')), lambda r: r.abort())
                 pg.on('request', lambda q: outside.append(q.url) if not q.url.startswith((base, 'data:', 'https://fonts.googleapis.com/', 'https://fonts.gstatic.com/')) else None)
                 pg.goto(base + '/', wait_until='domcontentloaded'); pg.click('.tab[data-tab="tab6"]')
-                pg.click('#csCard summary'); pg.wait_for_function("document.getElementById('csCohort').options.length >= 2")
+                pg.click('#csCard summary'); until(pg, "document.getElementById('csCohort').options.length >= 2")
                 def run(name):
                     pg.select_option('#csCohort', label=name); pg.click('#csCount')
-                    pg.wait_for_function("document.getElementById('csMsg').textContent.startsWith('Counted')", timeout=15000)
+                    until(pg, "document.getElementById('csMsg').textContent.startsWith('Counted')")
                     return pg.inner_text('#csResult')
                 t = run('Everyone')
                 if mode == 'demo': check(tag + 'everyone: 4 patients, ready 1, partial 1, missing 2, draft, measure named', '4 patient(s)' in t and 'ready in 1, partial in 1, missing in 2' in t and '(draft)' in t and 'Days since the last HbA1c' in t)
@@ -59,7 +64,7 @@ with sync_playwright() as p:
                 else: check(tag + 'first two, no demo: missing in 2', '2 patient(s)' in t and 'missing in 2' in t)
                 check(tag + 'plain text, one card per spec, no patient id', pg.locator('#csResult .cs-spec').count() == 1 and pg.locator('#csResult script, #csResult a, #csResult button').count() == 0 and 'ux1' not in pg.inner_text('#csCard'))
                 pg.select_option('#csCohort', label='Everyone'); check(tag + 'choosing another cohort clears the result', pg.inner_text('#csResult') == '')
-                pg.focus('#csCount'); pg.keyboard.press('Enter'); pg.wait_for_function("document.getElementById('csMsg').textContent.startsWith('Counted')"); check(tag + 'works by keyboard', 'patient(s)' in pg.inner_text('#csResult'))
+                pg.focus('#csCount'); pg.keyboard.press('Enter'); until(pg, "document.getElementById('csMsg').textContent.startsWith('Counted')"); check(tag + 'works by keyboard', 'patient(s)' in pg.inner_text('#csResult'))
                 check(tag + 'no sideways scroll', pg.evaluate('document.documentElement.scrollWidth <= window.innerWidth'))
                 check(tag + 'no page error ' + str(errors), not errors); check(tag + 'no outside request ' + str(outside), not outside)
                 pg.close()
