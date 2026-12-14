@@ -1,0 +1,50 @@
+{
+  "source_id": "vibe-emr",
+  "name": "Vibe Rounds EMR (FHIR edition)",
+  "fhir_version": "4.0.1",
+  "base_url": {
+    "env": "EMR_FHIR_BASE"
+  },
+  "profiles": [],
+  "terminology": [
+    "snomed",
+    "loinc",
+    "rxnorm",
+    "ucum",
+    "cvx",
+    "local"
+  ],
+  "capabilities": {
+    "resources": {
+      "Patient": [
+        "read",
+        "search-type"
+      ],
+      "Encounter": [
+        "read",
+        "search-type"
+      ],
+      "Condition": [
+        "read",
+        "search-type"
+      ],
+      "Observation": [
+        "read",
+        "search-type"
+      ],
+      "MedicationRequest": [
+        "read",
+        "search-type"
+      ],
+      "AllergyIntolerance": [
+        "read",
+        "search-type"
+      ]
+    }
+  },
+  "auth": {
+    "type": "smart-backend"
+  },
+  "verified": false,
+  "notes": "Read and search only, the six types of D-19b. The base is the public URL of the EMR plus /api/fhir. A signed-in session also works; a connector uses SMART Backend Services. No profile is claimed."
+}

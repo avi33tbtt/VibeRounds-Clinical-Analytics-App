@@ -28,6 +28,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 |---|---|
 | plan / tracker | `PLAN.md`, `DISEASE_MODULE_PLAN_AND_TRACKER.md` (grep) |
 | Pattern Builder (Patterns tab) | `PATTERNS_TRACKER.md` first, then only the file it names in `docs/tracker/`; README "Pattern Builder"; `npm run check:pbuilder` |
+| one canonical patient read from a FHIR source (S27.03c2) | `ehr-source-read.js` (uses the connector's auth), `interop/` (pinned copies from the EMR repo, never edit), `ehr-source-read.test.js` |
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
 | which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `case-file-ui.js` (Import data tab card), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js`, `case-file-ui.test.js`; the same route and card also answer which analytics specs the files can feed (S7.09c3): `spec-check.js`, `case-file-spec.check.py` (browser check) |
@@ -77,6 +78,8 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `drug-codes-sql-check.js` (70 lines): p1..p12 have diabetes (onset 2024-01-01). p1..p10 get drug 1 every 30 days from 2024-02-01 (p9, p10 stop after two fills); p1..p4 start drug 2 later; p5 starts it first.
 - `e2e-cohort-binding.js` (76 lines): End-to-end check of cohort <-> population binding against a RUNNING server (default http://localhost:3055) with
 - `ehr-private-address.test.js` (58 lines): S8.15g5b (finding 18): the FHIR fetch refuses names that lead to a private network. No database; DNS is faked.
+- `ehr-source-read.js` (16 lines): ehr-source-read.js: S27.03c2: one canonical patient read from a registry source, through the shared adapter, with the FHIR connector's own sign-in and URL guards (knowled
+- `ehr-source-read.test.js` (57 lines): S27.03c2: the shared source adapter read through the FHIR connector's own auth, against a mock source on loopback. PROTOTYPE. Synthetic data only.
 - `emr-readonly.test.js` (101 lines): FHIR_EMR_INTEGRATION.md EMR-3 on a REAL database with REAL roles: `vibe_readonly`, made by this repo's db-readonly.sql, reads the EMR feed
 - `emr-rows.test.js` (104 lines): FHIR_EMR_INTEGRATION.md EMR-2: cohorts and disease modules on EMR-shaped rows. Starts the real server on a REAL database. PROTOTYPE. Synthetic data only.
 - `event-custom-sql-check.js` (82 lines)
@@ -98,8 +101,8 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `market-active.js` (36 lines): Where the Marketplace installs live (S3.11b). PROTOTYPE. Synthetic data only.
 - `market-copy-sync.js` (85 lines): S7.09b2: byte-identical copy of what the analytics-spec reader needs, from a Marketplace clone, into market-copy/ with market-copy/PROVENANCE.json.
 - `market-copy.test.js` (70 lines): S7.09c1: the Marketplace copy and its provenance. PROTOTYPE. Synthetic data only. Not for clinical use.
-- `market-install-rules.test.js` (150 lines): S34.08c: a version 2 module is installed with its rule pack, both or neither; the loader reads the installed pack. PROTOTYPE. Synthetic data only.
-- `market-install.js` (188 lines): S3.11a: what the Marketplace offers the Cohort app (disease modules), and the record of what an admin installed. PROTOTYPE. Synthetic data only.
+- `market-install-rules.test.js` (166 lines): S34.08c: a version 2 module is installed with its rule pack, both or neither; the loader reads the installed pack. PROTOTYPE. Synthetic data only.
+- `market-install.js` (191 lines): S3.11a: what the Marketplace offers the Cohort app (disease modules), and the record of what an admin installed. PROTOTYPE. Synthetic data only.
 - `market-install.test.js` (124 lines): S3.11a: verified read, install record, tampered file refused. A small Marketplace is built in a temp folder; no network, no database.
 - `market-routes.js` (96 lines): S3.11b: Marketplace install routes for the Cohort app (disease modules). PROTOTYPE. Synthetic data only. Admin only (security.js ROUTE_PERMISSIONS: market:admin).
 - `market-routes.test.js` (168 lines): S3.11b: /api/market/* with the real sign-in and audit code of this app (in-memory stores, a small Marketplace in a temp folder; no network, no database).
@@ -107,10 +110,10 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `market-ui.js` (95 lines): Marketplace install, screen (S3.11c1; S13.06b3: the built-in modules show as installed, "built in", and a removed one is offered again after a Sync). Card in the Import d
 - `market-ui.test.js` (25 lines): S3.11c1: the Marketplace card in the Import data tab and its script. The browser check is market-ui.check.py.
 - `market-use.test.js` (131 lines): S3.11c2b: installed Marketplace modules that are ON are used from the next server start. Off, removed and altered copies are not.
-- `package-export.js` (181 lines): S34.09 (Z2): export one built-in disease profile as a package in format v2 (manifest, file checksums, `dataEgress`, drafts only); `checkPackage` checks a folder. Data only, nothing is published.
-- `package-export.test.js` (113 lines): S34.09: every built-in profile exports; planted faults are refused in words; the Marketplace's own checkers accept the files.
-- `package-import.js` (97 lines): S34.10 (Z3): import one disease-profile package into disease-modules/ after the manifest, checksum, join and validateProfile checks; reviewed needs a named reviewer; both files or neither; never replaces a profile.
-- `package-import.test.js` (131 lines): S34.10: round trip of all four profiles; an unreviewed non-demo package, a tampered or extra file, a changed pin, a bad number and a profile already present are refused.
+- `package-export.js` (181 lines): S34.09 (Z2): export one built-in disease profile as a package in format v2. PROTOTYPE. Synthetic data only. Not for clinical use.
+- `package-export.test.js` (113 lines): S34.09: a disease profile exports as a package in format v2; planted faults are refused in words; the Marketplace accepts the files. PROTOTYPE. Synthetic data only.
+- `package-import.js` (97 lines): S34.10 (Z3): import one disease-profile package (the folder layout of package-export.js, format v2) into disease-modules/. PROTOTYPE. Synthetic data only. Not for clinica
+- `package-import.test.js` (131 lines): S34.10: a disease-profile package is imported into disease-modules/ after the same checks as the loader; an unreviewed non-demo package is refused. PROTOTYPE. Synthetic d
 - `pathways.js` (586 lines): Care pathways: what the patients of the current scope actually went through after a chosen diagnosis.
 - `pattern-ask.js` (185 lines): Pattern Builder, English to query (task P9). POST /api/pbuilder/ask { question, mode, enrich } -> { model, notes, unmatched, explain, warnings }.
 - `pattern-block-ui.js` (701 lines): Pattern block palette (task P5b). Fills #pbBlocks on the Patterns tab. Text nodes only, never HTML strings.
@@ -145,7 +148,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `vaccine-custom-sql-check.js` (61 lines): id, sex, birth, diabetes?, [dose dates]
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (53 lines)
-- `ARCHITECTURE.md` (341 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (344 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
@@ -203,7 +206,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `HOW_TO_ADD_A_DISEASE.md` (36 lines): How to add a disease
 - `INSURANCE_DATA.md` (70 lines): Insurance and cost data
 - `KNOWN-LIMITS.md` (27 lines): Known limits (Cohort app, v0.1.0-demo candidate)
-- `PACKAGE_MAPPING.md` (73 lines): Disease profile to package format v2 (Z0 / S34.07)
+- `PACKAGE_MAPPING.md` (79 lines): Disease profile to package format v2 (Z0 / S34.07)
 
 ### `docs/tracker/`
 - `DESIGN.md` (135 lines): Patterns tracker: goal, existing code, design
@@ -226,8 +229,14 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `pt-fever-d.json` (228 lines)
 - `pt-htn-b.json` (288 lines)
 
+### `interop/`
+- `adapter.js` (89 lines): S27.03a (W158): the source adapter: capability discovery and one canonical read of one patient from any source described in registry/. PROTOTYPE. Synthetic data only. Not
+- `PROVENANCE.json` (19 lines)
+- `hapi.json` (49 lines)
+- `vibe-emr.json` (50 lines)
+
 ### `market-copy/`
-- `PROVENANCE.json` (198 lines)
+- `PROVENANCE.json` (203 lines)
 
 ### `market-copy/encyclopedia/analytics-spec/dm.hba1c-recency/`
 - `0.1.0.json` (24 lines)
@@ -332,7 +341,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `analytics-spec-reader.js` (69 lines): Encyclopedia chunk 7.3 (S7.09d): the one reader the Case and Cohort apps can reuse for an analytics spec. No LLM, no network, no patient data.
 - `analytics-spec-schema.js` (136 lines): Encyclopedia chunk 4.4: analytics specs, what the case and cohort apps may compute on elements. Pure, no dependencies.
 - `graph-queries.js` (110 lines): Encyclopedia chunk 3.4: graph queries over the relation sets. By code and id only, no LLM, no patient data kept. Prototype, synthetic data only.
-- `package-v2-schema.js` (231 lines): S25.02 (W73): package format v2, ONE schema. Copied from the Marketplace; the export uses it for the v2 fields.
+- `package-v2-schema.js` (231 lines): S25.02 (W73): package format v2, ONE schema. PROTOTYPE. Synthetic data only. Not for clinical use.
 - `resolve-inbound.js` (69 lines): Encyclopedia chunk 2.3: inbound resolver, a code from any system -> element. By code only, no LLM, no network, no patient data.
 
 ### `market-copy/shared/`

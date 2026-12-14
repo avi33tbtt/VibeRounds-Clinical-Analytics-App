@@ -1,0 +1,49 @@
+{
+  "source_id": "hapi",
+  "name": "Stock HAPI FHIR test server (npm run hapi)",
+  "fhir_version": "4.0.1",
+  "base_url": {
+    "env": "HAPI_BASE",
+    "default": "http://localhost:8090/fhir"
+  },
+  "profiles": [],
+  "terminology": [
+    "snomed",
+    "loinc",
+    "rxnorm",
+    "ucum"
+  ],
+  "capabilities": {
+    "resources": {
+      "Patient": [
+        "read",
+        "search-type"
+      ],
+      "Encounter": [
+        "read",
+        "search-type"
+      ],
+      "Condition": [
+        "read",
+        "search-type"
+      ],
+      "Observation": [
+        "read",
+        "search-type"
+      ],
+      "MedicationRequest": [
+        "read",
+        "search-type"
+      ],
+      "AllergyIntolerance": [
+        "read",
+        "search-type"
+      ]
+    }
+  },
+  "auth": {
+    "type": "none"
+  },
+  "verified": false,
+  "notes": "Local synthetic test server, no login. Lists only what the stack uses, not all that HAPI supports. Not yet checked against a running server (S19.04). No profile is claimed."
+}

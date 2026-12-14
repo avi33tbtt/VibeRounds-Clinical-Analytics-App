@@ -1,0 +1,19 @@
+{
+  "source": "https://github.com/avi33tbtt/Vibe-Rounds---EMR",
+  "commit": "de02925a3323e000b1f40f1abb4f83f3c94c13eb",
+  "note": "Byte copies. Never edit here; change them in the EMR repo and copy again.",
+  "files": {
+    "adapter.js": {
+      "from": "src/interop/adapter.js",
+      "sha256": "59edb61344c60f380ea70938001e2631ca094fd019bed81e80a2c383ccbd8a3a"
+    },
+    "hapi.json": {
+      "from": "registry/hapi.json",
+      "sha256": "5eb80c6d76b2fe9cf1d6b9f9672358c59c8bf7551387051639bf27ba76516191"
+    },
+    "vibe-emr.json": {
+      "from": "registry/vibe-emr.json",
+      "sha256": "7f66047eaeb8104d5f050de59c197d83fb552f276b74f1c3fbda53ed91625be3"
+    }
+  }
+}
