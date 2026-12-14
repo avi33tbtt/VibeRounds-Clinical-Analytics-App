@@ -1,5 +1,5 @@
 {
-  "schema": "vibe-rounds-disease-module/1",
+  "schema": "vibe-rounds-disease-module/2",
   "key": "dm2-htn",
   "title": "DM2 + HTN",
   "version": "0.1.0",

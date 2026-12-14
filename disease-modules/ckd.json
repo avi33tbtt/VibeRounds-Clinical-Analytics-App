@@ -1,9 +1,10 @@
 {
-  "schema": "vibe-rounds-disease-module/1",
+  "schema": "vibe-rounds-disease-module/2",
   "key": "ckd",
   "title": "Chronic kidney disease",
   "version": "0.1.0",
   "status": "demo",
+  "rules": { "id": "ckd.rules", "version": "0.1.0", "checksum": "sha256:522ad1a5a3947d944dfbaabee3c9cafa82e3e852519be139770bfc863d8ba12d" },
   "_comment": "Task F4: proof that a disease is added with data only. Codes follow the case app (terminology.js: SNOMED 709044004) and the CKD complication already in dm2.json (ICD10 N18 prefix). Control is the latest UACR below the albuminuria line (an albuminuria measure, not a kidney-function goal). All numbers are DEMO values, clinician review needed.",
   "condition": {
     "codes": [
@@ -29,13 +30,12 @@
     "lab": "uacr",
     "goal": "below",
     "goalThreshold": "albuminuriaA2",
-    "bandThresholds": ["albuminuriaA2", "albuminuriaA3"],
-    "bands": ["<30 (A1)", "30 to <300 (A2)", "300 or more (A3)"]
+    "bandThresholds": ["albuminuriaA2", "albuminuriaA3"]
   },
   "monitoring": [
-    { "item": "eGFR", "kind": "lab", "code": "33914-3", "windowDays": 365 },
-    { "item": "UACR", "kind": "lab", "code": "9318-7", "windowDays": 365 },
-    { "item": "Potassium", "kind": "lab", "code": "2823-3", "windowDays": 365 }
+    { "item": "eGFR", "kind": "lab", "code": "33914-3", "window": "d365" },
+    { "item": "UACR", "kind": "lab", "code": "9318-7", "window": "d365" },
+    { "item": "Potassium", "kind": "lab", "code": "2823-3", "window": "d365" }
   ],
   "safety": [
     { "drugClass": "metformin", "lab": "egfr", "comparator": "<", "threshold": "metforminStopEgfr", "message": "Metformin with latest eGFR below the stop line (contraindicated)" },
@@ -51,15 +51,6 @@
     ] },
     { "name": "Hypertension", "codes": [{ "system": "SNOMED", "code": "38341003" }, { "system": "ICD10", "code": "I10" }, { "system": "ICD10", "code": "I12" }, { "system": "ICD10", "code": "I13" }] }
   ],
-  "thresholds": {
-    "albuminuriaA2": { "value": 30, "unit": "mg/g", "loinc": "9318-7", "demo": true },
-    "albuminuriaA3": { "value": 300, "unit": "mg/g", "loinc": "9318-7", "demo": true },
-    "metforminStopEgfr": { "value": 30, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
-    "metforminReviewEgfr": { "value": 45, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
-    "hyperK": { "value": 5.5, "unit": "mmol/L", "loinc": "2823-3", "demo": true },
-    "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
-    "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
-  },
   "generator": {
     "cohortShare": 0.35,
     "minAge": 40,

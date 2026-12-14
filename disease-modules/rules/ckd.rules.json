@@ -1,0 +1,23 @@
+{
+  "schema": "vibe-cohort-rules/1",
+  "id": "ckd.rules",
+  "version": "0.1.0",
+  "status": "demo",
+  "_comment": "Rule pack of the ckd profile: every number is a DEMO value, no clinician has reviewed it.",
+  "publisher": "vibe-rounds",
+  "origin": "ai-draft",
+  "runtime": { "requires": [] },
+  "compatibleApps": [{ "app": "cohort" }],
+  "dataEgress": "none",
+  "thresholds": {
+    "albuminuriaA2": { "value": 30, "unit": "mg/g", "loinc": "9318-7", "demo": true },
+    "albuminuriaA3": { "value": 300, "unit": "mg/g", "loinc": "9318-7", "demo": true },
+    "metforminStopEgfr": { "value": 30, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
+    "metforminReviewEgfr": { "value": 45, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
+    "hyperK": { "value": 5.5, "unit": "mmol/L", "loinc": "2823-3", "demo": true },
+    "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
+    "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
+  },
+  "windows": {"d365":365},
+  "bandLabels": ["<30 (A1)","30 to <300 (A2)","300 or more (A3)"]
+}
