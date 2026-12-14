@@ -7,7 +7,7 @@ Prototype. Synthetic or de-identified data only. Not for clinical use.
 ## Steps
 
 1. Copy `disease-modules/_template.json` to `disease-modules/<key>.json` (the loader skips files starting with `_`).
-2. Fill in `key`, `title`, condition codes and terms, labs, drug classes, control, monitoring, safety rules, complications and thresholds. Remove or replace every example value. Put numbers in `thresholds` with `"demo": true` (`windowDays` sits on each monitoring item).
+2. Fill in `key`, `title`, condition codes and terms, labs, drug classes, control, monitoring, safety rules, complications and thresholds. Remove or replace every example value. Put numbers in `thresholds` with `"demo": true` (`windowDays` sits on each monitoring item). This is the one-file (version 1) form, which still loads. The built-in `dm2` and `htn` use version 2, where the numbers sit in `disease-modules/rules/<key>.rules.json` (`PACKAGE_MAPPING.md` section 3); editing a pack means updating the checksum pinned in its profile.
 3. List the wanted analytics in `analytics`: `overview`, `control`, `treatment`, `monitoring`, `safety`, `complications`, `care_gaps` (`overlap` only for a combined profile with `includes`). `followup` has no builder yet and is skipped.
 4. Validate: `node disease-module.js --selftest`. A bad profile also stops the server at startup, naming the file and the problem.
 5. Restart the server. The analytics appear in the catalog under `Disease: <title>`.

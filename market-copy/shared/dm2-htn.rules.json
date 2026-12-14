@@ -11,11 +11,11 @@
   "derivedFrom": [
     {
       "path": "fhir/cohort/modules/dm2.json",
-      "sha256": "46cce33df581c02fd6003e303e1447fff8c56159e97d0a13ef04158ebb1d136b"
+      "sha256": "c9b5853b0e185209c692f97fc399ef489397a640a6844ceaac23f3084eb0118e"
     },
     {
       "path": "fhir/cohort/modules/htn.json",
-      "sha256": "320612679b9d70454c5b9fb91a7493562b319b927d8739f7a4780ef1d4f0cfa9"
+      "sha256": "b15d781c1d05d5ddf4fb4c1735a01eaa44cc1d54b0ff3c0038aaa4419795551f"
     }
   ],
   "decisions": [
@@ -152,12 +152,6 @@
         "inclusiveEdges": [
           "hba1cBand3"
         ],
-        "bands": [
-          "<7.0",
-          "7.0 to <8.0",
-          "8.0 to 9.0",
-          ">9.0"
-        ],
         "individualGoal": {
           "relaxedGoalThreshold": "hba1cGoalRelaxed",
           "ageThreshold": "relaxedAge",
@@ -177,7 +171,13 @@
               "code": "N18.6"
             }
           ]
-        }
+        },
+        "bands": [
+          "<7.0",
+          "7.0 to <8.0",
+          "8.0 to 9.0",
+          ">9.0"
+        ]
       },
       "monitoring": [
         {
@@ -567,17 +567,17 @@
           "dbpStage1",
           "dbpStage2"
         ],
+        "altGoal": {
+          "label": "140/90",
+          "goalThreshold": "sbpGoalRelaxed",
+          "goalThreshold2": "dbpGoalRelaxed"
+        },
         "bands": [
           "normal",
           "elevated",
           "stage 1",
           "stage 2"
-        ],
-        "altGoal": {
-          "label": "140/90",
-          "goalThreshold": "sbpGoalRelaxed",
-          "goalThreshold2": "dbpGoalRelaxed"
-        }
+        ]
       },
       "monitoring": [
         {

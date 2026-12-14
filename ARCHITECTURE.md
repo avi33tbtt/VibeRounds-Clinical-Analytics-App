@@ -67,8 +67,10 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `db-ssl.js` (17 lines): Database TLS options (S8.15g6a, security finding 15). PROTOTYPE. Synthetic data only. Not for clinical use.
 - `disease-ckd-check.js` (25 lines)
 - `disease-e2e-check.js` (138 lines): resourceType -> [table, [[column, type, value(resource)]]]
-- `disease-module.js` (1062 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
+- `disease-module.js` (1063 lines): Disease module, part 1 (task A2): profile validation and loading. No database, no analytics.js (rule R4).
 - `disease-parity-check.js` (135 lines)
+- `disease-rules.js` (75 lines): Version 2 disease profile: a body (codes, classes, items; no thresholds) plus one rule pack (all the numbers). S34.08a, shape in
+- `disease-rules.test.js` (75 lines): S34.08a: a version 2 body plus its rule pack loads to the same profile as the version 1 file. PROTOTYPE. Synthetic data only.
 - `disease-sql-check.js` (438 lines)
 - `disease-v1-check.js` (36 lines)
 - `diseases.js` (1815 lines): Vibe Rounds: disease profiles (plan chunk 0.1). Pure functions, no database, no network.
@@ -93,10 +95,11 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `lab-ranges-d.test.js` (37 lines): Reference ranges, MAIN app, tasks D1 and D2: node --test lab-ranges-d.test.js
 - `lab-ranges.js` (411 lines): Reference ranges, shared by both VibeRounds apps (same file in MAIN and CASE). Pure functions, no database, no network.
 - `lab-ranges.test.js` (65 lines): Reference ranges, MAIN app: node --test lab-ranges.test.js
-- `market-active.js` (35 lines): Where the Marketplace installs live (S3.11b). PROTOTYPE. Synthetic data only.
+- `market-active.js` (36 lines): Where the Marketplace installs live (S3.11b). PROTOTYPE. Synthetic data only.
 - `market-copy-sync.js` (85 lines): S7.09b2: byte-identical copy of what the analytics-spec reader needs, from a Marketplace clone, into market-copy/ with market-copy/PROVENANCE.json.
 - `market-copy.test.js` (70 lines): S7.09c1: the Marketplace copy and its provenance. PROTOTYPE. Synthetic data only. Not for clinical use.
-- `market-install.js` (148 lines): S3.11a: what the Marketplace offers the Cohort app (disease modules), and the record of what an admin installed. PROTOTYPE. Synthetic data only.
+- `market-install-rules.test.js` (150 lines): S34.08c: a version 2 module is installed with its rule pack, both or neither; the loader reads the installed pack. PROTOTYPE. Synthetic data only.
+- `market-install.js` (188 lines): S3.11a: what the Marketplace offers the Cohort app (disease modules), and the record of what an admin installed. PROTOTYPE. Synthetic data only.
 - `market-install.test.js` (124 lines): S3.11a: verified read, install record, tampered file refused. A small Marketplace is built in a temp folder; no network, no database.
 - `market-routes.js` (96 lines): S3.11b: Marketplace install routes for the Cohort app (disease modules). PROTOTYPE. Synthetic data only. Admin only (security.js ROUTE_PERMISSIONS: market:admin).
 - `market-routes.test.js` (168 lines): S3.11b: /api/market/* with the real sign-in and audit code of this app (in-memory stores, a small Marketplace in a temp folder; no network, no database).
@@ -138,7 +141,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `vaccine-custom-sql-check.js` (61 lines): id, sex, birth, diabetes?, [dose dates]
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (53 lines)
-- `ARCHITECTURE.md` (271 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (330 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
@@ -151,7 +154,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `copd-dashboard.check.py` (96 lines)
 - `hf-dashboard.check.py` (96 lines)
 - `market-ui.check.py` (83 lines)
-- `market-use.check.py` (95 lines)
+- `market-use.check.py` (96 lines)
 - `code-picker-modal.check.sh` (15 lines)
 - `db-readonly.sql` (52 lines): Vibe Rounds: SELECT-only database role for every query that runs user-written SQL (cohort criteria) and all analytics.
 - `drop-disease-tables.sql` (4 lines): Optional, run once as the database owner: removes the two tables the disease / department plan created.
@@ -182,8 +185,12 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `_template.json` (41 lines)
 - `ckd.json` (71 lines)
 - `dm2-htn.json` (16 lines)
-- `dm2.json` (96 lines)
-- `htn.json` (76 lines)
+- `dm2.json` (74 lines)
+- `htn.json` (58 lines)
+
+### `disease-modules/rules/`
+- `dm2.rules.json` (36 lines)
+- `htn.rules.json` (32 lines)
 
 ### `docs/`
 - `CASE_COHORT_PARITY.md` (104 lines): Case app and cohort app: parity of the DM2 and HTN analytics
@@ -191,7 +198,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `HOW_TO_ADD_A_DISEASE.md` (36 lines): How to add a disease
 - `INSURANCE_DATA.md` (70 lines): Insurance and cost data
 - `KNOWN-LIMITS.md` (27 lines): Known limits (Cohort app, v0.1.0-demo candidate)
-- `PACKAGE_MAPPING.md` (65 lines): Disease profile to package format v2 (Z0 / S34.07)
+- `PACKAGE_MAPPING.md` (71 lines): Disease profile to package format v2 (Z0 / S34.07)
 
 ### `docs/tracker/`
 - `DESIGN.md` (135 lines): Patterns tracker: goal, existing code, design

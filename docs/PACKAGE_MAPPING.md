@@ -44,6 +44,8 @@ Loader (S34.08): reads version 1 profiles as today; for version 2 it joins body 
 
 **S34.08d2 (built):** `disease-rules.js` `readBuiltin(key, dir)` gives a built-in module as the joined profile, split or not; the tests and checks that read `disease-modules/<key>.json` raw (`market-rules-pack-parity.test.js`, `market-use.test.js`, `market-use.check.py`, `synthetic-disease.js`, `disease-rules.test.js`, `market-install-rules.test.js`) use it. `market-rules-pack-parity.test.js` still hashes the raw module files (`derivedFrom`): that changes with the split in d3. `slice-check.js` and `disease-ckd-check.js` needed no change (they read slices and use the loader).
 
+**S34.08d3 (built):** `dm2` and `htn` are split: body in `disease-modules/<key>.json`, numbers in `disease-modules/rules/<key>.rules.json` (windows are named `d365`). The Marketplace carries both files; its catalog and install list take the pack from the module's `rules` field in the manifest. The rule pack copy in `market-copy/shared/` is rebuilt. `ckd` and `dm2-htn` follow in d4.
+
 ## 4. Package v2 fields (agrees with W95)
 
 | Field | Value |
