@@ -148,7 +148,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `vaccine-custom-sql-check.js` (61 lines): id, sex, birth, diabetes?, [dose dates]
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (53 lines)
-- `ARCHITECTURE.md` (344 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (352 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
