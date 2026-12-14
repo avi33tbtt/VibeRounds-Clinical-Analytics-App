@@ -1,5 +1,5 @@
 'use strict';
-// S34.15a, b: synthetic ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles, hiTypes OPConsultation, Prescription, DiagnosticReport so far (more in S34.15c).
+// S34.15a to c: synthetic ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles, hiTypes OPConsultation, Prescription, DiagnosticReport, DischargeSummary, ImmunizationRecord, WellnessRecord (all six; S34.15a to c).
 // Shapes follow Nirmitee-tech/abdm-fhir-bundle-examples (MIT, Copyright (c) 2026 Nirmitee.io; see NOTICE-ABDM.md).
 // PROTOTYPE. Synthetic data only. Not for clinical use. Fake ABHA numbers (prefix 00-), invented people and facility.
 // Not claimed: NRCES profile validation or ABDM certification. Not wired into the generator yet (S34.15d).
@@ -132,6 +132,76 @@ function diagnosticReport({ seed = 42, n = 1, when = Date.UTC(2026, 0, 15, 7, 0)
   return base(a, when, comp, [sr, sp, dr, ...obs]);
 }
 
+// S34.15c: DischargeSummary (inpatient stay of 2 to 6 days: Encounter, diagnosis, procedure, discharge medicines, CarePlan with advice).
+function dischargeSummary({ seed = 42, n = 1, when = Date.UTC(2026, 0, 20, 9, 0) } = {}) {
+  const a = actors(seed, n), dx = a.pick(DX), nights = 2 + Math.floor(a.r() * 5), admit = when - nights * 86400000, at = ms => IST(ms);
+  const enc = { resourceType: 'Encounter', id: a.id('encounter'), status: 'finished', class: coding('http://terminology.hl7.org/CodeSystem/v3-ActCode', 'IMP', 'inpatient encounter'),
+    type: [cc(SCT, '32485007', 'Hospital admission')], subject: ref(a.patient.id), participant: [{ individual: ref(a.practitioner.id) }], period: { start: at(admit), end: at(when) },
+    hospitalization: { dischargeDisposition: cc(SCT, '306689006', 'Discharge to home') }, serviceProvider: ref(a.organization.id) };
+  const cond = (id, status, code, text, extra = []) => ({ resourceType: 'Condition', id: a.id(id), meta: { profile: [NRCES + 'Condition'] },
+    clinicalStatus: cc('http://terminology.hl7.org/CodeSystem/condition-clinical', 'active', 'Active'), verificationStatus: cc('http://terminology.hl7.org/CodeSystem/condition-ver-status', status, status),
+    category: [cc('http://terminology.hl7.org/CodeSystem/condition-category', 'encounter-diagnosis', 'Encounter Diagnosis')], code: { coding: [coding(SCT, code[0], code[1]), ...extra], text },
+    subject: ref(a.patient.id), encounter: ref(enc.id) });
+  const complaint = cond('condition-complaint', 'provisional', dx.complaint[0], dx.complaint[1]);
+  const diagnosis = cond('condition-diagnosis', 'confirmed', dx.sct, dx.icd[1], [coding(ICD10, dx.icd[0], dx.icd[1])]);
+  const proc = { resourceType: 'Procedure', id: a.id('procedure'), meta: { profile: [NRCES + 'Procedure'] }, status: 'completed', code: cc(SCT, '430193006', 'Medication administration', 'Intravenous fluids and monitoring'),
+    subject: ref(a.patient.id), encounter: ref(enc.id), performedDateTime: at(admit + 3600000), performer: [{ actor: ref(a.practitioner.id) }] };
+  const meds = dx.drugs.map((d, i) => ({ resourceType: 'MedicationRequest', id: a.id(`medication-request-${i + 1}`), meta: { profile: [NRCES + 'MedicationRequest'] }, status: 'active', intent: 'order',
+    medicationCodeableConcept: cc(SCT, d[0], d[1], d[2]), subject: ref(a.patient.id), encounter: ref(enc.id), authoredOn: at(when - 1800000), requester: ref(a.practitioner.id),
+    dosageInstruction: [{ text: d[3], timing: { repeat: { frequency: d[4], period: 1, periodUnit: 'd', boundsDuration: { value: d[5], unit: 'days', system: UCUM, code: 'd' } } }, route: cc(SCT, '26643006', 'Oral route') }] }));
+  const plan = { resourceType: 'CarePlan', id: a.id('care-plan'), meta: { profile: [NRCES + 'CarePlan'] }, status: 'active', intent: 'plan', title: 'Follow-up after discharge',
+    description: 'Rest, drink plenty of fluids, take medicines as written, review in the outpatient clinic in 7 days; return at once if fever, bleeding or breathlessness.',
+    subject: ref(a.patient.id), encounter: ref(enc.id), created: at(when - 1200000), author: ref(a.practitioner.id), period: { start: at(when), end: at(when + 7 * 86400000) } };
+  const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'DischargeSummaryRecord'] }, status: 'final', type: cc(SCT, '373942005', 'Discharge summary'),
+    subject: ref(a.patient.id), date: at(when), author: [ref(a.practitioner.id)], title: 'Discharge Summary', custodian: ref(a.organization.id), encounter: ref(enc.id),
+    section: [sec('Chief Complaints', cc(SCT, '422843007', 'Chief complaint section'), [complaint.id]), sec('Diagnosis', cc(SCT, '148006', 'Preliminary diagnosis'), [diagnosis.id]),
+      sec('Procedures', cc(SCT, '371525003', 'Clinical procedure report'), [proc.id]), sec('Medications at discharge', cc(SCT, '721981007', 'Medication list'), meds.map(m => m.id)),
+      sec('Care Plan', cc(SCT, '734163000', 'Care plan'), [plan.id])] };
+  return base(a, when, comp, [enc, complaint, diagnosis, proc, ...meds, plan]);
+}
+
+// S34.15c: ImmunizationRecord (two or three Immunization resources and an ImmunizationRecommendation for the next dose). Vaccine codes are demo codes.
+const VAX = [
+  { sct: ['66071002', 'Type B viral hepatitis vaccine'], text: 'Hepatitis B vaccine', site: ['368208006', 'Left upper arm structure'], route: ['78421000', 'Intramuscular route'], doses: 3, gapDays: 30 },
+  { sct: ['396429000', 'Tetanus vaccine'], text: 'Tetanus toxoid', site: ['368208006', 'Left upper arm structure'], route: ['78421000', 'Intramuscular route'], doses: 2, gapDays: 28 },
+  { sct: ['396435000', 'Measles vaccine'], text: 'Measles vaccine', site: ['368209003', 'Right upper arm structure'], route: ['34206005', 'Subcutaneous route'], doses: 2, gapDays: 90 },
+  { sct: ['396452008', 'Influenza vaccine'], text: 'Seasonal influenza vaccine', site: ['368208006', 'Left upper arm structure'], route: ['78421000', 'Intramuscular route'], doses: 1, gapDays: 365 }
+];
+function immunizationRecord({ seed = 42, n = 1, when = Date.UTC(2026, 0, 25, 6, 0) } = {}) {
+  const a = actors(seed, n), v = a.pick(VAX), given = 1 + Math.floor(a.r() * Math.max(1, v.doses)), at = ms => IST(ms), day = ms => IST(ms).slice(0, 10);
+  const shots = Array.from({ length: given }, (_, i) => ({ resourceType: 'Immunization', id: a.id(`immunization-${i + 1}`), meta: { profile: [NRCES + 'Immunization'] }, status: 'completed',
+    vaccineCode: cc(SCT, v.sct[0], v.sct[1], v.text), patient: ref(a.patient.id), occurrenceDateTime: at(when - (given - 1 - i) * v.gapDays * 86400000), primarySource: true,
+    lotNumber: `SYN-LOT-${Math.floor(a.r() * 90000 + 10000)}`, expirationDate: day(when + 365 * 86400000), site: cc(SCT, v.site[0], v.site[1]), route: cc(SCT, v.route[0], v.route[1]),
+    doseQuantity: { value: 0.5, unit: 'mL', system: UCUM, code: 'mL' }, performer: [{ actor: ref(a.practitioner.id) }], protocolApplied: [{ doseNumberPositiveInt: i + 1, ...(v.doses > 1 ? { seriesDosesPositiveInt: v.doses } : {}) }] }));
+  const rec = given < v.doses ? { resourceType: 'ImmunizationRecommendation', id: a.id('immunization-recommendation'), meta: { profile: [NRCES + 'ImmunizationRecommendation'] }, patient: ref(a.patient.id), date: at(when), authority: ref(a.organization.id),
+    recommendation: [{ vaccineCode: [cc(SCT, v.sct[0], v.sct[1], v.text)], forecastStatus: cc('http://terminology.hl7.org/CodeSystem/immunization-recommendation-status', 'due', 'Due'),
+      dateCriterion: [{ code: cc('http://terminology.hl7.org/CodeSystem/immunization-recommendation-date-criterion', 'due', 'Due'), value: day(when + v.gapDays * 86400000) }], doseNumberPositiveInt: given + 1, seriesDosesPositiveInt: v.doses }] } : null;
+  const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'ImmunizationRecord'] }, status: 'final', type: cc(SCT, '41000179103', 'Immunization record'),
+    subject: ref(a.patient.id), date: at(when), author: [ref(a.practitioner.id)], title: 'Immunization Record', custodian: ref(a.organization.id),
+    section: [sec('Immunization', cc(SCT, '41000179103', 'Immunization record'), shots.map(s => s.id)), ...(rec ? [sec('Immunization Recommendation', cc(SCT, '713404003', 'Vaccination schedule'), [rec.id])] : [])] };
+  return base(a, when, comp, [...shots, ...(rec ? [rec] : [])]);
+}
+
+// S34.15c: WellnessRecord (type is text only: no SNOMED code was checked for it; vital signs, body measurements, a physical activity and a sleep observation; values in plain ranges, BMI worked out from height and weight).
+function wellnessRecord({ seed = 42, n = 1, when = Date.UTC(2026, 0, 30, 4, 0) } = {}) {
+  const a = actors(seed, n), at = IST(when), male = a.patient.gender === 'male';
+  const cat = (c, d) => [cc('http://terminology.hl7.org/CodeSystem/observation-category', c, d)];
+  const ob = (id, category, code, name, value, unit, ucum) => ({ resourceType: 'Observation', id: a.id(id), meta: { profile: [NRCES + (category[0].coding[0].code === 'vital-signs' ? 'ObservationVitalSigns' : 'ObservationGeneralAssessment')] }, status: 'final',
+    category, code: cc(LOINC, code, name), subject: ref(a.patient.id), effectiveDateTime: at, valueQuantity: { value, unit, system: UCUM, code: ucum } });
+  const vs = cat('vital-signs', 'Vital Signs'), act = cat('activity', 'Activity');
+  const heightCm = Math.round((male ? 160 : 148) + a.r() * 25), weightKg = +((male ? 55 : 45) + a.r() * 40).toFixed(1), bmi = +(weightKg / ((heightCm / 100) ** 2)).toFixed(1);
+  const sys = 105 + Math.floor(a.r() * 40), dia = 65 + Math.floor(a.r() * 25), q = (code, name, value) => ({ code: cc(LOINC, code, name), valueQuantity: { value, unit: 'mmHg', system: UCUM, code: 'mm[Hg]' } });
+  const bp = { ...ob('observation-bp', vs, '85354-9', 'Blood pressure panel with all children optional', 0, 'mmHg', 'mm[Hg]'), component: [q('8480-6', 'Systolic blood pressure', sys), q('8462-4', 'Diastolic blood pressure', dia)] }; delete bp.valueQuantity;
+  const body = [ob('observation-height', vs, '8302-2', 'Body height', heightCm, 'cm', 'cm'), ob('observation-weight', vs, '29463-7', 'Body weight', weightKg, 'kg', 'kg'), ob('observation-bmi', vs, '39156-5', 'Body mass index (BMI) [Ratio]', bmi, 'kg/m2', 'kg/m2')];
+  const vitals = [bp, ob('observation-pulse', vs, '8867-4', 'Heart rate', 58 + Math.floor(a.r() * 40), '/min', '/min'), ob('observation-resp', vs, '9279-1', 'Respiratory rate', 12 + Math.floor(a.r() * 8), '/min', '/min'),
+    ob('observation-spo2', vs, '2708-6', 'Oxygen saturation in Arterial blood', 94 + Math.floor(a.r() * 6), '%', '%')];
+  const lifestyle = [ob('observation-steps', act, '41950-7', 'Number of steps in 24 hour Measured', 1500 + Math.floor(a.r() * 11000), 'steps', '{steps}'), ob('observation-sleep', cat('activity', 'Activity'), '93832-4', 'Sleep duration', +(4.5 + a.r() * 4).toFixed(1), 'h', 'h')];
+  const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'WellnessRecord'] }, status: 'final', type: { text: 'Wellness record' },
+    subject: ref(a.patient.id), date: at, author: [ref(a.practitioner.id)], title: 'Wellness Record', custodian: ref(a.organization.id),
+    section: [sec('Vital Signs', cc(LOINC, '8716-3', 'Vital signs'), vitals.map(o => o.id)), sec('Body Measurement', cc(LOINC, '8716-3', 'Vital signs'), body.map(o => o.id)), sec('Physical Activity', cc(SCT, '68130003', 'Physical activity'), [lifestyle[0].id]), sec('Sleep', cc(SCT, '258158006', 'Sleep'), [lifestyle[1].id])] };
+  return base(a, when, comp, [...vitals, ...body, ...lifestyle]);
+}
+
 // Document rules from the programme row: type document, Composition first, every reference resolves inside the bundle. Returns problems ([] = fine).
 function check(bundle) {
   const bad = [], urls = new Set((bundle.entry || []).map(e => e.fullUrl));
@@ -142,7 +212,7 @@ function check(bundle) {
   return bad;
 }
 
-module.exports = { opConsultation, prescription, diagnosticReport, check, actors, sec, base, entry, ref, cc, coding, IST, NRCES, SCT, LOINC, UCUM };
+module.exports = { opConsultation, prescription, diagnosticReport, dischargeSummary, immunizationRecord, wellnessRecord, check, actors, sec, base, entry, ref, cc, coding, IST, NRCES, SCT, LOINC, UCUM };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), b = opConsultation({ seed: 7, n: 1 });
@@ -154,7 +224,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const broken = JSON.parse(JSON.stringify(b)); broken.entry[0].resource.subject.reference = 'urn:uuid:nope';
   assert.ok(check(broken).some(x => /broken reference/.test(x)), 'planted broken reference is caught');
   const moved = JSON.parse(JSON.stringify(b)); moved.entry.reverse(); assert.ok(check(moved).length > 0, 'Composition not first is caught');
-  for (const f of [opConsultation, prescription, diagnosticReport]) for (let n = 1; n <= 30; n++) assert.deepStrictEqual(check(f({ seed: 5, n })), [], `${f.name} ${n}`);
+  for (const f of [opConsultation, prescription, diagnosticReport, dischargeSummary, immunizationRecord, wellnessRecord]) for (let n = 1; n <= 30; n++) assert.deepStrictEqual(check(f({ seed: 5, n })), [], `${f.name} ${n}`);
   const rx = prescription({ seed: 7, n: 1 }), meds = rx.entry.filter(e => e.resource.resourceType === 'Medication'), reqs = rx.entry.filter(e => e.resource.resourceType === 'MedicationRequest');
   assert.ok(meds.length >= 1 && meds.length === reqs.length, 'one Medication per request');
   const dr = diagnosticReport({ seed: 7, n: 1 }), obs = dr.entry.filter(e => e.resource.resourceType === 'Observation');
@@ -162,5 +232,14 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const flags = new Set(); for (let n = 1; n <= 40; n++) diagnosticReport({ seed: 9, n }).entry.forEach(e => { if (e.resource.resourceType === 'Observation') { const v = e.resource.valueQuantity.value, r = e.resource.referenceRange[0], f = e.resource.interpretation[0].coding[0].code; flags.add(f); assert.strictEqual(f, v < r.low.value ? 'L' : v > r.high.value ? 'H' : 'N'); } });
   assert.ok(flags.has('L') && flags.has('H') && flags.has('N'), 'all three flags occur');
   assert.strictEqual(JSON.stringify(prescription({ seed: 7, n: 1 })), JSON.stringify(prescription({ seed: 7, n: 1 })), 'prescription deterministic');
+  // S34.15c
+  const ds = dischargeSummary({ seed: 7, n: 1 }), enc = ds.entry.find(e => e.resource.resourceType === 'Encounter').resource;
+  assert.strictEqual(ds.entry[0].resource.title, 'Discharge Summary'); assert.ok(enc.period.end > enc.period.start, 'discharge after admission'); assert.ok(ds.entry.some(e => e.resource.resourceType === 'CarePlan'), 'care plan present');
+  const shotsSeen = new Set(), recSeen = new Set(); for (let n = 1; n <= 40; n++) { const im = immunizationRecord({ seed: 9, n }), shots = im.entry.filter(e => e.resource.resourceType === 'Immunization'), hasRec = im.entry.some(e => e.resource.resourceType === 'ImmunizationRecommendation');
+    assert.ok(shots.length >= 1); shotsSeen.add(shots.length); recSeen.add(hasRec); shots.forEach((s, i) => assert.strictEqual(s.resource.protocolApplied[0].doseNumberPositiveInt, i + 1)); }
+  assert.ok(shotsSeen.size > 1 && recSeen.has(true) && recSeen.has(false), 'immunization record varies (1 or more doses, with and without a next-dose recommendation)');
+  const wl = wellnessRecord({ seed: 7, n: 1 }), W = id => wl.entry.find(e => e.resource.id.startsWith(id)).resource.valueQuantity.value;
+  assert.strictEqual(W('observation-bmi'), +(W('observation-weight') / ((W('observation-height') / 100) ** 2)).toFixed(1), 'BMI follows height and weight');
+  for (const f of [dischargeSummary, immunizationRecord, wellnessRecord]) { assert.strictEqual(JSON.stringify(f({ seed: 7, n: 2 })), JSON.stringify(f({ seed: 7, n: 2 })), f.name + ' deterministic'); assert.ok(/^00-\d{4}-\d{4}-\d{4}$/.test(f({ seed: 7, n: 2 }).entry[1].resource.identifier[1].value)); }
   console.log('synthetic-abdm selftest ok');
 }
