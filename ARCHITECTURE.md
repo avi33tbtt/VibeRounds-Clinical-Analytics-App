@@ -183,12 +183,13 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 
 ### `disease-modules/`
 - `_template.json` (41 lines)
-- `ckd.json` (71 lines)
+- `ckd.json` (62 lines)
 - `dm2-htn.json` (16 lines)
 - `dm2.json` (74 lines)
 - `htn.json` (58 lines)
 
 ### `disease-modules/rules/`
+- `ckd.rules.json` (23 lines)
 - `dm2.rules.json` (36 lines)
 - `htn.rules.json` (32 lines)
 
@@ -198,7 +199,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `HOW_TO_ADD_A_DISEASE.md` (36 lines): How to add a disease
 - `INSURANCE_DATA.md` (70 lines): Insurance and cost data
 - `KNOWN-LIMITS.md` (27 lines): Known limits (Cohort app, v0.1.0-demo candidate)
-- `PACKAGE_MAPPING.md` (71 lines): Disease profile to package format v2 (Z0 / S34.07)
+- `PACKAGE_MAPPING.md` (73 lines): Disease profile to package format v2 (Z0 / S34.07)
 
 ### `docs/tracker/`
 - `DESIGN.md` (135 lines): Patterns tracker: goal, existing code, design

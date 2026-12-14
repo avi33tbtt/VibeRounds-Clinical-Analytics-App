@@ -883,7 +883,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   bad(p => { p.safety[0].withDrugClass = 'exampledrug'; }, 'withDrugClass must name a different class');
   ok(loadProfiles().has('htn'), 'loader picks up htn');
   // B3: disease-modules/dm2-htn.json (the combined profile)
-  const both = JSON.parse(fs.readFileSync(path.join(DIR, 'dm2-htn.json'), 'utf8'));
+  const both = require('./disease-rules').readBuiltin('dm2-htn', DIR);
   const rboth = validateProfile(both);
   ok(rboth.ok, 'dm2-htn.json validates: ' + JSON.stringify(rboth.errors));
   ok(both.key === 'dm2-htn' && both.includes.join() === 'dm2,htn', 'dm2-htn includes dm2 and htn');
