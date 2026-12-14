@@ -1,0 +1,63 @@
+# Disease profile to package format v2 (Z0 / S34.07)
+
+Prototype. Synthetic or de-identified data only. Not for clinical use. Docs only: no code changed. This is a proposal; S34.08 (Z1) builds it.
+
+Read: this repo `9ccdf9c` (`disease-module.js` validator, `disease-modules/`, `market-install.js`); Studio `cc9ca98` (`docs/PACKAGE-DESIGN.md`, `docs/RULE-PACK-DESIGN.md` sections 1 to 5); CCIS `590dd54` (rule-pack shape validator); Marketplace `f7dbee7` (`install-list-schema.js`, `build-rules-pack.js`); Case `9c10db1` (`docs/IR13-STUDIO-MAPPING.md`); EMR `docs/PACKAGE_V2_DESIGN.md` (W95). **Not read:** CCIS schemas, VCC reader, Marketplace `import-fhir.js`.
+
+## 1. Findings that decide the mapping
+
+1. **A CCIS rule pack cannot hold these numbers.** Version 1 allows `data-quality` rules only, parameters are published with no value, and a cut-off on a single value is a `clinical-prompt`, which is blocked. So the Cohort rule pack is its own format, not a CCIS artefact.
+2. **The Marketplace already carries Cohort modules** as install-list kind `disease-module`, one whole file each, and this app installs them. v2 changes what is in that entry, not the route.
+3. **`vibe-rules-pack/1`** (`shared/dm2-htn.rules.json`) is a parity record derived from the modules, with codes and thresholds together. It is not an installable rule pack and stays as it is.
+4. **A profile has no pathway content** (no stages, steps or entry form).
+
+## 2. Mapping
+
+| Profile part | Goes to |
+|---|---|
+| `key`, `title`, `version`, `status`, `includes`, `overlap` | profile body |
+| `condition`, `labs`, `drugClasses`, `complications` (codes and words) | profile body |
+| `control`, `safety` (lab, comparator, threshold **name**, message) | profile body; they name thresholds and hold no value |
+| `monitoring` item, kind, code | profile body |
+| `monitoring[].windowDays` (a number) | rule pack; the body names it (`window: "<name>"`) |
+| `thresholds` (value, unit, loinc, demo) | rule pack, all of them |
+| `control.bands` labels such as "<7.0" (numbers inside text) | rule pack, as labels beside the cut-offs |
+| `analytics` | stays in the body. It names builders in this app's code, so **no CCIS analytics package** is produced |
+| `generator` | stays in the body: synthetic-data settings, not clinical numbers, and the disease pack check expects it in the module (question 3) |
+| pathway package | **none** is produced from a profile. One is written separately when there is pathway content |
+
+A combined profile (`includes`) has no rule pack of its own; it uses those of the included profiles.
+
+## 3. Shape
+
+Body: schema `vibe-rounds-disease-module/2`, plus `rules: { id, version, checksum }` pinning exactly one rule pack.
+
+Rule pack: `vibe-cohort-rules/1` with `id` (`<key>.rules`), `version`, `status`, `thresholds`, `windows`, `bandLabels`, and the v2 fields below.
+
+Loader (S34.08): reads version 1 profiles as today; for version 2 it joins body and pack in memory and gives the result to the same `validateProfile` checks, so the range guard and the analytics do not change. A missing pack, a wrong checksum or an unknown threshold name refuses the module in words. It never fills in a default number. Done when: each split module gives the same joined profile as before.
+
+## 4. Package v2 fields (agrees with W95)
+
+| Field | Value |
+|---|---|
+| `publisher` | `vibe-rounds` |
+| `origin` | `ai-draft` for AI-written profiles, so they stay `draft` while governance is unclear (G1, 0) |
+| `status` | this app's `demo` is the Marketplace's `draft`. `reviewed` needs a named reviewer, role, date and scope |
+| `runtime` | `requires: []`: Cohort analytics are aggregate queries, not rule evaluation or an agent |
+| `compatibleApps` | `[{ "app": "cohort" }]` |
+| `dataEgress` | `none`: a module is data that runs inside this app's read-only queries (question 2) |
+
+Type: the rule pack is **not** the v2 type `clinical-rule`. That type raises alerts and needs `rule-eval`.
+
+## 5. What S34.08 and S34.09 must also touch
+
+- Marketplace `import-fhir.js` and manifest: carry the rule pack as a second file, role `disease-rules`. Check first that existing readers ignore an unknown role.
+- Marketplace `install-list-schema.js` refuses unknown fields: `dataEgress` needs adding, or lives only inside the files (proposed: inside the files).
+- Marketplace `build-rules-pack.js`, the disease pack checker and `market-rules-pack-parity.test.js` read thresholds from the module file and must read the pack.
+- This app's `market-install.js` must install body and pack together or neither.
+
+## 6. Open questions for the owner
+
+1. Separate `vibe-cohort-rules/1` file (proposed), or wait for CCIS to allow clinical rule packs?
+2. Is `dataEgress` the two values `none` and `external`, declared per package (proposed)?
+3. May `generator` numbers stay in the body, although the row says no numbers there (proposed: yes)?

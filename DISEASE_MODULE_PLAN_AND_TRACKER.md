@@ -217,7 +217,7 @@ Do not start any row here until the owner says "unlock Z". Read the case repo's 
 
 | ID | Needs | Task | Status |
 |----|-------|------|--------|
-| Z0 | F4 | Read Studio and CCIS package contracts. Decide how a profile maps to a pathway package, an analytics package and a **rule pack** (all numbers go to the rule pack, none in the profile body). Docs only. | LOCKED |
+| Z0 | F4 | Read Studio and CCIS package contracts. Decide how a profile maps to a pathway package, an analytics package and a **rule pack** (all numbers go to the rule pack, none in the profile body). Docs only. | DONE 2026-12-14 (owner unlocked Z): `docs/PACKAGE_MAPPING.md`; three questions open |
 | Z1 | Z0 | Split each profile into `profile body` (codes, classes, items) and `rule pack` (thresholds). Loader reads both. | LOCKED |
 | Z2 | Z1 | Export a profile as a package (manifest, checksum, `dataEgress` declaration). | LOCKED |
 | Z3 | Z2 | Import a package from the marketplace into `disease-modules/` after the same `validateProfile` check; reviewed-by field required for non-demo status. | LOCKED |
