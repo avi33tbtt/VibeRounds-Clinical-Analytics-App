@@ -3,6 +3,7 @@
 // A disease is a JSON profile in disease-modules/. Prototype, DEMO values only, not for clinical use.
 const fs = require('fs');
 const path = require('path');
+const { BODY_SCHEMA, joinRules } = require('./disease-rules');
 
 const SCHEMA = 'vibe-rounds-disease-module/1';
 const DIR = path.join(__dirname, 'disease-modules');
@@ -226,6 +227,7 @@ function validateProfile(p) {
 }
 
 // Reads disease-modules/*.json (skips names starting with "_"). Throws on the first invalid file.
+// A version 2 file is joined with its rule pack, rules/<key>.rules.json, before the same checks (disease-rules.js).
 function readDir(dir) {
   const out = new Map();
   const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith('_')).sort() : [];
@@ -233,6 +235,11 @@ function readDir(dir) {
     let p;
     try { p = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); }
     catch (e) { throw new Error(`disease-modules/${f}: not valid JSON (${e.message})`); }
+    if (p && p.schema === BODY_SCHEMA) {
+      const pack = path.join(dir, 'rules', f.replace(/\.json$/, '.rules.json'));
+      try { p = joinRules(p, fs.existsSync(pack) ? fs.readFileSync(pack) : undefined); }
+      catch (e) { throw new Error(`disease-modules/${f}: ${e.message}`); }
+    }
     const v = validateProfile(p);
     if (!v.ok) throw new Error(`disease-modules/${f}: invalid profile\n  - ${v.errors.join('\n  - ')}`);
     if (p.key !== f.replace(/\.json$/, '')) throw new Error(`disease-modules/${f}: key "${p.key}" must match the file name`);

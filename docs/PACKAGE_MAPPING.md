@@ -36,6 +36,8 @@ Rule pack: `vibe-cohort-rules/1` with `id` (`<key>.rules`), `version`, `status`,
 
 Loader (S34.08): reads version 1 profiles as today; for version 2 it joins body and pack in memory and gives the result to the same `validateProfile` checks, so the range guard and the analytics do not change. A missing pack, a wrong checksum or an unknown threshold name refuses the module in words. It never fills in a default number. Done when: each split module gives the same joined profile as before.
 
+**S34.08a (built):** `disease-rules.js` joins a version 2 body and `disease-modules/rules/<key>.rules.json`; `readDir` calls it. The pin checksum is `sha256:<hex>` of the pack file bytes. No module file is split yet, and an installed Marketplace module in version 2 is still refused. Added rules: pack status equals profile status; an `ai-draft` pack stays `demo`; every window must be used.
+
 ## 4. Package v2 fields (agrees with W95)
 
 | Field | Value |

@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node population.js --selftest && node security.js --selftest && node knowledge.js --selftest && node snomed-scope.test.js && node analytics.js --selftest && node evidence.js --selftest && node synthetic.js --selftest && node research.js --selftest && node pathways.js --selftest && node disease-module.js --selftest && node synthetic-disease.js --selftest && node pattern-builder.js --selftest && node pattern-blocks.js --selftest && node pattern-query.js --selftest && node pattern-saved.js --selftest && node terminology-files.js --selftest && node --test http-limits.test.js && node pattern-builder-check.js && node explorer-resolved-check.js && node --test market-rules-pack-parity.test.js && node case-handoff-link.js --selftest && node --test case-handoff-link.test.js && node --test case-explorer-link.test.js && node --test case-pattern-link.test.js",
+    "test": "node population.js --selftest && node security.js --selftest && node knowledge.js --selftest && node snomed-scope.test.js && node analytics.js --selftest && node evidence.js --selftest && node synthetic.js --selftest && node research.js --selftest && node pathways.js --selftest && node disease-module.js --selftest && node --test disease-rules.test.js && node synthetic-disease.js --selftest && node pattern-builder.js --selftest && node pattern-blocks.js --selftest && node pattern-query.js --selftest && node pattern-saved.js --selftest && node terminology-files.js --selftest && node --test http-limits.test.js && node pattern-builder-check.js && node explorer-resolved-check.js && node --test market-rules-pack-parity.test.js && node case-handoff-link.js --selftest && node --test case-handoff-link.test.js && node --test case-explorer-link.test.js && node --test case-pattern-link.test.js",
     "check:pbuilder": "node pattern-builder-check.js",
     "check:explorer": "node explorer-resolved-check.js",
     "check:modal": "bash code-picker-modal.check.sh",
@@ -27,6 +27,7 @@
     "test:emr-rows": "node --test emr-rows.test.js",
     "test:insurance": "node --test insurance-import.test.js && node --test insurance-views.test.js",
     "test:reserved": "node --test batch-reserved.test.js",
+    "test:rules": "node --test disease-rules.test.js",
     "test:ranges": "node --test lab-ranges.test.js lab-ranges-d.test.js",
     "test:slices": "node --test slice-check.test.js case-file-routes.test.js case-file-ui.test.js spec-check.test.js spec-count.test.js",
     "test:market": "node --test market-install.test.js market-routes.test.js market-ui.test.js market-use.test.js",
