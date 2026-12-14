@@ -54,9 +54,9 @@ test('a generated ABDM set imports: every resource kept, none overwritten, every
 // S34.15f: the Generate button's ABDM option. The page's own helper (read from index.html) makes one collection Bundle of all documents; it imports as its own batch.
 test('the UI helper bundle of a generated ABDM set imports with the same counts as one document at a time', { skip }, async () => {
   const fs = require('node:fs'), html = fs.readFileSync(require('node:path').join(__dirname, 'index.html'), 'utf8');
-  assert.ok(/id="synAbdm"/.test(html) && /id="synAbdmPatients"/.test(html), 'the two controls are on the page');
-  assert.ok(/abdm: document\.getElementById\('synAbdm'\)\.checked, abdmPatients: val\('synAbdmPatients'\)/.test(html), 'the Generate request carries both');
-  assert.ok(/batchId: batchId \+ '_abdm'/.test(html), 'imported as a batch of its own');
+  assert.ok(/<select id="synFormat"[^>]*>\s*<option value="default">[^<]*<\/option><option value="abdm">/.test(html) && !/id="synAbdm/.test(html), 'one Data format selector (S34.16a), no ABDM checkbox or second patient count');
+  assert.ok(/format: val\('synFormat'\) \}\);/.test(html), 'the Generate request carries the format');
+  assert.ok(/synAbdmBundle\(g\.abdm\), batchId \}\)/.test(html), 'imported as one batch, the one the user named');
   const fn = /function synAbdmBundle\(abdm\) \{[^\n]*\}/.exec(html); assert.ok(fn, 'helper found');
   const synAbdmBundle = new Function(`${fn[0]}; return synAbdmBundle;`)();
   // what the button sends and gets back, through the real server
