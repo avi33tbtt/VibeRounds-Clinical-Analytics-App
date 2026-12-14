@@ -130,7 +130,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `readonly-lock.js` (16 lines): db-readonly.sql sets default privileges, so every table the app makes later is readable by vibe_readonly. These hold secrets or one
 - `research.js` (207 lines): Research tab: AI-proposed study plans, checked by the server, run one step at a time.
 - `security.js` (1163 lines): security.js: sign-in, audit log and the read-only SQL guard, in one file (replaces sql-guard.js, auth.js, audit.js).
-- `server.js` (1662 lines): Sanitize batch ID for use as table name suffix
+- `server.js` (1664 lines): Sanitize batch ID for use as table name suffix
 - `slice-check.js` (43 lines): Which disease modules suit a patient (S3.09a, program/CONNECTOME_SLICES.md in the EMR repo). Pure: no database, no network, no clock, nothing stored or logged.
 - `slice-check.test.js` (46 lines): S3.09a: which Cohort disease modules a patient suits, on the four S1.05 Bundles; copies are byte-identical to VCC. Run: node --test slice-check.test.js
 - `snomed-scope.test.js` (67 lines): The code query builder works on ONE population: no scope = refused, group "a" never covers "ab_1",
@@ -139,24 +139,24 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `spec-cohort.js` (55 lines): Which analytics specs can a population (or the chosen patients of it) feed? (S7.09c4b; Marketplace encyclopedia chunk 7.3). READ-ONLY: SELECT only.
 - `spec-cohort.test.js` (77 lines): S7.09c4b: which analytics specs a population can feed, read from fhir_*_<suffix> tables. Real server import on a REAL database. PROTOTYPE. Synthetic data only.
 - `spec-count.test.js` (56 lines): S7.09c4a: how many patients of a group each analytics spec can feed (ready, partial, missing). PROTOTYPE. Synthetic data only. Not for clinical use.
-- `synthetic-abdm.js` (166 lines): S34.15a, b: synthetic ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles, hiTypes OPConsultation, Prescription, DiagnosticReport so far (more in S34.15c).
+- `synthetic-abdm.js` (266 lines): S34.15a to c: synthetic ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles, hiTypes OPConsultation, Prescription, DiagnosticReport, DischargeSummary, Immuniz
 - `synthetic-disease.js` (366 lines): Synthetic data for the disease modules (disease-modules/*.json), added on top of what synthetic.js already generates.
 - `synthetic-insurance.js` (162 lines): Patterns tracker I2: synthetic Coverage and ExplanationOfBenefit resources (generator option `insurance`). DEMO DATA: payer rules,
-- `synthetic.js` (781 lines): Synthetic FHIR R4 data generator for Vibe Rounds.
+- `synthetic.js` (794 lines): Synthetic FHIR R4 data generator for Vibe Rounds.
 - `terminology-files-check.js` (82 lines): P2d check on a real SQL engine (PGlite = Postgres in memory): npm install --no-save @electric-sql/pglite && node terminology-files-check.js
 - `terminology-files.js` (334 lines): P2d: real terminology files, loaded safely. PROTOTYPE. Not for clinical use. No terminology file is bundled in the repo.
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `vaccine-custom-sql-check.js` (61 lines): id, sex, birth, diabetes?, [dose dates]
 - `emr-feed.fixture.json` (78 lines)
-- `package.json` (53 lines)
-- `ARCHITECTURE.md` (352 lines): Cohort analytics app architecture
+- `package.json` (54 lines)
+- `ARCHITECTURE.md` (354 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
 - `NOTICE-ABDM.md` (25 lines): Notice: ABDM bundle shapes
 - `PATTERNS_TRACKER.md` (71 lines): Patterns Tab Rebuild: Tracker (index)
 - `PLAN.md` (222 lines): VibeRounds Clinical Analytics App: Implementation Plan (small chunks)
-- `README.md` (443 lines): Vibe Rounds
+- `README.md` (446 lines): Vibe Rounds
 - `case-file-spec.check.py` (60 lines)
 - `code-picker-modal.check.py` (61 lines)
 - `cohort-specs.check.py` (75 lines)
@@ -207,7 +207,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `DISEASE_MODULE_DESIGN.md` (35 lines): Disease Module: Design (1 page)
 - `HOW_TO_ADD_A_DISEASE.md` (36 lines): How to add a disease
 - `INSURANCE_DATA.md` (70 lines): Insurance and cost data
-- `KNOWN-LIMITS.md` (27 lines): Known limits (Cohort app, v0.1.0-demo candidate)
+- `KNOWN-LIMITS.md` (28 lines): Known limits (Cohort app, v0.1.0-demo candidate)
 - `PACKAGE_MAPPING.md` (79 lines): Disease profile to package format v2 (Z0 / S34.07)
 
 ### `docs/tracker/`

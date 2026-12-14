@@ -1,0 +1,52 @@
+'use strict';
+// S34.15e: the importer takes the synthetic ABDM document bundles (synthetic-abdm.js, one per hiType per patient) through POST /api/import-fhir.
+// PROTOTYPE. Synthetic data only. Runs only when TEST_DATABASE_URL points at a SCRATCH database (it creates and drops fhir_*_abdmt tables):
+//   TEST_DATABASE_URL=postgres://user:pass@localhost:5432/cohort_test npm run test:abdm
+const test = require('node:test');
+const assert = require('node:assert');
+const { spawn } = require('node:child_process');
+const net = require('node:net');
+const { Client } = require('pg');
+const { generateBundle } = require('./synthetic');
+
+const DB = process.env.TEST_DATABASE_URL;
+const skip = DB ? false : 'TEST_DATABASE_URL not set (database checks skipped)';
+const PW = 'test-import-password', SUF = 'abdmt';
+const TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 'immunization', 'medication', 'allergy', 'organization', 'coverage', 'eob'];
+let db, server, base;
+const call = async (method, path, body) => { const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-import-password': PW }, body: body && JSON.stringify(body) }); return { status: r.status, json: await r.json().catch(() => null) }; };
+const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const { port } = s.address(); s.close(() => r(port)); }); });
+const clean = async () => { for (const t of TYPES) await db.query(`DROP TABLE IF EXISTS fhir_${t}_${SUF}`); };
+
+test.before(async () => {
+  if (skip) return;
+  db = new Client({ connectionString: DB }); await db.connect(); await clean();
+  const port = await freePort(); base = `http://127.0.0.1:${port}`;
+  server = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: { ...process.env, DATABASE_URL: DB, PORT: String(port), AUTH_DISABLED: 'true', IMPORT_PASSWORD: PW, DATABASE_READONLY_URL: '', REQUIRE_READONLY: '' }, stdio: 'ignore' });
+  for (let i = 0; ; i++) { try { await fetch(base + '/api/db-overview'); break; } catch (e) { if (i > 100) throw e; await new Promise((r) => setTimeout(r, 100)); } }
+});
+test.after(async () => { if (skip) return; server.kill('SIGKILL'); await clean(); await db.end(); });
+
+test('a generated ABDM set imports: every resource kept, none overwritten, every row tied to its patient', { skip }, async () => {
+  const { abdm } = generateBundle({ count: 30, seed: 5, endDate: new Date('2026-01-01'), abdm: true, abdmPatients: 4 });
+  assert.strictEqual(abdm.bundles.length, 24);
+  const want = new Map();                                    // unique resources by id, as the importer keys them
+  for (const b of abdm.bundles) for (const e of b.bundle.entry) want.set(e.resource.id, e.resource.resourceType);
+  const n = (t) => [...want.values()].filter((x) => x === t).length;
+  for (const b of abdm.bundles) { const r = await call('POST', '/api/import-fhir', { batchId: SUF, bundle: b.bundle }); assert.strictEqual(r.status, 200, b.hiType + ' ' + JSON.stringify(r.json)); assert.deepStrictEqual(r.json.skippedSamples, [], b.hiType); }
+  const count = async (t) => +(await db.query(`SELECT count(*) FROM fhir_${t}_${SUF}`)).rows[0].count;
+  assert.strictEqual(await count('patient'), 4);
+  assert.strictEqual(await count('organization'), 4);
+  assert.strictEqual(await count('diagnosis'), n('Condition'));
+  assert.strictEqual(await count('observation'), n('Observation'));
+  assert.strictEqual(await count('medication'), n('MedicationRequest'));
+  assert.strictEqual(await count('encounter'), n('Encounter'));
+  assert.strictEqual(await count('procedure'), n('Procedure'));
+  assert.strictEqual(await count('immunization'), n('Immunization'));
+  for (const t of ['diagnosis', 'observation', 'medication', 'encounter', 'procedure', 'immunization']) {
+    const orphans = (await db.query(`SELECT count(*) FROM fhir_${t}_${SUF} x WHERE NOT EXISTS (SELECT 1 FROM fhir_patient_${SUF} p WHERE p.patient_id = x.patient_id)`)).rows[0].count;
+    assert.strictEqual(+orphans, 0, t + ' rows all belong to an imported patient');
+  }
+  assert.strictEqual(+(await db.query(`SELECT count(*) FROM fhir_medication_${SUF} WHERE medication_code IS NULL`)).rows[0].count, 0, 'Prescription medicines get their code from the Medication entry');
+  assert.strictEqual(+(await db.query(`SELECT count(*) FROM fhir_immunization_${SUF} WHERE vaccine_code IS NULL`)).rows[0].count, 0);
+});

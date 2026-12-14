@@ -26,6 +26,7 @@
     "test:emr-readonly": "node --test emr-readonly.test.js",
     "test:emr-rows": "node --test emr-rows.test.js",
     "test:insurance": "node --test insurance-import.test.js && node --test insurance-views.test.js",
+    "test:abdm": "node --test abdm-import.test.js",
     "test:reserved": "node --test batch-reserved.test.js",
     "test:rules": "node --test disease-rules.test.js market-install-rules.test.js",
     "test:ranges": "node --test lab-ranges.test.js lab-ranges-d.test.js",
