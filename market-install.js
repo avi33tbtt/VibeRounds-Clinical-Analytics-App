@@ -12,6 +12,9 @@
 //   seedDefaults(state, files, { by, at }, { copiesDir })  -> new state (S13.06b1). The built-in modules (DM2, HTN, CKD...) become installed items, once each: `files` is [{ id, bytes }],
 //                                     recorded as a `seed` history entry (who: the app) and a pinned copy; an id that has a `seed` entry is never seeded again, so a removed one stays removed
 //   seededIds(state)                  -> ids that were seeded at any time (the loader leaves the built-in file of these out and uses the installed copy, or nothing if removed)
+// S34.08c: a version 2 module (schema vibe-rounds-disease-module/2) comes with its rule pack (fhir/cohort/modules/rules/<id>.rules.json, role disease-rules). Both are checked against the
+//   Marketplace manifest and against each other (the pin in the body), then BOTH copies are kept, or NEITHER and nothing is recorded. The item holds `rules: { checksum }`; activeItems and
+//   readInstalled give the JOINED profile (what the loader checks), and an on item whose pack copy is missing or altered is a problem, never used. Version 1 modules are unchanged.
 // version: the file's own `version` if it has one, else `sha-` and the first 8 hex of its checksum (the Marketplace files carry none today).
 // sliceId is null: the Marketplace publishes no slice for these items yet (S7.11); the install says so and does not invent one.
 // Self-test: node --test test/market-install.test.js
@@ -19,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { BODY_SCHEMA, joinRules } = require('./disease-rules');   // S34.08c: a version 2 module is installed with its rule pack
 
 const FORMAT = 'cohort-app/installed/1';
 const KINDS = ['module'];
@@ -31,6 +35,7 @@ const keyOf = x => `${x.kind}|${x.id}`;
 function offered(mp) {
   if (!mp || !mp.verification || mp.verification.ok !== true) throw new Error('refusing to read an unverified Marketplace');
   const out = [];
+  const packs = new Map(mp.fhirFiles().filter(f => f.role === 'disease-rules').map(f => [f.path, f]));
   for (const f of mp.fhirFiles()) {
     const m = /^fhir\/cohort\/(modules)\/([a-z0-9][a-z0-9.-]*)\.json$/.exec(f.path);
     if (!m || !ROLE_KIND[f.role]) continue;
@@ -38,7 +43,8 @@ function offered(mp) {
     const checksum = 'sha256:' + f.sha256;
     out.push({ kind: ROLE_KIND[f.role], id: m[2], version: typeof c.version === 'string' && c.version ? c.version : 'sha-' + f.sha256.slice(0, 8),
       status: typeof c.status === 'string' ? c.status : 'demo', draft: c.status !== 'reviewed', title: typeof c.title === 'string' ? c.title : m[2],
-      path: f.path, checksum, bytes: f.bytes, sliceId: null });
+      path: f.path, checksum, bytes: f.bytes, sliceId: null,
+      ...(packs.has(`fhir/cohort/modules/rules/${m[2]}.rules.json`) ? { rules: { path: `fhir/cohort/modules/rules/${m[2]}.rules.json`, checksum: 'sha256:' + packs.get(`fhir/cohort/modules/rules/${m[2]}.rules.json`).sha256 } } : {}) });
   }
   return out.sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
 }
@@ -57,6 +63,7 @@ function validateInstalled(s) {
     if (typeof x.version !== 'string' || !x.version) bad(`${a}.version`, 'is required');
     if (typeof x.checksum !== 'string' || !SHA.test(x.checksum)) bad(`${a}.checksum`, 'must be sha256:<64 hex>');
     if (typeof x.on !== 'boolean' || typeof x.draft !== 'boolean') bad(a, 'on and draft must be true or false');
+    if (x.rules !== undefined && (!isObj(x.rules) || typeof x.rules.checksum !== 'string' || !SHA.test(x.rules.checksum) || Object.keys(x.rules).length !== 1)) bad(`${a}.rules`, 'must be { checksum: sha256:<64 hex> }');
     if (x.sliceId !== null) bad(`${a}.sliceId`, 'must be null until a slice is published (S7.11)');
     who(x, a); if (seen.has(keyOf(x))) bad(a, 'is listed twice'); seen.add(keyOf(x));
   });
@@ -78,6 +85,7 @@ function saveInstalled(file, state) {
   const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n'); fs.renameSync(tmp, file);
 }
 const copyPath = (dir, x) => path.join(dir, x.kind, `${x.id}.${x.checksum.replace('sha256:', '')}.json`);
+const rulesCopyPath = (dir, x) => path.join(dir, x.kind, `${x.id}.${x.checksum.replace('sha256:', '')}.rules.json`);   // beside its body, named by the body's checksum
 
 function installItem(state, mp, { kind, id }, { by, at } = {}, { copiesDir } = {}) {
   checked(state);
@@ -85,11 +93,27 @@ function installItem(state, mp, { kind, id }, { by, at } = {}, { copiesDir } = {
   if (!item) throw Object.assign(new Error('the Marketplace does not offer that item to the Cohort app'), { code: 'not-offered' });
   const bytes = mp.readFile(item.path);   // the verified bytes
   if ('sha256:' + sha(bytes) !== item.checksum) throw Object.assign(new Error('checksum differs from the Marketplace manifest; nothing installed'), { code: 'checksum-mismatch' });
+  // S34.08c: body and pack are checked together before anything is recorded or written
+  let packBytes;
+  let body; try { body = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch (e) { throw Object.assign(new Error('the module file is not valid JSON; nothing installed'), { code: 'bad-module' }); }
+  const v2 = body && body.schema === BODY_SCHEMA && body.includes === undefined;
+  if (item.rules) {
+    packBytes = mp.readFile(item.rules.path);
+    if ('sha256:' + sha(packBytes) !== item.rules.checksum) throw Object.assign(new Error('rule pack checksum differs from the Marketplace manifest; nothing installed'), { code: 'checksum-mismatch' });
+  }
+  if (v2 && !packBytes) throw Object.assign(new Error('the Marketplace offers this version 2 module without its rule pack; nothing installed'), { code: 'rules-missing' });
+  if (!v2 && packBytes) throw Object.assign(new Error('the Marketplace offers a rule pack for a module that does not take one; nothing installed'), { code: 'rules-unexpected' });
+  if (v2) { try { joinRules(body, packBytes); } catch (e) { throw Object.assign(new Error(`${e.message}; nothing installed`), { code: 'rules-refused' }); } }
   const old = state.items.find(x => keyOf(x) === keyOf(item));
-  if (old && old.checksum === item.checksum) return state;   // already installed at this pin: nothing recorded
-  const entry = { kind, id, version: item.version, checksum: item.checksum, status: item.status, draft: item.draft, title: item.title, path: item.path, on: true, sliceId: null, by, at };
+  if (old && old.checksum === item.checksum && (old.rules ? old.rules.checksum : null) === (item.rules ? item.rules.checksum : null)) return state;   // already installed at this pin: nothing recorded
+  const entry = { kind, id, version: item.version, checksum: item.checksum, status: item.status, draft: item.draft, title: item.title, path: item.path, on: true, sliceId: null, by, at, ...(item.rules ? { rules: { checksum: item.rules.checksum } } : {}) };
   const next = checked({ ...state, items: [...state.items.filter(x => x !== old), entry].sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1)), history: [...state.history, { action: 'install', kind, id, version: item.version, checksum: item.checksum, by, at }] });
-  if (copiesDir) { const f = copyPath(copiesDir, entry); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, bytes); }
+  if (copiesDir) {   // both copies or neither: a failed second write removes the first
+    const files = [[copyPath(copiesDir, entry), bytes], ...(packBytes ? [[rulesCopyPath(copiesDir, entry), packBytes]] : [])];
+    const written = [];
+    try { for (const [f, b] of files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, b); written.push(f); } }
+    catch (e) { for (const f of written) { try { fs.unlinkSync(f); } catch (e2) { /* already gone */ } } throw e; }
+  }
   return next;
 }
 function setOn(state, { kind, id }, on, { by, at } = {}) {
@@ -124,11 +148,21 @@ function seedDefaults(state, files, { by, at } = {}, { copiesDir } = {}) {
   return next;
 }
 
+// One installed item from its pinned copies: the content (a version 2 body is JOINED with its pack, so callers see the version 1 shape), or an Error with the reason in words.
+function loadCopy(item, copiesDir) {
+  let b;
+  try { b = fs.readFileSync(copyPath(copiesDir, item)); } catch (e) { throw new Error('the installed copy cannot be read'); }
+  if ('sha256:' + sha(b) !== item.checksum) throw new Error('the installed copy no longer matches its checksum');
+  let content; try { content = JSON.parse(b.toString('utf8')); } catch (e) { throw new Error('the installed copy cannot be read'); }
+  if (!item.rules) return content;
+  let pb; try { pb = fs.readFileSync(rulesCopyPath(copiesDir, item)); } catch (e) { throw new Error('the installed rule pack is missing'); }
+  if ('sha256:' + sha(pb) !== item.rules.checksum) throw new Error('the installed rule pack no longer matches its checksum');
+  try { return joinRules(content, pb); } catch (e) { throw new Error(e.message); }
+}
+
 function readInstalled(state, copiesDir) {
   const out = [];
-  for (const item of state.items) {
-    try { const b = fs.readFileSync(copyPath(copiesDir, item)); if ('sha256:' + sha(b) === item.checksum) out.push({ item, content: JSON.parse(b.toString('utf8')) }); } catch (e) { /* no usable copy */ }
-  }
+  for (const item of state.items) { try { out.push({ item, content: loadCopy(item, copiesDir) }); } catch (e) { /* no usable copy */ } }
   return out;
 }
 
@@ -136,11 +170,8 @@ function activeItems(state, copiesDir) {
   const items = [], problems = [];
   for (const item of state.items) {
     if (!item.on) continue;
-    try {
-      const b = fs.readFileSync(copyPath(copiesDir, item));
-      if ('sha256:' + sha(b) !== item.checksum) { problems.push({ kind: item.kind, id: item.id, error: 'the installed copy no longer matches its checksum; left out' }); continue; }
-      items.push({ item, content: JSON.parse(b.toString('utf8')) });
-    } catch (e) { problems.push({ kind: item.kind, id: item.id, error: 'the installed copy cannot be read; left out' }); }
+    try { items.push({ item, content: loadCopy(item, copiesDir) }); }
+    catch (e) { problems.push({ kind: item.kind, id: item.id, error: `${e.message}; left out` }); }
   }
   return { items, problems };
 }

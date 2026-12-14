@@ -38,6 +38,8 @@ Loader (S34.08): reads version 1 profiles as today; for version 2 it joins body 
 
 **S34.08a (built):** `disease-rules.js` joins a version 2 body and `disease-modules/rules/<key>.rules.json`; `readDir` calls it. The pin checksum is `sha256:<hex>` of the pack file bytes. No module file is split yet, and an installed Marketplace module in version 2 is still refused. Added rules: pack status equals profile status; an `ai-draft` pack stays `demo`; every window must be used.
 
+**S34.08c (built):** `market-install.js` installs a version 2 module with its rule pack (`fhir/cohort/modules/rules/<id>.rules.json`, role `disease-rules`): both are checked against the Marketplace manifest and against each other, then both copies are kept, or neither and nothing is recorded. The installed item pins the pack (`rules: { checksum }`); `activeItems` and `readInstalled` give the joined profile, so the loader checks it as before. An on item whose pack copy is missing or altered is left out and said in words. Built-in seeding of split modules is S34.08d.
+
 ## 4. Package v2 fields (agrees with W95)
 
 | Field | Value |
