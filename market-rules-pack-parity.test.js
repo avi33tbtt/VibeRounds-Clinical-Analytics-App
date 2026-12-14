@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const pack = JSON.parse(fs.readFileSync(path.join(__dirname, 'market-copy', 'shared', 'dm2-htn.rules.json'), 'utf8'));
-const mod = k => JSON.parse(fs.readFileSync(path.join(__dirname, 'disease-modules', `${k}.json`), 'utf8'));
+const mod = k => require('./disease-rules').readBuiltin(k);   // the joined profile, split or not (S34.08d2)
 
 for (const k of ['dm2', 'htn']) {
   test(`${k}: every threshold value in the pack equals the module`, () => {

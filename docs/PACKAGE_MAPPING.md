@@ -42,6 +42,8 @@ Loader (S34.08): reads version 1 profiles as today; for version 2 it joins body 
 
 **S34.08d1 (built):** seeding reads the pack: `seedDefaults` takes `{ id, bytes, rulesBytes }` for a version 2 built-in and seeds body and pack together or neither (item pins `rules`); `ensureDefaults` reads `disease-modules/rules/<id>.rules.json` beside the body. No built-in file is split yet (d3, d4).
 
+**S34.08d2 (built):** `disease-rules.js` `readBuiltin(key, dir)` gives a built-in module as the joined profile, split or not; the tests and checks that read `disease-modules/<key>.json` raw (`market-rules-pack-parity.test.js`, `market-use.test.js`, `market-use.check.py`, `synthetic-disease.js`, `disease-rules.test.js`, `market-install-rules.test.js`) use it. `market-rules-pack-parity.test.js` still hashes the raw module files (`derivedFrom`): that changes with the split in d3. `slice-check.js` and `disease-ckd-check.js` needed no change (they read slices and use the loader).
+
 ## 4. Package v2 fields (agrees with W95)
 
 | Field | Value |

@@ -325,7 +325,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   // S13.05: a made-up disease installed from the Marketplace brings its generator; off or removed, it is gone
   {
     const DM = require('./disease-module'), fs = require('fs'), path = require('path');
-    const made = JSON.parse(fs.readFileSync(path.join(__dirname, 'disease-modules', 'ckd.json'), 'utf8'));
+    const made = require('./disease-rules').readBuiltin('ckd');
     made.key = 'madeup'; made.title = 'Made-up disease (test)';
     made.analytics = [];   // no analytics of its own: only the generator is under test
     made.condition = { ...made.condition, codes: [{ system: 'SNOMED', code: '99999001' }] };
@@ -345,7 +345,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   // S13.07a: a lab with no built-in scale is generated from the profile's own generator.typical; without one it is not
   {
     const DM = require('./disease-module'), fs = require('fs'), path = require('path');
-    const base = JSON.parse(fs.readFileSync(path.join(__dirname, 'disease-modules', 'ckd.json'), 'utf8'));
+    const base = require('./disease-rules').readBuiltin('ckd');
     const lab = { name: 'ntprobnp', loinc: '33762-6', unit: 'pg/mL' };
     const hf = { ...base, key: 'madelab', analytics: [], labs: [...base.labs, lab], monitoring: [], condition: { ...base.condition, codes: [{ system: 'SNOMED', code: '99999002' }] }, generator: { typical: { ntprobnp: { median: 900, spread: 0.8 } } } };
     const run = prof => {

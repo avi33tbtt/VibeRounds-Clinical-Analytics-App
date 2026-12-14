@@ -3,6 +3,8 @@
 // docs/PACKAGE_MAPPING.md section 3. This joins the two into the version 1 shape, which validateProfile (disease-module.js) then checks as before.
 // Anything missing or unknown is refused in words; a number is never filled in by default. PROTOTYPE. Synthetic data only.
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const BODY_SCHEMA = 'vibe-rounds-disease-module/2';
 const PACK_SCHEMA = 'vibe-cohort-rules/1';
@@ -61,4 +63,13 @@ function joinRules(body, bytes) {
   return out;
 }
 
-module.exports = { BODY_SCHEMA, PACK_SCHEMA, joinRules, checksum };
+// S34.08d2: a built-in module file as the JOINED profile (version 1 shape), whether the file is split or not. For tests and checks that used to read disease-modules/<key>.json
+// raw: they ask for this, so the split of a file (S34.08d3, d4) changes nothing for them. A version 1 file comes back exactly as it was read.
+function readBuiltin(key, dir = path.join(__dirname, 'disease-modules')) {
+  const body = JSON.parse(fs.readFileSync(path.join(dir, `${key}.json`), 'utf8'));
+  if (!body || body.schema !== BODY_SCHEMA) return body;
+  const f = path.join(dir, 'rules', `${key}.rules.json`);
+  return joinRules(body, fs.existsSync(f) ? fs.readFileSync(f) : undefined);
+}
+
+module.exports = { BODY_SCHEMA, PACK_SCHEMA, joinRules, checksum, readBuiltin };

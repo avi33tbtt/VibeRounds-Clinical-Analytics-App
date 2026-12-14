@@ -17,9 +17,10 @@ def check(name, cond):
     else: fail += 1; print('FAIL', name)
 def market():
     src = tempfile.mkdtemp(); os.makedirs(os.path.join(src, 'fhir/cohort/modules'))
-    m = json.load(open(os.path.join(root, 'disease-modules/htn.json'))); m.update(key='htn-extra', title=TITLE)
+    builtin = lambda k: json.loads(subprocess.check_output(['node', '-e', "console.log(JSON.stringify(require('./disease-rules').readBuiltin(process.argv[1])))", k], cwd=root))   # S34.08d2: the joined profile, split or not
+    m = builtin('htn'); m.update(key='htn-extra', title=TITLE)
     files = []
-    for name, b in (('htn-extra', json.dumps(m).encode()), ('ckd', open(os.path.join(root, 'disease-modules/ckd.json'), 'rb').read())):   # S13.06b3: the Marketplace also offers CKD
+    for name, b in (('htn-extra', json.dumps(m).encode()), ('ckd', json.dumps(builtin('ckd'), indent=2).encode())):   # S13.06b3: the Marketplace also offers CKD
         p = f'fhir/cohort/modules/{name}.json'; open(os.path.join(src, p), 'wb').write(b)
         files.append({'path': p, 'role': 'disease-module', 'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)})
     json.dump({'format': 'ccis-market/1', 'entries': []}, open(os.path.join(src, 'index.json'), 'w'))

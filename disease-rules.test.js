@@ -9,7 +9,7 @@ const R = require('./disease-rules');
 const DM = require('./disease-module');
 
 const SRC = path.join(__dirname, 'disease-modules');
-const read = k => JSON.parse(fs.readFileSync(path.join(SRC, `${k}.json`), 'utf8'));
+const read = k => R.readBuiltin(k, SRC);   // joined, so this keeps working after the built-in files are split (S34.08d2)
 const copy = o => JSON.parse(JSON.stringify(o));
 
 // Splits a version 1 profile into { body, pack } (test helper; the real files are split in S34.08b).
@@ -55,4 +55,21 @@ test('a wrong or incomplete pack is refused in words; no number is filled in', (
   refused({ ...pinned(body, pack), thresholds: {} }, pack, /not allowed in a version 2 profile body/);
   const [b, p] = changed(q => { delete q.thresholds.hba1cGoal; });
   assert.match(DM.validateProfile(R.joinRules(b, bytesOf(p))).errors.join(), /goalThreshold must name an entry/);
+});
+
+// ---- S34.08d2: readBuiltin gives the joined profile, split or not ----
+test('readBuiltin: a version 1 file comes back as read; a split file comes back as the same joined profile; a missing pack is refused in words', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-'));
+  fs.mkdirSync(path.join(dir, 'rules'));
+  const keys = fs.readdirSync(SRC).filter(f => f.endsWith('.json') && !f.startsWith('_')).map(f => f.slice(0, -5));
+  for (const k of keys) {
+    const whole = JSON.parse(fs.readFileSync(path.join(SRC, `${k}.json`), 'utf8'));
+    if (whole.schema !== R.BODY_SCHEMA) assert.deepStrictEqual(R.readBuiltin(k, SRC), whole, `${k}: version 1 as read`);
+    const { body, pack } = split(R.readBuiltin(k, SRC));
+    if (pack) fs.writeFileSync(path.join(dir, 'rules', `${k}.rules.json`), bytesOf(pack));
+    fs.writeFileSync(path.join(dir, `${k}.json`), JSON.stringify(pack ? pinned(body, pack) : body));
+    assert.deepStrictEqual(R.readBuiltin(k, dir), R.readBuiltin(k, SRC), `${k}: split gives the same joined profile`);
+  }
+  fs.rmSync(path.join(dir, 'rules', 'dm2.rules.json'));
+  assert.throws(() => R.readBuiltin('dm2', dir), /rule pack "dm2.rules" is missing/);
 });

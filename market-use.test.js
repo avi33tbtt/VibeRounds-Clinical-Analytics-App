@@ -10,7 +10,7 @@ const M = require('./market-install');
 const { active, paths } = require('./market-active');
 
 const who = { by: 'admin@example.org', at: '2026-12-10T00:00:00Z' };
-const builtin = k => JSON.parse(fs.readFileSync(path.join(__dirname, 'disease-modules', `${k}.json`), 'utf8'));
+const builtin = k => require('./disease-rules').readBuiltin(k);   // the joined profile, split or not (S34.08d2)
 const extra = () => ({ ...builtin('htn'), key: 'htn-extra', title: 'Hypertension (market)' });
 
 // Installs the given profiles into a fresh data folder, through the real install code.
@@ -117,7 +117,7 @@ test('remove DM2: the combined dm2-htn is left out with a message, the rest load
 test('install CKD again from a Marketplace: it is back, from the Marketplace bytes', () => {
   const s = fresh(); ensureDefaults(s.env);
   M.saveInstalled(s.p.file, M.removeItem(M.loadInstalled(s.p.file), { kind: 'module', id: 'ckd' }, who));
-  const ckd = Buffer.from(fs.readFileSync(path.join(__dirname, 'disease-modules', 'ckd.json'), 'utf8').replace('"title": "Chronic kidney disease"', '"title": "Chronic kidney disease (market)"'));
+  const ckd = Buffer.from(JSON.stringify(builtin('ckd'), null, 2).replace('"title": "Chronic kidney disease"', '"title": "Chronic kidney disease (market)"'));
   const mp = { verification: { ok: true }, readFile: () => ckd, readJson: () => JSON.parse(ckd), fhirFiles: () => [{ path: 'fhir/cohort/modules/ckd.json', role: 'disease-module', sha256: crypto.createHash('sha256').update(ckd).digest('hex'), bytes: ckd.length }] };
   M.saveInstalled(s.p.file, M.installItem(M.loadInstalled(s.p.file), mp, { kind: 'module', id: 'ckd' }, who, { copiesDir: s.p.copies }));
   ensureDefaults(s.env);

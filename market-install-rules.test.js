@@ -13,7 +13,7 @@ const DM = require('./disease-module');
 
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const copy = o => JSON.parse(JSON.stringify(o));
-const v1 = JSON.parse(fs.readFileSync(path.join(__dirname, 'disease-modules', 'dm2.json'), 'utf8'));
+const v1 = R.readBuiltin('dm2');   // joined, so this keeps working after the built-in files are split (S34.08d2)
 const who = { by: 'Dr A', at: '2026-12-14T08:00:00Z' };
 const MOD = id => ({ kind: 'module', id });
 
