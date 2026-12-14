@@ -2,7 +2,7 @@
 // S34.15a to c: synthetic ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles, hiTypes OPConsultation, Prescription, DiagnosticReport, DischargeSummary, ImmunizationRecord, WellnessRecord (all six; S34.15a to c).
 // Shapes follow Nirmitee-tech/abdm-fhir-bundle-examples (MIT, Copyright (c) 2026 Nirmitee.io; see NOTICE-ABDM.md).
 // PROTOTYPE. Synthetic data only. Not for clinical use. Fake ABHA numbers (prefix 00-), invented people and facility.
-// Not claimed: NRCES profile validation or ABDM certification. Not wired into the generator yet (S34.15d).
+// Not claimed: NRCES profile validation or ABDM certification. Wired into synthetic.js by S34.15d (option `abdm`, off by default).
 const NRCES = 'https://nrces.in/ndhm/fhir/r4/StructureDefinition/';
 const SCT = 'http://snomed.info/sct', LOINC = 'http://loinc.org', ICD10 = 'http://hl7.org/fhir/sid/icd-10', UCUM = 'http://unitsofmeasure.org';
 function hashSeed(s) { let h = 1779033703 ^ String(s).length; for (const c of String(s)) { h = Math.imul(h ^ c.charCodeAt(0), 3432918353); h = (h << 13) | (h >>> 19); } return h >>> 0; }
@@ -202,6 +202,16 @@ function wellnessRecord({ seed = 42, n = 1, when = Date.UTC(2026, 0, 30, 4, 0) }
   return base(a, when, comp, [...vitals, ...body, ...lifestyle]);
 }
 
+// S34.15d: one bundle per hiType per patient. Uses its own seeds (never the generator's random stream), so it cannot change anything else.
+const HI_TYPES = [['OPConsultation', opConsultation], ['Prescription', prescription], ['DiagnosticReport', diagnosticReport], ['DischargeSummary', dischargeSummary], ['ImmunizationRecord', immunizationRecord], ['WellnessRecord', wellnessRecord]];
+const MAX_PATIENTS = 200;
+function generateSet({ seed = 42, patients = 20, end = Date.now() } = {}) {
+  const count = Math.min(MAX_PATIENTS, Math.max(1, parseInt(patients, 10) || 1)), day = 86400000, bundles = [];
+  const stamp = (n, k) => Math.floor((end - (1 + ((n * 7 + k * 3) % 300)) * day) / day) * day + 5 * 3600000;   // a day in the last 300 days, 05:00 UTC
+  for (let n = 1; n <= count; n++) HI_TYPES.forEach(([hiType, build], k) => bundles.push({ hiType, patient: n, bundle: build({ seed, n, when: stamp(n, k) }) }));
+  return { bundles, summary: { patients: count, hiTypes: HI_TYPES.map(h => h[0]), bundles: bundles.length, note: 'Synthetic. Not NRCES-validated, not ABDM-certified.' } };
+}
+
 // Document rules from the programme row: type document, Composition first, every reference resolves inside the bundle. Returns problems ([] = fine).
 function check(bundle) {
   const bad = [], urls = new Set((bundle.entry || []).map(e => e.fullUrl));
@@ -212,7 +222,7 @@ function check(bundle) {
   return bad;
 }
 
-module.exports = { opConsultation, prescription, diagnosticReport, dischargeSummary, immunizationRecord, wellnessRecord, check, actors, sec, base, entry, ref, cc, coding, IST, NRCES, SCT, LOINC, UCUM };
+module.exports = { opConsultation, prescription, diagnosticReport, dischargeSummary, immunizationRecord, wellnessRecord, generateSet, HI_TYPES, MAX_PATIENTS, check, actors, sec, base, entry, ref, cc, coding, IST, NRCES, SCT, LOINC, UCUM };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), b = opConsultation({ seed: 7, n: 1 });
@@ -241,5 +251,13 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const wl = wellnessRecord({ seed: 7, n: 1 }), W = id => wl.entry.find(e => e.resource.id.startsWith(id)).resource.valueQuantity.value;
   assert.strictEqual(W('observation-bmi'), +(W('observation-weight') / ((W('observation-height') / 100) ** 2)).toFixed(1), 'BMI follows height and weight');
   for (const f of [dischargeSummary, immunizationRecord, wellnessRecord]) { assert.strictEqual(JSON.stringify(f({ seed: 7, n: 2 })), JSON.stringify(f({ seed: 7, n: 2 })), f.name + ' deterministic'); assert.ok(/^00-\d{4}-\d{4}-\d{4}$/.test(f({ seed: 7, n: 2 }).entry[1].resource.identifier[1].value)); }
+  // S34.15d
+  const set = generateSet({ seed: 3, patients: 4, end: Date.UTC(2026, 11, 1) });
+  assert.strictEqual(set.bundles.length, 24); assert.strictEqual(set.summary.bundles, 24);
+  assert.deepStrictEqual([...new Set(set.bundles.map(b => b.hiType))], HI_TYPES.map(h => h[0]));
+  set.bundles.forEach(b => assert.deepStrictEqual(check(b.bundle), [], b.hiType));
+  assert.strictEqual(JSON.stringify(set), JSON.stringify(generateSet({ seed: 3, patients: 4, end: Date.UTC(2026, 11, 1) })), 'set deterministic');
+  assert.strictEqual(generateSet({ patients: 9999 }).summary.patients, MAX_PATIENTS, 'patient cap');
+  const one = set.bundles.filter(b => b.patient === 1).map(b => b.bundle.entry[1].resource.identifier[0].value); assert.strictEqual(new Set(one).size, 1, 'same patient in all six bundles');
   console.log('synthetic-abdm selftest ok');
 }

@@ -4258,10 +4258,10 @@ function register(app, pool, helpers = {}) {
   });
 
   app.post('/api/synthetic/generate', async (req, res) => {
-    try { const { count, seed, years, endDate, messy, inpatient, enrich, uncoded, disease, insurance, payerMix, uninsuredPct, pharmacyClaims, currency } = req.body || {};
+    try { const { count, seed, years, endDate, messy, inpatient, enrich, uncoded, disease, insurance, payerMix, uninsuredPct, pharmacyClaims, currency, abdm, abdmPatients } = req.body || {};
       const refused = require('./synthetic-disease').checkWanted(disease);
       if (refused) return res.status(400).json({ success: false, error: refused });
-      const out = generateBundle({ count, seed: seed ?? Date.now() % 100000, years, messy, inpatient, enrich, uncoded, disease, insurance, payerMix, uninsuredPct, pharmacyClaims, currency, endDate: endDate || new Date().toISOString().slice(0, 10) }); res.json({ success: true, ...out }); }
+      const out = generateBundle({ count, seed: seed ?? Date.now() % 100000, years, messy, inpatient, enrich, uncoded, disease, insurance, payerMix, uninsuredPct, pharmacyClaims, currency, abdm, abdmPatients, endDate: endDate || new Date().toISOString().slice(0, 10) }); res.json({ success: true, ...out }); }
     catch (err) { fail(res, 'Synthetic data generation', err); }
   });
 }

@@ -726,7 +726,12 @@ function generateBundle(opts = {}) {
 
   const insuranceInfo = insurance ? require('./synthetic-insurance').addInsurance(entries, rng2, insuranceSnap, { end, years: o.years, options: o }) : null;
 
+  // ABDM document bundles (off by default, synthetic-abdm.js): a separate list in the result; the main bundle and the summary above are not touched.
+  const abdm = o.abdm === true || /^(1|true|on|yes)$/i.test(String(o.abdm));
+  const abdmOut = abdm ? require('./synthetic-abdm').generateSet({ seed: o.seed, patients: o.abdmPatients ?? Math.min(o.count, 20), end }) : null;
+
   return {
+    ...(abdm ? { abdm: abdmOut } : {}),
     bundle: { resourceType: 'Bundle', type: 'collection', meta: { tag: [{ code: 'synthetic', display: 'Synthetic data - not real patients' }] }, entry: entries },
     summary: { ...stats, resources: entries.length, seed: o.seed, years: o.years, endDate: isoDate(end), ...(enrich ? { enrich: enrichInfo } : {}), ...(inpatient ? { inpatient: inpatientInfo } : {}), ...(diseaseInfo ? { disease: diseaseInfo } : {}), ...(messy ? { messy: messyInfo } : {}), ...(uncodedInfo ? { uncoded: uncodedInfo } : {}), ...(insuranceInfo ? { insurance: insuranceInfo } : {}) },
   };
@@ -777,5 +782,13 @@ if (require.main === module && process.argv.includes('--selftest')) {
     assert.strictEqual(nowAt(generateBundle({ ...base, insurance: true, uninsuredPct: 0 }), a => a < 65)('self_pay'), 0);
     assert.ok(!res(generateBundle({ ...base, insurance: true, pharmacyClaims: false })).some(v => v.resourceType === 'ExplanationOfBenefit' && v.type.coding[0].code === 'pharmacy'));
   }
+  // ABDM option (S34.15d)
+  { const off = generateBundle({ ...base, abdm: false }), on = generateBundle({ ...base, abdm: true }), abdmCount = x => x.abdm.bundles.length;
+    assert.strictEqual(JSON.stringify(off), JSON.stringify(r), 'abdm off: whole result unchanged'); assert.ok(!('abdm' in r) && !('abdm' in off), 'no abdm key by default');
+    assert.strictEqual(JSON.stringify(on.bundle), JSON.stringify(r.bundle), 'abdm on: main bundle unchanged'); assert.strictEqual(JSON.stringify(on.summary), JSON.stringify(r.summary), 'abdm on: summary unchanged');
+    assert.strictEqual(abdmCount(on), 20 * 6, 'default: 20 patients x 6 hiTypes'); assert.strictEqual(abdmCount(generateBundle({ ...base, abdm: 'on', abdmPatients: 3 })), 18);
+    assert.strictEqual(abdmCount(generateBundle({ ...base, count: 5, abdm: true })), 30, 'fewer patients than 20: one set per patient');
+    assert.strictEqual(JSON.stringify(on.abdm), JSON.stringify(generateBundle({ ...base, abdm: true }).abdm), 'same seed, same ABDM set');
+    const chk = require('./synthetic-abdm').check; on.abdm.bundles.forEach(b => assert.deepStrictEqual(chk(b.bundle), [], b.hiType)); }
   console.log('synthetic.js self-test: all checks passed');
 }
