@@ -886,7 +886,7 @@ app.post('/api/import-fhir', async (req, res) => {
         case 'MedicationRequest': {
           const patientId = stripRef(resource.subject?.reference) || stripRef(resource.patient?.reference) || 'unknown';
           // a Prescription (ABDM) points at a Medication entry of the same Bundle; take the code from it when there is no inline code
-          const medRef = resource.medicationReference?.reference, medRes = medRef && bundle.entry.find(x => x.fullUrl === medRef || (x.resource && medRef.endsWith('/' + x.resource.id)))?.resource;
+          const medRef = resource.medicationReference?.reference, medRes = medRef && bundle.entry.find(x => x.fullUrl === medRef || (x.resource && (medRef === 'urn:uuid:' + x.resource.id || medRef.endsWith('/' + x.resource.id))))?.resource;
           const medCode = cleanStr(resource.medicationCodeableConcept?.coding?.[0]?.code) || cleanStr(medRes?.resourceType === 'Medication' ? medRes.code?.coding?.[0]?.code : null) || null;
           const prescribedDate = safeTs(resource.effectiveDateTime || resource.authoredOn);
           await emit('medication', [resourceId, resourceType, patientId, medCode, prescribedDate, jsonContent, importBatchId]);

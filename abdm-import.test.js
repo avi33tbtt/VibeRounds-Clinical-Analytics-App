@@ -16,7 +16,7 @@ const TYPES = ['patient', 'encounter', 'observation', 'diagnosis', 'procedure', 
 let db, server, base;
 const call = async (method, path, body) => { const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-import-password': PW }, body: body && JSON.stringify(body) }); return { status: r.status, json: await r.json().catch(() => null) }; };
 const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const { port } = s.address(); s.close(() => r(port)); }); });
-const clean = async () => { for (const t of TYPES) await db.query(`DROP TABLE IF EXISTS fhir_${t}_${SUF}`); };
+const clean = async () => { for (const t of TYPES) for (const x of [SUF, SUF + "_abdm"]) await db.query(`DROP TABLE IF EXISTS fhir_${t}_${x}`); };
 
 test.before(async () => {
   if (skip) return;
@@ -49,4 +49,29 @@ test('a generated ABDM set imports: every resource kept, none overwritten, every
   }
   assert.strictEqual(+(await db.query(`SELECT count(*) FROM fhir_medication_${SUF} WHERE medication_code IS NULL`)).rows[0].count, 0, 'Prescription medicines get their code from the Medication entry');
   assert.strictEqual(+(await db.query(`SELECT count(*) FROM fhir_immunization_${SUF} WHERE vaccine_code IS NULL`)).rows[0].count, 0);
+});
+
+// S34.15f: the Generate button's ABDM option. The page's own helper (read from index.html) makes one collection Bundle of all documents; it imports as its own batch.
+test('the UI helper bundle of a generated ABDM set imports with the same counts as one document at a time', { skip }, async () => {
+  const fs = require('node:fs'), html = fs.readFileSync(require('node:path').join(__dirname, 'index.html'), 'utf8');
+  assert.ok(/id="synAbdm"/.test(html) && /id="synAbdmPatients"/.test(html), 'the two controls are on the page');
+  assert.ok(/abdm: document\.getElementById\('synAbdm'\)\.checked, abdmPatients: val\('synAbdmPatients'\)/.test(html), 'the Generate request carries both');
+  assert.ok(/batchId: batchId \+ '_abdm'/.test(html), 'imported as a batch of its own');
+  const fn = /function synAbdmBundle\(abdm\) \{[^\n]*\}/.exec(html); assert.ok(fn, 'helper found');
+  const synAbdmBundle = new Function(`${fn[0]}; return synAbdmBundle;`)();
+  // what the button sends and gets back, through the real server
+  const g = await call('POST', '/api/synthetic/generate', { count: '30', years: '8', seed: '5', abdm: true, abdmPatients: '4', endDate: '2026-01-01' });
+  assert.strictEqual(g.status, 200); assert.strictEqual(g.json.abdm.summary.bundles, 24);
+  const one = await call('POST', '/api/synthetic/generate', { count: '30', years: '8', seed: '5', abdm: false, endDate: '2026-01-01' });
+  assert.ok(!('abdm' in one.json), 'the box unticked: no ABDM in the answer');
+  const combined = synAbdmBundle(g.json.abdm);
+  const r = await call('POST', '/api/import-fhir', { batchId: SUF + '_abdm', bundle: combined });
+  assert.strictEqual(r.status, 200, JSON.stringify(r.json)); assert.deepStrictEqual(r.json.skippedSamples, []);
+  const want = new Map(); combined.entry.forEach((e) => want.set(e.resource.id, e.resource.resourceType));
+  const n = (t) => [...want.values()].filter((x) => x === t).length;
+  const count = async (t) => +(await db.query(`SELECT count(*) FROM fhir_${t}_${SUF}_abdm`)).rows[0].count;
+  assert.strictEqual(await count('patient'), 4);
+  for (const [t, ft] of [['diagnosis', 'Condition'], ['observation', 'Observation'], ['medication', 'MedicationRequest'], ['encounter', 'Encounter'], ['procedure', 'Procedure'], ['immunization', 'Immunization']]) assert.strictEqual(await count(t), n(ft), t);
+  assert.strictEqual(+(await db.query(`SELECT count(*) FROM fhir_medication_${SUF}_abdm WHERE medication_code IS NULL`)).rows[0].count, 0);
+  for (const t of TYPES) await db.query(`DROP TABLE IF EXISTS fhir_${t}_${SUF}_abdm`);
 });
