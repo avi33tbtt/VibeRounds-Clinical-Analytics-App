@@ -2029,6 +2029,7 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                     <summary class="an-sum"><h3 style="display:inline; margin:0;">Generate synthetic data</h3></summary>
                     <p style=" font-size:13px;">Creates clinically correlated FHIR R4 patients (conditions, labs that respond to treatment, medications, encounters, admissions and readmissions, screenings, allergies) with narratives, SNOMED CT / LOINC / RxNorm codes and dates, so V1, V2 and V4 analytics all have something to find. Deterministic per seed. Import time is roughly 25 s per 1,000 patients.</p>
                     <div class="an-params">
+                        <label title="Default: the standard synthetic FHIR patients described above, with all the options below. ABDM: India's Ayushman Bharat Digital Mission document bundles (OPConsultation, Prescription, DiagnosticReport, DischargeSummary, ImmunizationRecord, WellnessRecord, six per patient). Synthetic only, fake ABHA numbers. Not NRCES-validated, not ABDM-certified.">Data format<br><select id="synFormat" onchange="synFormatChanged()"><option value="default">Default</option><option value="abdm">ABDM (India, documents)</option></select></label>
                         <label>Patients<br><input type="number" id="synCount" value="300" min="1" max="5000"></label>
                         <label>History (years)<br><input type="number" id="synYears" value="8" min="1" max="20"></label>
                         <label>Seed<br><input type="number" id="synSeed" value="42"></label>
@@ -2042,9 +2043,8 @@ WHERE code = '8480-6'   -- LOINC: systolic blood pressure
                         <label title="Adds synthetic insurance coverage and one claim per visit (and per prescription): demo payer rules and amounts, not for billing or reimbursement decisions"><br><input type="checkbox" id="synInsurance"> Insurance and claims</label>
                         <label>Payer mix<br><select id="synPayerMix"><option value="us_like">US-like (default)</option><option value="public">Mostly public</option><option value="private">Mostly private</option></select></label>
                         <label title="Share of people under 65 with no insurance. Leave empty for the payer mix's own share">Uninsured % (under 65)<br><input type="number" id="synUninsured" min="0" max="100" placeholder="from mix"></label>
-                        <label title="Also makes ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles: OPConsultation, Prescription, DiagnosticReport, DischargeSummary, ImmunizationRecord, WellnessRecord, six per patient. Synthetic only, fake ABHA numbers. Not NRCES-validated, not ABDM-certified. They are imported as their own batch (the batch name plus _abdm), or added as a second download file."><br><input type="checkbox" id="synAbdm"> ABDM bundles</label>
-                        <label title="How many patients get ABDM bundles (6 documents each). Default 20, at most 200.">ABDM patients<br><input type="number" id="synAbdmPatients" value="20" min="1" max="200"></label>
                     </div>
+                    <div id="synFormatNote" style="display:none; font-size:12px; margin-top:8px;"></div>
                     <div style="display:flex; gap:10px; margin-top:12px; flex-wrap:wrap;">
                         <button class="btn-primary" id="synImportBtn" onclick="synGenerate(false)">Generate &amp; Import as Batch</button>
                         <button class="btn-secondary" id="synDownloadBtn" onclick="synGenerate(true)">Download Bundle JSON</button>
@@ -9136,6 +9136,38 @@ function synDiseaseOption() {
 synLoadDiseases();
 // S34.15f: all ABDM documents of a generated set as one collection Bundle (the importer reads resource by resource; ids are unique per document, patients repeat and are stored once)
 function synAbdmBundle(abdm) { return { resourceType: 'Bundle', type: 'collection', entry: abdm.bundles.flatMap(b => b.bundle.entry.map(e => ({ fullUrl: e.fullUrl, resource: e.resource }))) }; }
+// S34.16a: Data format. ABDM gives ABDM documents only, for the Patients count (at most 200 for now). The options that only the Default format has are switched off
+// until the ABDM documents are made from the generated patients (S34.16b to d); the switch-off is shown, never silent.
+const SYN_DEFAULT_ONLY = ['synMessy', 'synInpatient', 'synEnrich', 'synDisease', 'synUncoded', 'synInsurance', 'synPayerMix', 'synUninsured'];
+function synFormatChanged() {
+    const abdm = document.getElementById('synFormat').value === 'abdm', note = document.getElementById('synFormatNote');
+    SYN_DEFAULT_ONLY.forEach(id => { const el = document.getElementById(id); if (el) { el.disabled = abdm; const lab = el.closest('label'); if (lab) lab.style.opacity = abdm ? '0.45' : ''; } });
+    document.querySelectorAll('#synDiseaseExtra input, #synDiseaseExtra select').forEach(el => { el.disabled = abdm; });
+    document.getElementById('synCount').max = abdm ? 200 : 5000;
+    const nm = document.getElementById('synBatch'), seed = document.getElementById('synSeed').value;   // an untouched default batch name follows the format, so the two never share a batch
+    if (abdm && /^synthetic_\d+$/.test(nm.value)) nm.value = `synthetic_abdm_${seed}`; else if (!abdm && /^synthetic_abdm_\d+$/.test(nm.value)) nm.value = `synthetic_${seed}`;
+    note.style.display = abdm ? '' : 'none';
+    note.textContent = abdm ? 'ABDM format: six ABDM documents per patient, at most 200 patients. Messy data, inpatient detail, extra volume, disease modules, coding, insurance and payer mix apply to the Default format only for now: making the ABDM documents from the same generated patients (so these work in both formats) is planned (S34.16b to d). Synthetic, not NRCES-validated, not ABDM-certified.' : '';
+}
+async function synFinishAbdm(g, downloadOnly, status) {
+    const sm = g.summary, capped = sm.requestedPatients > sm.patients ? ` (you asked for ${sm.requestedPatients}; ABDM format makes at most 200 for now)` : '';
+    const desc = `${sm.bundles} ABDM documents for ${sm.patients} patients, ${sm.resources} resources${capped}`;
+    if (downloadOnly) {
+        vrDownloadBundle(`synthetic_abdm_seed${sm.seed}`, synAbdmBundle(g.abdm));
+        status.className = 'status-output success'; status.textContent = `Downloaded ABDM bundle (${desc}). It can also be loaded through the Preprocessing tab.`; return;
+    }
+    status.textContent = `Importing ${sm.resources.toLocaleString()} resources into the database...`;
+    const batchId = document.getElementById('synBatch').value.trim() || `synthetic_abdm_${sm.seed}`;
+    const imp = await anPost('/api/import-fhir', { bundle: synAbdmBundle(g.abdm), batchId });
+    if (!imp.success) throw new Error(imp.details || imp.error || 'Import failed');
+    status.className = 'status-output success';
+    status.textContent = `Imported batch "${imp.batchId}": ${desc} (synthetic, not NRCES-validated, not ABDM-certified). Select it in "Population / Batch" and run analytics.`;
+    if (typeof loadCohortBatches === 'function') await loadCohortBatches();
+    const sel = document.getElementById('cohortBatchSelector');
+    if (sel) { const o = [...sel.options].find(x => x.value === imp.batchSuffix); if (o) sel.value = o.value; }
+    reloadCatalogUI(true);
+}
+
 async function synGenerate(downloadOnly) {
     const status = document.getElementById('synStatus');
     const btns = [document.getElementById('synImportBtn'), document.getElementById('synDownloadBtn')];
@@ -9144,30 +9176,23 @@ async function synGenerate(downloadOnly) {
         btns.forEach(b => b.disabled = true);
         status.className = 'status-output info';
         status.textContent = 'Generating synthetic FHIR bundle...';
-        const g = await anPost('/api/synthetic/generate', { count: val('synCount'), years: val('synYears'), seed: val('synSeed'), messy: document.getElementById('synMessy').checked, inpatient: document.getElementById('synInpatient').checked, enrich: document.getElementById('synEnrich').checked, uncoded: document.getElementById('synUncoded').value, disease: synDiseaseOption(), insurance: document.getElementById('synInsurance').checked, payerMix: val('synPayerMix'), uninsuredPct: val('synUninsured'), abdm: document.getElementById('synAbdm').checked, abdmPatients: val('synAbdmPatients') });
+        const g = await anPost('/api/synthetic/generate', { count: val('synCount'), years: val('synYears'), seed: val('synSeed'), messy: document.getElementById('synMessy').checked, inpatient: document.getElementById('synInpatient').checked, enrich: document.getElementById('synEnrich').checked, uncoded: document.getElementById('synUncoded').value, disease: synDiseaseOption(), insurance: document.getElementById('synInsurance').checked, payerMix: val('synPayerMix'), uninsuredPct: val('synUninsured'), format: val('synFormat') });
         if (!g.success) throw new Error(g.details || g.error || 'Generation failed');
         const sm = g.summary;
+        if (g.format === 'abdm') return await synFinishAbdm(g, downloadOnly, status);   // S34.16a: ABDM documents only, one batch
         const desc = `${sm.patients} patients, ${sm.conditions} conditions, ${sm.observations} observations, ${sm.medications} medications, ${sm.encounters} encounters, ${sm.procedures} procedures, ${sm.allergies} allergies` + (sm.inpatient ? ` (inpatient detail: ${sm.inpatient.episodes} stays, ${sm.inpatient.escalation.icu_transfers} ICU transfers, ${sm.inpatient.escalation.rapid_responses} rapid responses)` : '') + (sm.messy ? ` (messy mode: ${sm.messy.duplicates} duplicates, ${sm.messy.dates_removed} dates removed, ${sm.messy.local_codes} local codes)` : '') + (sm.uncoded ? ` (${sm.uncoded.mode === 'all' ? 'fully' : 'partly'} uncoded: ${sm.uncoded.total_uncoded.toLocaleString()} records, ${sm.uncoded.share_pct}%, have text only; try Code enrichment)` : '') + (sm.insurance ? ` (insurance: ${sm.insurance.coverages.toLocaleString()} coverage periods, ${sm.insurance.claims.toLocaleString()} claims, ${sm.insurance.uninsured_pct}% uninsured)` : '');
         if (downloadOnly) {
             vrDownloadBundle(`synthetic_fhir_seed${sm.seed}`, g.bundle);
-            if (g.abdm) vrDownloadBundle(`synthetic_abdm_seed${sm.seed}`, synAbdmBundle(g.abdm));   // S34.15f: a second file, all ABDM documents as one collection
             status.className = 'status-output success';
-            status.textContent = `Downloaded bundle (${desc})` + (g.abdm ? ` and a second file with ${g.abdm.summary.bundles} ABDM documents for ${g.abdm.summary.patients} patients` : '') + '. It can also be loaded through the Preprocessing tab.';
+            status.textContent = `Downloaded bundle (${desc}). It can also be loaded through the Preprocessing tab.`;
             return;
         }
         status.textContent = `Importing ${sm.resources.toLocaleString()} resources into the database...`;
         const batchId = val('synBatch').trim() || `synthetic_${sm.seed}`;
         const imp = await anPost('/api/import-fhir', { bundle: g.bundle, batchId });
         if (!imp.success) throw new Error(imp.details || imp.error || 'Import failed');
-        let abdmNote = '';
-        if (g.abdm) {   // S34.15f: the ABDM documents go into a batch of their own, so they can be analysed apart from the main synthetic patients
-            status.textContent = `Importing ${g.abdm.summary.bundles} ABDM documents...`;
-            const ai = await anPost('/api/import-fhir', { bundle: synAbdmBundle(g.abdm), batchId: batchId + '_abdm' });
-            if (!ai.success) throw new Error('ABDM import failed: ' + (ai.details || ai.error));
-            abdmNote = ` ABDM: ${g.abdm.summary.bundles} documents for ${g.abdm.summary.patients} patients imported as batch "${ai.batchId}" (synthetic, not NRCES-validated, not ABDM-certified).`;
-        }
         status.className = 'status-output success';
-        status.textContent = `Imported batch "${imp.batchId}": ${desc}. Select it in "Population / Batch" and run analytics.` + abdmNote;
+        status.textContent = `Imported batch "${imp.batchId}": ${desc}. Select it in "Population / Batch" and run analytics.`;
         if (typeof loadCohortBatches === 'function') await loadCohortBatches();
         const sel = document.getElementById('cohortBatchSelector');
         if (sel) { const o = [...sel.options].find(x => x.value === imp.batchSuffix); if (o) sel.value = o.value; }
