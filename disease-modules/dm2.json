@@ -1,9 +1,10 @@
 {
-  "schema": "vibe-rounds-disease-module/1",
+  "schema": "vibe-rounds-disease-module/2",
   "key": "dm2",
   "title": "Type 2 diabetes",
   "version": "0.1.0",
   "status": "demo",
+  "rules": { "id": "dm2.rules", "version": "0.1.0", "checksum": "sha256:21ebfb2fa788ca81adc6ed69afe015b76069244232f885057f01ee4be319d0ad" },
   "_comment": "Codes copied from the case app (case-dm-htn.js, terminology.js) so both apps agree. ICD10 codes are prefixes. All numbers are DEMO values, clinician review needed. Band cut-offs hba1cBand1..3 are used in order for control.bands.",
   "condition": {
     "codes": [{ "system": "SNOMED", "code": "44054006" }, { "system": "ICD10", "code": "E11" }],
@@ -34,7 +35,6 @@
     "goalInclusive": true,
     "bandThresholds": ["hba1cBand1", "hba1cBand2", "hba1cBand3"],
     "inclusiveEdges": ["hba1cBand3"],
-    "bands": ["<7.0", "7.0 to <8.0", "8.0 to 9.0", ">9.0"],
     "individualGoal": {
       "relaxedGoalThreshold": "hba1cGoalRelaxed",
       "ageThreshold": "relaxedAge",
@@ -44,11 +44,11 @@
     }
   },
   "monitoring": [
-    { "item": "UACR", "kind": "lab", "code": "9318-7", "windowDays": 365 },
-    { "item": "eGFR", "kind": "lab", "code": "33914-3", "windowDays": 365 },
-    { "item": "Lipid panel (LDL)", "kind": "lab", "code": "18262-6", "windowDays": 365 },
-    { "item": "Retinal exam", "kind": "procedure", "code": "274795007", "windowDays": 365 },
-    { "item": "Foot exam", "kind": "procedure", "code": "401191002", "windowDays": 365 }
+    { "item": "UACR", "kind": "lab", "code": "9318-7", "window": "d365" },
+    { "item": "eGFR", "kind": "lab", "code": "33914-3", "window": "d365" },
+    { "item": "Lipid panel (LDL)", "kind": "lab", "code": "18262-6", "window": "d365" },
+    { "item": "Retinal exam", "kind": "procedure", "code": "274795007", "window": "d365" },
+    { "item": "Foot exam", "kind": "procedure", "code": "401191002", "window": "d365" }
   ],
   "safety": [
     { "drugClass": "metformin", "lab": "egfr", "comparator": "<", "threshold": "metforminStopEgfr", "message": "Metformin with latest eGFR below the stop line (contraindicated)" },
@@ -66,28 +66,6 @@
       { "system": "ICD10", "code": "I24" }, { "system": "ICD10", "code": "I25" }, { "system": "ICD10", "code": "I50" }, { "system": "ICD10", "code": "I63" }
     ] }
   ],
-  "thresholds": {
-    "hba1cGoal": { "value": 7, "unit": "%", "loinc": "4548-4", "demo": true },
-    "hba1cGoalRelaxed": { "value": 8, "unit": "%", "loinc": "4548-4", "demo": true },
-    "hba1cBand1": { "value": 7, "unit": "%", "loinc": "4548-4", "demo": true },
-    "hba1cBand2": { "value": 8, "unit": "%", "loinc": "4548-4", "demo": true },
-    "hba1cBand3": { "value": 9, "unit": "%", "loinc": "4548-4", "demo": true },
-    "relaxedAge": { "value": 75, "unit": "years", "demo": true },
-    "advancedCkdEgfr": { "value": 30, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
-    "ckdEgfr": { "value": 60, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
-    "metforminStopEgfr": { "value": 30, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
-    "metforminReviewEgfr": { "value": 45, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
-    "hypoHba1c": { "value": 6.5, "unit": "%", "loinc": "4548-4", "demo": true },
-    "hypoAge": { "value": 75, "unit": "years", "demo": true },
-    "ldlGoal": { "value": 100, "unit": "mg/dL", "loinc": "18262-6", "demo": true },
-    "ldlGoalAscvd": { "value": 70, "unit": "mg/dL", "loinc": "18262-6", "demo": true },
-    "albuminuriaA2": { "value": 30, "unit": "mg/g", "loinc": "9318-7", "demo": true },
-    "albuminuriaA3": { "value": 300, "unit": "mg/g", "loinc": "9318-7", "demo": true },
-    "statinAgeMin": { "value": 40, "unit": "years", "demo": true },
-    "statinAgeMax": { "value": 75, "unit": "years", "demo": true },
-    "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
-    "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
-  },
   "generator": {
     "drug": { "sulfonylurea": 0.18, "dpp4": 0.15, "sglt2i": 0.2, "glp1ra": 0.1 },
     "attend": { "Retinal exam": 0.55, "Foot exam": 0.6, "UACR": 0.65, "eGFR": 0.75, "Lipid panel (LDL)": 0.7 }

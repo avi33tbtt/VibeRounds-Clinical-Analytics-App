@@ -854,7 +854,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   throws(d => w(d, 'aaa-bbb.json', c), 'no such profile');
   throws(d => { w(d, 'aaa.json', a); w(d, 'x-y.json', { ...c, key: 'x-y', includes: ['aaa-z'] }); w(d, 'aaa-z.json', { ...c, key: 'aaa-z', includes: ['aaa'] }); }, 'itself combined');
   // B1: disease-modules/dm2.json
-  const dm2 = JSON.parse(fs.readFileSync(path.join(DIR, 'dm2.json'), 'utf8'));
+  const dm2 = require('./disease-rules').readBuiltin('dm2', DIR);
   const rdm2 = validateProfile(dm2);
   ok(rdm2.ok, 'dm2.json validates: ' + JSON.stringify(rdm2.errors));
   ok(dm2.key === 'dm2' && dm2.status === 'demo', 'dm2 key and status');
@@ -868,7 +868,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   bad(p => { p.safety[0].riskGroup = {}; }, 'riskGroup needs');
   ok(loadProfiles().has('dm2'), 'loader picks up dm2');
   // B2: disease-modules/htn.json
-  const htn = JSON.parse(fs.readFileSync(path.join(DIR, 'htn.json'), 'utf8'));
+  const htn = require('./disease-rules').readBuiltin('htn', DIR);
   const rhtn = validateProfile(htn);
   ok(rhtn.ok, 'htn.json validates: ' + JSON.stringify(rhtn.errors));
   ok(htn.key === 'htn' && htn.status === 'demo', 'htn key and status');
@@ -900,6 +900,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const ov = (mut, frag) => {   // loader checks overlap names against the included profiles
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-'));
     for (const f of ['dm2.json', 'htn.json']) fs.copyFileSync(path.join(DIR, f), path.join(d, f));
+    fs.cpSync(path.join(DIR, 'rules'), path.join(d, 'rules'), { recursive: true });
     const c3 = JSON.parse(JSON.stringify(both)); mut(c3); fs.writeFileSync(path.join(d, 'dm2-htn.json'), JSON.stringify(c3));
     let msg = ''; try { loadProfiles(d); } catch (e) { msg = e.message; }
     ok(msg.includes(frag), `loader should throw "${frag}", got "${msg}"`);

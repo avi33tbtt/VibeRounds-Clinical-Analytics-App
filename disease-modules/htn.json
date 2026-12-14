@@ -1,9 +1,10 @@
 {
-  "schema": "vibe-rounds-disease-module/1",
+  "schema": "vibe-rounds-disease-module/2",
   "key": "htn",
   "title": "Hypertension",
   "version": "0.1.0",
   "status": "demo",
+  "rules": { "id": "htn.rules", "version": "0.1.0", "checksum": "sha256:efb4acb4965908b1004d6b923d96123fe8d47c3fb0796cbb8590b804dc0c7539" },
   "_comment": "Codes copied from the case app (case-dm-htn.js, terminology.js). ICD10 codes are prefixes (case app uses I10 to I16). All numbers are DEMO values, clinician review needed. At goal = systolic AND diastolic below goal. Bands use sbpElevated, sbpStage1, sbpStage2 and dbpStage1, dbpStage2 in order.",
   "condition": {
     "codes": [
@@ -37,14 +38,13 @@
     "goalThreshold2": "dbpGoal",
     "bandThresholds": ["sbpElevated", "sbpStage1", "sbpStage2"],
     "bandThresholds2": [null, "dbpStage1", "dbpStage2"],
-    "bands": ["normal", "elevated", "stage 1", "stage 2"],
     "altGoal": { "label": "140/90", "goalThreshold": "sbpGoalRelaxed", "goalThreshold2": "dbpGoalRelaxed" }
   },
   "monitoring": [
-    { "item": "Blood pressure", "kind": "lab", "code": "8480-6", "windowDays": 365 },
-    { "item": "Potassium", "kind": "lab", "code": "2823-3", "windowDays": 365 },
-    { "item": "Creatinine", "kind": "lab", "code": "38483-4", "windowDays": 365 },
-    { "item": "eGFR", "kind": "lab", "code": "33914-3", "windowDays": 365 }
+    { "item": "Blood pressure", "kind": "lab", "code": "8480-6", "window": "d365" },
+    { "item": "Potassium", "kind": "lab", "code": "2823-3", "window": "d365" },
+    { "item": "Creatinine", "kind": "lab", "code": "38483-4", "window": "d365" },
+    { "item": "eGFR", "kind": "lab", "code": "33914-3", "window": "d365" }
   ],
   "safety": [
     { "drugClass": "acei", "lab": "potassium", "comparator": ">", "threshold": "hyperK", "message": "ACE inhibitor with latest potassium above the high line (review)" },
@@ -53,24 +53,6 @@
     { "drugClass": "arb", "lab": "egfr", "comparator": "<", "threshold": "raasLowEgfr", "message": "ARB with latest eGFR below the low line (review)" },
     { "drugClass": "acei", "withDrugClass": "arb", "message": "Dual RAAS blockade: ACE inhibitor and ARB together (review)" }
   ],
-  "thresholds": {
-    "sbpGoal": { "value": 130, "unit": "mmHg", "loinc": "8480-6", "demo": true },
-    "dbpGoal": { "value": 80, "unit": "mmHg", "loinc": "8462-4", "demo": true },
-    "sbpGoalRelaxed": { "value": 140, "unit": "mmHg", "loinc": "8480-6", "demo": true },
-    "dbpGoalRelaxed": { "value": 90, "unit": "mmHg", "loinc": "8462-4", "demo": true },
-    "sbpElevated": { "value": 120, "unit": "mmHg", "loinc": "8480-6", "demo": true },
-    "sbpStage1": { "value": 130, "unit": "mmHg", "loinc": "8480-6", "demo": true },
-    "sbpStage2": { "value": 140, "unit": "mmHg", "loinc": "8480-6", "demo": true },
-    "dbpStage1": { "value": 80, "unit": "mmHg", "loinc": "8462-4", "demo": true },
-    "dbpStage2": { "value": 90, "unit": "mmHg", "loinc": "8462-4", "demo": true },
-    "hyperK": { "value": 5.5, "unit": "mmol/L", "loinc": "2823-3", "demo": true },
-    "raasLowEgfr": { "value": 30, "unit": "mL/min/{1.73_m2}", "loinc": "33914-3", "demo": true },
-    "raasMonitorMinDays": { "value": 14, "unit": "days", "demo": true },
-    "raasMonitorMaxDays": { "value": 90, "unit": "days", "demo": true },
-    "resistantClasses": { "value": 3, "unit": "classes", "demo": true },
-    "inertiaMinDays": { "value": 90, "unit": "days", "demo": true },
-    "inertiaMaxDays": { "value": 180, "unit": "days", "demo": true }
-  },
   "generator": {"drug": {"thiazide": 0.25, "betablocker": 0.15, "mra": 0.06}, "attend": {"Potassium": 0.7, "Creatinine": 0.65, "eGFR": 0.65}},
   "analytics": ["overview", "control", "treatment", "monitoring", "safety", "followup", "care_gaps"]
 }
