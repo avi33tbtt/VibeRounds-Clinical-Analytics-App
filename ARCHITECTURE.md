@@ -139,6 +139,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `spec-cohort.js` (55 lines): Which analytics specs can a population (or the chosen patients of it) feed? (S7.09c4b; Marketplace encyclopedia chunk 7.3). READ-ONLY: SELECT only.
 - `spec-cohort.test.js` (77 lines): S7.09c4b: which analytics specs a population can feed, read from fhir_*_<suffix> tables. Real server import on a REAL database. PROTOTYPE. Synthetic data only.
 - `spec-count.test.js` (56 lines): S7.09c4a: how many patients of a group each analytics spec can feed (ready, partial, missing). PROTOTYPE. Synthetic data only. Not for clinical use.
+- `synthetic-abdm.js` (166 lines): S34.15a, b: synthetic ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles, hiTypes OPConsultation, Prescription, DiagnosticReport so far (more in S34.15c).
 - `synthetic-disease.js` (366 lines): Synthetic data for the disease modules (disease-modules/*.json), added on top of what synthetic.js already generates.
 - `synthetic-insurance.js` (162 lines): Patterns tracker I2: synthetic Coverage and ExplanationOfBenefit resources (generator option `insurance`). DEMO DATA: payer rules,
 - `synthetic.js` (781 lines): Synthetic FHIR R4 data generator for Vibe Rounds.
@@ -152,6 +153,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
+- `NOTICE-ABDM.md` (25 lines): Notice: ABDM bundle shapes
 - `PATTERNS_TRACKER.md` (71 lines): Patterns Tab Rebuild: Tracker (index)
 - `PLAN.md` (222 lines): VibeRounds Clinical Analytics App: Implementation Plan (small chunks)
 - `README.md` (443 lines): Vibe Rounds

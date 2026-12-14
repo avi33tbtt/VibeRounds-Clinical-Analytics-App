@@ -1,5 +1,5 @@
 'use strict';
-// S34.15a: synthetic ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles, hiType OPConsultation first.
+// S34.15a, b: synthetic ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles, hiTypes OPConsultation, Prescription, DiagnosticReport so far (more in S34.15c).
 // Shapes follow Nirmitee-tech/abdm-fhir-bundle-examples (MIT, Copyright (c) 2026 Nirmitee.io; see NOTICE-ABDM.md).
 // PROTOTYPE. Synthetic data only. Not for clinical use. Fake ABHA numbers (prefix 00-), invented people and facility.
 // Not claimed: NRCES profile validation or ABDM certification. Not wired into the generator yet (S34.15d).
@@ -78,6 +78,60 @@ function opConsultation({ seed = 42, n = 1, when = Date.UTC(2026, 0, 15, 5, 0) }
   return base(a, when, comp, [enc, complaint, diagnosis, ...obs, ...meds, proc]);
 }
 
+// S34.15b: Prescription. Separate Medication resources, referenced from each MedicationRequest (shape of the example bundle).
+const RX = [
+  { sct: ['769289007', 'Metformin hydrochloride 500 mg oral tablet'], text: 'Metformin 500mg tablet', reason: ['73211009', 'Diabetes mellitus'], mg: 500, freq: 2, when: 'PC', how: 'Take 1 tablet twice daily after meals' },
+  { sct: ['318475005', 'Amlodipine 5 mg oral tablet'], text: 'Amlodipine 5mg tablet', reason: ['38341003', 'Hypertension'], mg: 5, freq: 1, when: 'MORN', how: 'Take 1 tablet once daily in the morning' },
+  { sct: ['376988009', 'Atorvastatin 10 mg oral tablet'], text: 'Atorvastatin 10mg tablet', reason: ['13644009', 'Hypercholesterolaemia'], mg: 10, freq: 1, when: 'HS', how: 'Take 1 tablet at bedtime' },
+  { sct: ['777067000', 'Pantoprazole 40 mg gastro-resistant tablet'], text: 'Pantoprazole 40mg tablet', reason: ['235595009', 'Gastroesophageal reflux disease'], mg: 40, freq: 1, when: 'ACM', how: 'Take 1 tablet once daily 30 minutes before breakfast' }
+];
+function prescription({ seed = 42, n = 1, when = Date.UTC(2026, 0, 15, 6, 0) } = {}) {
+  const a = actors(seed, n), count = 1 + Math.floor(a.r() * RX.length), start = Math.floor(a.r() * RX.length), days = a.pick([30, 60, 90]);
+  const chosen = Array.from({ length: count }, (_, i) => RX[(start + i) % RX.length]);
+  const day = ms => IST(ms).slice(0, 10);
+  const meds = chosen.map((d, i) => ({ resourceType: 'Medication', id: a.id(`medication-${i + 1}`), code: cc(SCT, d.sct[0], d.sct[1], d.text), form: cc(SCT, '385055001', 'Tablet') }));
+  const reqs = chosen.map((d, i) => ({ resourceType: 'MedicationRequest', id: a.id(`medication-request-${i + 1}`), meta: { profile: [NRCES + 'MedicationRequest'] }, status: 'active', intent: 'order',
+    medicationReference: ref(meds[i].id), subject: ref(a.patient.id), authoredOn: IST(when), requester: ref(a.practitioner.id), reasonCode: [cc(SCT, d.reason[0], d.reason[1])],
+    dosageInstruction: [{ sequence: 1, text: d.how, timing: { repeat: { frequency: d.freq, period: 1, periodUnit: 'd', when: [d.when] } }, route: cc(SCT, '26643006', 'Oral route'), doseAndRate: [{ doseQuantity: { value: d.mg, unit: 'mg', system: UCUM, code: 'mg' } }] }],
+    dispenseRequest: { validityPeriod: { start: day(when), end: day(when + days * 86400000) }, quantity: { value: d.freq * days, unit: 'tablets', system: UCUM, code: '{tbl}' } } }));
+  const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'PrescriptionRecord'] }, status: 'final', type: cc(SCT, '440545006', 'Prescription record'),
+    subject: ref(a.patient.id), date: IST(when), author: [ref(a.practitioner.id)], title: 'Prescription', custodian: ref(a.organization.id),
+    section: [sec('Prescription', cc(SCT, '440545006', 'Prescription record'), reqs.map(r => r.id))] };
+  return base(a, when, comp, [...meds, ...reqs]);
+}
+
+// S34.15b: DiagnosticReport (a blood count: ServiceRequest, Specimen, report, six laboratory Observations). Interpretation H / L / N follows the range.
+const CBC = [
+  { id: 'hemoglobin', loinc: ['718-7', 'Hemoglobin [Mass/volume] in Blood'], text: 'Hemoglobin', unit: 'g/dL', ucum: 'g/dL', range: { male: [13, 17], female: [12, 15.5] }, dp: 1 },
+  { id: 'wbc', loinc: ['6690-2', 'Leukocytes [#/volume] in Blood by Automated count'], text: 'White Blood Cell Count (WBC)', unit: '/uL', ucum: '/uL', range: { male: [4000, 11000], female: [4000, 11000] }, dp: 0 },
+  { id: 'rbc', loinc: ['789-8', 'Erythrocytes [#/volume] in Blood by Automated count'], text: 'Red Blood Cell Count (RBC)', unit: 'million/uL', ucum: '10*6/uL', range: { male: [4.5, 5.5], female: [4, 5] }, dp: 1 },
+  { id: 'platelet', loinc: ['777-3', 'Platelets [#/volume] in Blood by Automated count'], text: 'Platelet Count', unit: '/uL', ucum: '/uL', range: { male: [150000, 400000], female: [150000, 400000] }, dp: 0 },
+  { id: 'hematocrit', loinc: ['4544-3', 'Hematocrit [Volume Fraction] of Blood by Automated count'], text: 'Hematocrit (HCT)', unit: '%', ucum: '%', range: { male: [38.3, 48.6], female: [35.5, 44.9] }, dp: 1 },
+  { id: 'mcv', loinc: ['787-2', 'MCV [Entitic volume] by Automated count'], text: 'Mean Corpuscular Volume (MCV)', unit: 'fL', ucum: 'fL', range: { male: [80, 100], female: [80, 100] }, dp: 1 }
+];
+function diagnosticReport({ seed = 42, n = 1, when = Date.UTC(2026, 0, 15, 7, 0) } = {}) {
+  const a = actors(seed, n), at = k => IST(when + k * 60000), g = a.patient.gender, qty = (v, u, c) => ({ value: v, unit: u, system: UCUM, code: c });
+  const obs = CBC.map(t => {
+    const [lo, hi] = t.range[g], span = hi - lo, v = +(lo - 0.2 * span + a.r() * 1.4 * span).toFixed(t.dp), flag = v < lo ? ['L', 'Low'] : v > hi ? ['H', 'High'] : ['N', 'Normal'];
+    return { resourceType: 'Observation', id: a.id(`observation-${t.id}`), meta: { profile: [NRCES + 'ObservationGeneralAssessment'] }, status: 'final',
+      category: [cc('http://terminology.hl7.org/CodeSystem/observation-category', 'laboratory', 'Laboratory')], code: cc(LOINC, t.loinc[0], t.loinc[1], t.text), subject: ref(a.patient.id), effectiveDateTime: at(0),
+      valueQuantity: qty(v, t.unit, t.ucum), referenceRange: [{ low: qty(lo, t.unit, t.ucum), high: qty(hi, t.unit, t.ucum), text: `${lo} - ${hi} ${t.unit} (${g})` }],
+      interpretation: [cc('http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation', flag[0], flag[1])] };
+  });
+  const cbc = cc(LOINC, '58410-2', 'Complete blood count (CBC) panel - Blood by Automated count', 'Complete Blood Count (CBC)');
+  const sr = { resourceType: 'ServiceRequest', id: a.id('service-request'), status: 'completed', intent: 'order', code: cbc, subject: ref(a.patient.id), authoredOn: at(-240), requester: ref(a.practitioner.id) };
+  const sp = { resourceType: 'Specimen', id: a.id('specimen'), type: cc(SCT, '119297000', 'Blood specimen'), subject: ref(a.patient.id), receivedTime: at(-165),
+    collection: { collectedDateTime: at(-180), method: cc(SCT, '82078001', 'Collection of blood specimen for laboratory'), bodySite: cc(SCT, '7311008', 'Anterior cubital vein') } };
+  const abnormal = obs.filter(o => o.interpretation[0].coding[0].code !== 'N').map(o => o.code.text);
+  const dr = { resourceType: 'DiagnosticReport', id: a.id('diagnostic-report'), meta: { profile: [NRCES + 'DiagnosticReportLab'] }, status: 'final', category: [cc('http://terminology.hl7.org/CodeSystem/v2-0074', 'HM', 'Hematology')],
+    code: cbc, subject: ref(a.patient.id), effectiveDateTime: at(0), issued: at(120), performer: [ref(a.organization.id)], resultsInterpreter: [ref(a.practitioner.id)], specimen: [ref(sp.id)], basedOn: [ref(sr.id)],
+    result: obs.map(o => ref(o.id)), conclusion: abnormal.length ? `Out of range: ${abnormal.join(', ')}.` : 'All values within the reference range.' };
+  const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'DiagnosticReportRecord'] }, status: 'final', type: cc(SCT, '721981007', 'Diagnostic studies report'),
+    subject: ref(a.patient.id), date: at(120), author: [ref(a.practitioner.id)], title: 'Diagnostic Report - Complete Blood Count', custodian: ref(a.organization.id),
+    section: [sec('Diagnostic Report', cc(SCT, '721981007', 'Diagnostic studies report'), [dr.id])] };
+  return base(a, when, comp, [sr, sp, dr, ...obs]);
+}
+
 // Document rules from the programme row: type document, Composition first, every reference resolves inside the bundle. Returns problems ([] = fine).
 function check(bundle) {
   const bad = [], urls = new Set((bundle.entry || []).map(e => e.fullUrl));
@@ -88,7 +142,7 @@ function check(bundle) {
   return bad;
 }
 
-module.exports = { opConsultation, check, actors, sec, base, entry, ref, cc, coding, IST, NRCES, SCT, LOINC, UCUM };
+module.exports = { opConsultation, prescription, diagnosticReport, check, actors, sec, base, entry, ref, cc, coding, IST, NRCES, SCT, LOINC, UCUM };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), b = opConsultation({ seed: 7, n: 1 });
@@ -100,5 +154,13 @@ if (require.main === module && process.argv.includes('--selftest')) {
   const broken = JSON.parse(JSON.stringify(b)); broken.entry[0].resource.subject.reference = 'urn:uuid:nope';
   assert.ok(check(broken).some(x => /broken reference/.test(x)), 'planted broken reference is caught');
   const moved = JSON.parse(JSON.stringify(b)); moved.entry.reverse(); assert.ok(check(moved).length > 0, 'Composition not first is caught');
+  for (const f of [opConsultation, prescription, diagnosticReport]) for (let n = 1; n <= 30; n++) assert.deepStrictEqual(check(f({ seed: 5, n })), [], `${f.name} ${n}`);
+  const rx = prescription({ seed: 7, n: 1 }), meds = rx.entry.filter(e => e.resource.resourceType === 'Medication'), reqs = rx.entry.filter(e => e.resource.resourceType === 'MedicationRequest');
+  assert.ok(meds.length >= 1 && meds.length === reqs.length, 'one Medication per request');
+  const dr = diagnosticReport({ seed: 7, n: 1 }), obs = dr.entry.filter(e => e.resource.resourceType === 'Observation');
+  assert.strictEqual(obs.length, 6); assert.strictEqual(dr.entry.find(e => e.resource.resourceType === 'DiagnosticReport').resource.result.length, 6);
+  const flags = new Set(); for (let n = 1; n <= 40; n++) diagnosticReport({ seed: 9, n }).entry.forEach(e => { if (e.resource.resourceType === 'Observation') { const v = e.resource.valueQuantity.value, r = e.resource.referenceRange[0], f = e.resource.interpretation[0].coding[0].code; flags.add(f); assert.strictEqual(f, v < r.low.value ? 'L' : v > r.high.value ? 'H' : 'N'); } });
+  assert.ok(flags.has('L') && flags.has('H') && flags.has('N'), 'all three flags occur');
+  assert.strictEqual(JSON.stringify(prescription({ seed: 7, n: 1 })), JSON.stringify(prescription({ seed: 7, n: 1 })), 'prescription deterministic');
   console.log('synthetic-abdm selftest ok');
 }
