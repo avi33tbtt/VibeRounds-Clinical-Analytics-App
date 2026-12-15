@@ -1,10 +1,11 @@
 'use strict';
 // S34.16b (CIO row 0b.1a): ABDM people made from the generated patients of the default generator, not invented ones.
 // This file only makes the shared actors: one ABDM Patient per generated Patient (same id, gender, birthDate, deceasedDateTime),
-// plus one Practitioner and one Organization. Encounters, conditions and wiring come in rows 0b.1b to d.
+// plus one Practitioner and one Organization (0b.1a). 0b.1b: one OPConsultation per generated AMB and EMER encounter (IMP waits for S34.16d).
+// Conditions and wiring come in rows 0b.1c and d.
 // Names and fake identifiers come from their own seeded stream, so the generator's main random stream is never touched.
 // PROTOTYPE. Synthetic data only. Not for clinical use. Fake ABHA numbers (prefix 00-). Not NRCES-validated, not ABDM-certified.
-const { NRCES, cc, hashSeed, mulberry32 } = require('./synthetic-abdm');
+const { NRCES, SCT, cc, coding, ref, sec, base, IST, check, hashSeed, mulberry32 } = require('./synthetic-abdm');
 const V2 = 'http://terminology.hl7.org/CodeSystem/v2-0203';
 const GIVEN = { male: ['Arjun', 'Ravi', 'Sanjay', 'Imran'], female: ['Meera', 'Sunita', 'Fatima', 'Anjali'] };
 const FAMILY = ['Sharma', 'Patel', 'Iyer', 'Khan', 'Das', 'Reddy'];
@@ -34,7 +35,26 @@ function actorsFrom(bundle, { seed = 42 } = {}) {
   return { patients, practitioner, organization, summary: { patients: patients.length } };
 }
 
-module.exports = { actorsFrom };
+// 0b.1b: one OPConsultation document per generated outpatient (AMB) or emergency (EMER) encounter. The Encounter keeps the generated id, class, period and reason.
+// Conditions are added in 0b.1c. `actors` can be passed in when already made.
+function opConsultationsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts)) {
+  const byId = new Map(actors.patients.map(p => [p.id, p])), bundles = [], n = { AMB: 0, EMER: 0 };
+  for (const e of (bundle && bundle.entry) || []) {
+    const g = e.resource;
+    if (!g || g.resourceType !== 'Encounter' || !g.class || !['AMB', 'EMER'].includes(g.class.code)) continue;
+    const patient = byId.get(String(g.subject && g.subject.reference).slice(8)); if (!patient) continue;
+    const a = { id: p => (['patient', 'practitioner', 'organization'].includes(p) ? { patient: patient.id, practitioner: actors.practitioner.id, organization: actors.organization.id }[p] : `${p}-${g.id}`), patient, practitioner: actors.practitioner, organization: actors.organization };
+    const enc = { resourceType: 'Encounter', id: g.id, status: 'finished', class: coding('http://terminology.hl7.org/CodeSystem/v3-ActCode', g.class.code, g.class.code === 'EMER' ? 'emergency' : 'ambulatory'),
+      type: [g.class.code === 'EMER' ? cc(SCT, '4525004', 'Emergency department patient visit') : cc(SCT, '185349003', 'Encounter for check up')], subject: ref(patient.id), participant: [{ individual: ref(a.practitioner.id) }],
+      period: g.period, ...(g.reasonCode ? { reasonCode: g.reasonCode } : {}), serviceProvider: ref(a.organization.id) };
+    const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'OPConsultRecord'] }, status: 'final', type: cc(SCT, '371530004', 'Clinical consultation report'),
+      subject: ref(patient.id), date: IST(Date.parse(g.period.start)), author: [ref(a.practitioner.id)], title: 'OP Consultation Record', custodian: ref(a.organization.id), encounter: ref(g.id) };
+    bundles.push({ hiType: 'OPConsultation', patient: patient.id, encounter: g.id, bundle: base(a, Date.parse(g.period.start), comp, [enc]) }); n[g.class.code]++;
+  }
+  return { bundles, summary: { opConsultations: bundles.length, amb: n.AMB, emer: n.EMER } };
+}
+
+module.exports = { actorsFrom, opConsultationsFrom };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), { generateBundle } = require('./synthetic');
@@ -50,5 +70,16 @@ if (require.main === module && process.argv.includes('--selftest')) {
   assert.strictEqual(got.practitioner.resourceType, 'Practitioner'); assert.strictEqual(got.organization.resourceType, 'Organization');
   assert.strictEqual(JSON.stringify(generateBundle({ count: 200, seed: 7, endDate: '2026-06-01' }).bundle), JSON.stringify(gen), 'generator output untouched');
   assert.deepStrictEqual(actorsFrom({}).patients, [], 'empty input gives no patients');
+  // 0b.1b
+  { const ops = opConsultationsFrom(gen, { seed: 7 }, got), enc = gen.entry.map(e => e.resource).filter(x => x.resourceType === 'Encounter' && ['AMB', 'EMER'].includes(x.class.code));
+    assert.strictEqual(ops.bundles.length, enc.length, 'one OPConsultation per AMB and EMER encounter'); assert.strictEqual(ops.summary.amb + ops.summary.emer, enc.length); assert.ok(ops.summary.emer > 0 && ops.summary.amb > 0, 'both classes present');
+    ops.bundles.forEach((b, i) => { assert.deepStrictEqual(check(b.bundle), [], b.encounter); const E = b.bundle.entry.find(x => x.resource.resourceType === 'Encounter').resource, g = enc[i];
+      assert.strictEqual(E.id, g.id); assert.strictEqual(E.class.code, g.class.code); assert.deepStrictEqual(E.period, g.period); assert.deepStrictEqual(E.reasonCode, g.reasonCode); assert.strictEqual(E.subject.reference, 'urn:uuid:' + g.subject.reference.slice(8));
+      assert.strictEqual(b.bundle.entry[1].resource.id, b.patient, 'the bundle carries its own patient'); assert.strictEqual(b.bundle.entry[0].resource.resourceType, 'Composition'); });
+    assert.strictEqual(new Set(ops.bundles.map(b => b.bundle.id)).size, ops.bundles.length, 'bundle ids unique');
+    assert.strictEqual(JSON.stringify(ops), JSON.stringify(opConsultationsFrom(gen, { seed: 7 })), 'same seed, same output');
+    const inp = generateBundle({ count: 30, seed: 7, endDate: '2026-06-01', enrich: true, inpatient: true }).bundle, imp = inp.entry.filter(x => x.resource.resourceType === 'Encounter' && x.resource.class.code === 'IMP').length;
+    assert.ok(imp > 0, 'inpatient test data has admissions'); assert.strictEqual(opConsultationsFrom(inp, { seed: 7 }).bundles.length, inp.entry.filter(x => x.resource.resourceType === 'Encounter' && ['AMB', 'EMER'].includes(x.resource.class.code)).length, 'IMP left out');
+    assert.deepStrictEqual(opConsultationsFrom({}).bundles, [], 'empty input'); }
   console.log('synthetic-abdm-from selftest ok');
 }
