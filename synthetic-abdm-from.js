@@ -94,21 +94,29 @@ function opConsultationsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts
 }
 
 // 0b.1e: parity between the formats. `defBundle` = the default generator's Bundle, `abdmBundles` = `abdm.bundles` of the same seed and count.
-// Returns a list of problems ([] = the same patients, visits (AMB and EMER), conditions and diagnoses per patient). Admissions (IMP) are not compared: they wait for S34.16d.
+// Returns a list of problems ([] = the same patients, visits (AMB and EMER), conditions and diagnoses per patient, and (0b.2f) the same medications, labs, vaccines and vitals: same id, patient, code, value and date).
+// Admissions (IMP), procedures and allergies are not compared: they have no ABDM document yet.
 // A default patient with no visit and no condition (for example a newborn near the end date) has no document to sit in, so it is not expected in ABDM (summary.patientsWithoutDocuments).
 // Visits added by the converter (id ending `-opc-added`) have no default twin and are left out of the visit comparison.
 function parityProblems(defBundle, abdmBundles) {
   const bad = [], res = ((defBundle && defBundle.entry) || []).map(e => e.resource), abdm = (abdmBundles || []).flatMap(b => b.bundle.entry.map(e => e.resource));
-  const of = (list, t, keep = () => true) => new Map(list.filter(x => x.resourceType === t && keep(x)).map(x => [x.id, x])), who = x => String(x.subject && x.subject.reference).split(/[\/:]/).pop();
+  const of = (list, t, keep = () => true) => new Map(list.filter(x => x.resourceType === t && keep(x)).map(x => [x.id, x])), who = x => String((x.subject && x.subject.reference) || (x.patient && x.patient.reference)).split(/[\/:]/).pop();
   const dx = c => (c.code && c.code.coding && c.code.coding[0]) ? `${c.code.coding[0].system}|${c.code.coding[0].code}` : 'none';
   const same = (name, a, b, eq) => { for (const [id, x] of a) { const y = b.get(id); if (!y) bad.push(`${name} ${id} missing in ABDM`); else if (!eq(x, y)) bad.push(`${name} ${id} differs`); } for (const id of b.keys()) if (!a.has(id)) bad.push(`${name} ${id} only in ABDM`); };
-  const seen = new Set(res.filter(x => (x.resourceType === 'Encounter' && ['AMB', 'EMER'].includes(x.class.code)) || x.resourceType === 'Condition').map(who));
+  const seen = new Set(res.filter(x => (x.resourceType === 'Encounter' && ['AMB', 'EMER'].includes(x.class.code)) || ['Condition', 'MedicationStatement', 'Immunization'].includes(x.resourceType) || isLab(x) || isVital(x)).map(who));
   same('Patient', of(res, 'Patient', x => seen.has(x.id)), of(abdm, 'Patient'), (x, y) => x.gender === y.gender && x.birthDate === y.birthDate && x.deceasedDateTime === y.deceasedDateTime);
   same('Encounter', of(res, 'Encounter', x => ['AMB', 'EMER'].includes(x.class.code)), of(abdm, 'Encounter', x => !/-opc-added$/.test(x.id)), (x, y) => x.class.code === y.class.code && x.period.start === y.period.start && x.period.end === y.period.end);
   const dc = of(res, 'Condition'), ac = of(abdm, 'Condition');
   same('Condition', dc, ac, (x, y) => dx(x) === dx(y) && x.onsetDateTime === y.onsetDateTime && who(x) === who(y));
   const per = m => { const o = {}; for (const c of m.values()) (o[who(c)] = o[who(c)] || []).push(dx(c)); for (const k in o) o[k] = [...new Set(o[k])].sort().join(','); return o; };
   const pd = per(dc), pa = per(ac); for (const k of new Set([...Object.keys(pd), ...Object.keys(pa)])) if (pd[k] !== pa[k]) bad.push(`diagnoses of patient ${k} differ`);
+  // 0b.2f: medications, labs, vaccines and vitals (each ABDM resource keeps the generated id)
+  const ck = c => ((c && c.coding) || []).map(k => `${k.system}|${k.code}`).join(','), qty = q => (q ? `${q.value}|${q.unit}` : 'none');
+  const medCode = new Map(abdm.filter(x => x.resourceType === 'Medication').map(m => [m.id, ck(m.code)]));
+  same('Medication', of(res, 'MedicationStatement'), of(abdm, 'MedicationRequest'), (x, y) => who(x) === who(y) && ck(x.medicationCodeableConcept) === medCode.get(String(y.medicationReference && y.medicationReference.reference).split(/[\/:]/).pop()) && x.effectiveDateTime === y.authoredOn);
+  const obs = (name, keep) => same(name, new Map(res.filter(keep).map(x => [x.id, x])), new Map(abdm.filter(x => keep(x)).map(x => [x.id, x])), (x, y) => who(x) === who(y) && ck(x.code) === ck(y.code) && qty(x.valueQuantity) === qty(y.valueQuantity) && x.effectiveDateTime === y.effectiveDateTime);
+  obs('Lab', isLab); obs('Vital', isVital);
+  same('Vaccine', of(res, 'Immunization'), of(abdm, 'Immunization'), (x, y) => who(x) === who(y) && ck(x.vaccineCode) === ck(y.vaccineCode) && x.occurrenceDateTime === y.occurrenceDateTime);
   return bad;
 }
 
@@ -216,6 +224,18 @@ if (require.main === module && process.argv.includes('--selftest')) {
       bs = copy().slice(1); assert.ok(has(bs, /^Encounter .* missing/), 'a lost visit is caught');
       { const first = f.abdm.bundles[0].patient; bs = copy().filter(b => b.patient !== first); } assert.ok(has(bs, /^Patient .* missing/), 'a lost patient is caught');
       bs = copy(); const c1 = bs.flatMap(b => b.bundle.entry).find(e => e.resource.resourceType === 'Condition').resource; c1.code = { coding: [{ system: 'x', code: 'y' }] }; assert.ok(has(bs, /^Condition .* differs/) && has(bs, /^diagnoses of patient/), 'a changed diagnosis is caught');
+      // 0b.2f: a planted difference of each of the four kinds is caught
+      { const find = (bs, t, k = () => true) => bs.flatMap(b => b.bundle.entry).map(e => e.resource).find(r => r.resourceType === t && k(r)), drop = (bs, id) => bs.forEach(b => { b.bundle.entry = b.bundle.entry.filter(e => e.resource.id !== id); });
+        const lab = r => isLab(r), vit = r => isVital(r);
+        bs = copy(); drop(bs, find(bs, 'MedicationRequest').id); assert.ok(has(bs, /^Medication .* missing/), 'a lost medication is caught');
+        bs = copy(); { const m = find(bs, 'MedicationRequest'), med = find(bs, 'Medication', r => r.id === 'medication-' + m.id); med.code = { coding: [{ system: 'x', code: 'y' }] }; } assert.ok(has(bs, /^Medication .* differs/), 'a changed medication code is caught');
+        bs = copy(); drop(bs, find(bs, 'Observation', lab).id); assert.ok(has(bs, /^Lab .* missing/), 'a lost lab is caught');
+        bs = copy(); find(bs, 'Observation', lab).valueQuantity = { value: -1, unit: 'zz' }; assert.ok(has(bs, /^Lab .* differs/), 'a changed lab value is caught');
+        bs = copy(); drop(bs, find(bs, 'Observation', vit).id); assert.ok(has(bs, /^Vital .* missing/), 'a lost vital is caught');
+        bs = copy(); find(bs, 'Observation', vit).effectiveDateTime = '1999-01-01T00:00:00Z'; assert.ok(has(bs, /^Vital .* differs/), 'a changed vital date is caught');
+        bs = copy(); drop(bs, find(bs, 'Immunization').id); assert.ok(has(bs, /^Vaccine .* missing/), 'a lost vaccine is caught');
+        bs = copy(); find(bs, 'Immunization').vaccineCode = { coding: [{ system: 'x', code: 'y' }] }; assert.ok(has(bs, /^Vaccine .* differs/), 'a changed vaccine code is caught');
+        bs = copy(); bs.push({ hiType: 'Prescription', patient: 'x', bundle: { entry: [{ resource: { resourceType: 'MedicationRequest', id: 'extra', subject: { reference: 'urn:uuid:x' }, authoredOn: '2020-01-01' } }] } }); assert.ok(has(bs, /^Medication extra only in ABDM/), 'an extra medication is caught'); }
     }
   }
   // 0b.2d
