@@ -6,6 +6,10 @@
 // Names and fake identifiers come from their own seeded stream, so the generator's main random stream is never touched.
 // PROTOTYPE. Synthetic data only. Not for clinical use. Fake ABHA numbers (prefix 00-). Not NRCES-validated, not ABDM-certified.
 const { NRCES, SCT, cc, coding, ref, sec, base, IST, check, hashSeed, mulberry32 } = require('./synthetic-abdm');
+const actorSet = (patient, actors, tag) => ({ id: p => (['patient', 'practitioner', 'organization'].includes(p) ? { patient: patient.id, practitioner: actors.practitioner.id, organization: actors.organization.id }[p] : `${p}-${tag}`), patient, practitioner: actors.practitioner, organization: actors.organization });
+const whoIs = x => String(x.subject && x.subject.reference || x.patient && x.patient.reference).split(/[\/:]/).pop();
+// one group per patient per UTC day: Map key `${patient}|${day}` -> resources (those without a usable date are counted, not placed)
+function byDay(list, dateOf, known) { const groups = new Map(); let unplaced = 0; for (const x of list) { const d = dateOf(x), p = whoIs(x); if (!known.has(p) || !/^\d{4}-\d{2}-\d{2}/.test(String(d))) { unplaced++; continue; } const k = `${p}|${String(d).slice(0, 10)}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); } return { groups, unplaced }; }
 const V2 = 'http://terminology.hl7.org/CodeSystem/v2-0203';
 const GIVEN = { male: ['Arjun', 'Ravi', 'Sanjay', 'Imran'], female: ['Meera', 'Sunita', 'Fatima', 'Anjali'] };
 const FAMILY = ['Sharma', 'Patel', 'Iyer', 'Khan', 'Das', 'Reddy'];
@@ -92,7 +96,24 @@ function parityProblems(defBundle, abdmBundles) {
   return bad;
 }
 
-module.exports = { actorsFrom, opConsultationsFrom, parityProblems };
+// 0b.2a: one Prescription document per patient per day from the generated MedicationStatements. Each becomes a MedicationRequest with the statement's id; its Medication keeps the generated coding as it is
+// (RxNorm; no invented SNOMED map). Statement status active is kept as active.
+function prescriptionsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts)) {
+  const known = new Set(actors.patients.map(p => p.id)), byId = new Map(actors.patients.map(p => [p.id, p])), res = ((bundle && bundle.entry) || []).map(e => e.resource).filter(Boolean);
+  const { groups, unplaced } = byDay(res.filter(x => x.resourceType === 'MedicationStatement'), x => x.effectiveDateTime, known), bundles = []; let medications = 0;
+  for (const [key, list] of groups) {
+    const [pid, day] = key.split('|'), patient = byId.get(pid), a = actorSet(patient, actors, `rx-${pid}-${day}`), first = list.reduce((m, x) => Math.min(m, Date.parse(x.effectiveDateTime)), Infinity);
+    const meds = list.map(x => ({ resourceType: 'Medication', id: `medication-${x.id}`, code: x.medicationCodeableConcept }));
+    const reqs = list.map(x => ({ resourceType: 'MedicationRequest', id: x.id, meta: { profile: [NRCES + 'MedicationRequest'] }, status: x.status === 'active' ? 'active' : x.status === 'completed' ? 'completed' : 'unknown', intent: 'order',
+      medicationReference: ref(`medication-${x.id}`), subject: ref(patient.id), authoredOn: x.effectiveDateTime, requester: ref(a.practitioner.id) }));
+    const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'PrescriptionRecord'] }, status: 'final', type: cc(SCT, '440545006', 'Prescription record'), subject: ref(patient.id), date: IST(first),
+      author: [ref(a.practitioner.id)], title: 'Prescription', custodian: ref(a.organization.id), section: [sec('Prescription', cc(SCT, '440545006', 'Prescription record'), reqs.map(r => r.id))] };
+    bundles.push({ hiType: 'Prescription', patient: pid, day, bundle: base(a, first, comp, [...meds, ...reqs]) }); medications += reqs.length;
+  }
+  return { bundles, summary: { prescriptions: bundles.length, medications, unplacedMedications: unplaced } };
+}
+
+module.exports = { actorsFrom, opConsultationsFrom, prescriptionsFrom, parityProblems };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), { generateBundle } = require('./synthetic');
@@ -147,5 +168,20 @@ if (require.main === module && process.argv.includes('--selftest')) {
       bs = copy(); const c1 = bs.flatMap(b => b.bundle.entry).find(e => e.resource.resourceType === 'Condition').resource; c1.code = { coding: [{ system: 'x', code: 'y' }] }; assert.ok(has(bs, /^Condition .* differs/) && has(bs, /^diagnoses of patient/), 'a changed diagnosis is caught');
     }
   }
+  // 0b.2a
+  { const rx = prescriptionsFrom(gen, { seed: 7 }, got), ms = gen.entry.map(e => e.resource).filter(x => x.resourceType === 'MedicationStatement');
+    const reqs = rx.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'MedicationRequest').map(e => e.resource));
+    assert.ok(ms.length > 50, 'test data has medications'); assert.strictEqual(reqs.length, ms.length, 'one MedicationRequest per MedicationStatement'); assert.strictEqual(rx.summary.medications, ms.length); assert.strictEqual(rx.summary.unplacedMedications, 0);
+    assert.deepStrictEqual(reqs.map(r => r.id).sort(), ms.map(m => m.id).sort(), 'none lost, none doubled');
+    rx.bundles.forEach(b => { assert.deepStrictEqual(check(b.bundle), [], b.day); assert.strictEqual(b.bundle.entry[0].resource.resourceType, 'Composition');
+      b.bundle.entry.filter(e => e.resource.resourceType === 'MedicationRequest').forEach(e => { const m = ms.find(x => x.id === e.resource.id), med = b.bundle.entry.find(x => x.resource.id === 'medication-' + m.id).resource;
+        assert.deepStrictEqual(med.code, m.medicationCodeableConcept, 'coding kept as generated'); assert.strictEqual(e.resource.authoredOn, m.effectiveDateTime); assert.strictEqual(e.resource.authoredOn.slice(0, 10), b.day); assert.strictEqual(e.resource.subject.reference, 'urn:uuid:' + b.patient); }); });
+    assert.strictEqual(new Set(rx.bundles.map(b => b.patient + '|' + b.day)).size, rx.bundles.length, 'one document per patient per day'); assert.strictEqual(new Set(rx.bundles.map(b => b.bundle.id)).size, rx.bundles.length, 'bundle ids unique');
+    assert.strictEqual(JSON.stringify(rx), JSON.stringify(prescriptionsFrom(gen, { seed: 7 })), 'same seed, same output');
+    const M = (id, pat, at) => ({ resourceType: 'MedicationStatement', id, status: 'active', medicationCodeableConcept: { coding: [{ system: 'r', code: id }] }, subject: { reference: 'Patient/' + pat }, ...(at ? { effectiveDateTime: at } : {}) });
+    const hb = { entry: [{ resourceType: 'Patient', id: 'a', gender: 'male', birthDate: '1980-01-01' }, M('m1', 'a', '2020-01-01T08:00:00Z'), M('m2', 'a', '2020-01-01T20:00:00Z'), M('m3', 'a', '2020-01-02T01:00:00Z'), M('m4', 'a'), M('m5', 'zz', '2020-01-01T08:00:00Z')].map(resource => ({ resource })) };
+    const r = prescriptionsFrom(hb, { seed: 1 }); assert.strictEqual(r.bundles.length, 2, 'two days, two documents'); assert.deepStrictEqual(r.bundles.map(b => b.bundle.entry.filter(e => e.resource.resourceType === 'MedicationRequest').length), [2, 1]); assert.strictEqual(r.summary.unplacedMedications, 2, 'no date or unknown patient is counted, not hidden');
+    const en = generateBundle({ count: 60, seed: 7, endDate: '2026-06-01', enrich: true, inpatient: true }).bundle; assert.strictEqual(prescriptionsFrom(en, { seed: 7 }).summary.medications, en.entry.filter(e => e.resource.resourceType === 'MedicationStatement').length, 'enriched data too');
+    assert.deepStrictEqual(prescriptionsFrom({}).bundles, [], 'empty input'); }
   console.log('synthetic-abdm-from selftest ok');
 }
