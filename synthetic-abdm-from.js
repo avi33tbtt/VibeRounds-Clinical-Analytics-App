@@ -39,9 +39,10 @@ function actorsFrom(bundle, { seed = 42 } = {}) {
   return { patients, practitioner, organization, summary: { patients: patients.length } };
 }
 
-// 0b.1b and 0b.1c: one OPConsultation document per generated outpatient (AMB) or emergency (EMER) encounter. The Encounter keeps the generated id, class, period and reason.
+// 0b.2d: vital-signs Observations also go into the OPConsultation (see below). 0b.1b and 0b.1c: one OPConsultation document per generated outpatient (AMB) or emergency (EMER) encounter. The Encounter keeps the generated id, class, period and reason.
 // Each generated Condition goes once into the first visit on or after its onset (else the patient's last visit). A patient with conditions but no AMB or EMER visit gets one added
 // visit (id `<patient>-opc-added`, dated at the first onset), counted in summary.addedEncounters, so no diagnosis is lost. `actors` can be passed in when already made.
+const isVital = x => x.resourceType === 'Observation' && (x.category || []).some(c => (c.coding || []).some(k => k.code === 'vital-signs'));
 const CAT = 'http://terminology.hl7.org/CodeSystem/condition-category', VER = 'http://terminology.hl7.org/CodeSystem/condition-ver-status';
 function opConsultationsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts)) {
   const byId = new Map(actors.patients.map(p => [p.id, p])), res = ((bundle && bundle.entry) || []).map(e => e.resource).filter(Boolean);
@@ -60,21 +61,36 @@ function opConsultationsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts
     const sorted = [...vs].sort((x, y) => t(x) - t(y));
     for (const c of cs) { const on = Date.parse(c.onsetDateTime), v = sorted.find(x => t(x) >= on) || sorted[sorted.length - 1]; if (!placed.has(v.id)) placed.set(v.id, []); placed.get(v.id).push(c); }
   }
+  // 0b.2d: each generated vital-signs Observation goes once into the visit of the same UTC day (the latest one that started at or before it, else the first of that day); no visit that day: the nearest earlier visit;
+  // before the patient's first visit: the first visit. A vital of a patient with no visit at all is counted in summary.unplacedVitals, not hidden.
+  const vitalsOf = new Map(), vplaced = new Map(); let unplacedVitals = 0;
+  res.filter(isVital).forEach(o => { if (byId.has(pid(o))) { if (!vitalsOf.has(pid(o))) vitalsOf.set(pid(o), []); vitalsOf.get(pid(o)).push(o); } else unplacedVitals++; });
+  for (const [p, os] of vitalsOf) {
+    const sorted = [...(mine.get(p) || []), ...added.filter(g => pid(g) === p)].sort((x, y) => t(x) - t(y));
+    for (const o of os) {
+      const at = Date.parse(o.effectiveDateTime), day = String(o.effectiveDateTime).slice(0, 10); if (!sorted.length || !Number.isFinite(at)) { unplacedVitals++; continue; }
+      const sameDay = sorted.filter(x => x.period.start.slice(0, 10) === day), before = sorted.filter(x => t(x) <= at);
+      const v = sameDay.length ? (sameDay.filter(x => t(x) <= at).pop() || sameDay[0]) : (before.pop() || sorted[0]);
+      if (!vplaced.has(v.id)) vplaced.set(v.id, []); vplaced.get(v.id).push(o);
+    }
+  }
   const bundles = [];
   for (const g of [...visits, ...added]) {
-    const patient = byId.get(pid(g)), mineC = placed.get(g.id) || [], isAdded = added.includes(g);
+    const patient = byId.get(pid(g)), mineC = placed.get(g.id) || [], mineV = vplaced.get(g.id) || [], isAdded = added.includes(g);
     const a = { id: p => (['patient', 'practitioner', 'organization'].includes(p) ? { patient: patient.id, practitioner: actors.practitioner.id, organization: actors.organization.id }[p] : `${p}-${g.id}`), patient, practitioner: actors.practitioner, organization: actors.organization };
     const enc = { resourceType: 'Encounter', id: g.id, status: 'finished', class: coding('http://terminology.hl7.org/CodeSystem/v3-ActCode', g.class.code, g.class.code === 'EMER' ? 'emergency' : 'ambulatory'),
       type: [g.class.code === 'EMER' ? cc(SCT, '4525004', 'Emergency department patient visit') : cc(SCT, '185349003', 'Encounter for check up')], subject: ref(patient.id), participant: [{ individual: ref(a.practitioner.id) }],
       period: g.period, ...(g.reasonCode ? { reasonCode: g.reasonCode } : {}), serviceProvider: ref(a.organization.id) };
     const dx = mineC.map(c => ({ resourceType: 'Condition', id: c.id, meta: { profile: [NRCES + 'Condition'] }, ...(c.clinicalStatus ? { clinicalStatus: c.clinicalStatus } : {}), verificationStatus: cc(VER, 'confirmed', 'Confirmed'),
       category: [cc(CAT, 'encounter-diagnosis', 'Encounter Diagnosis')], code: c.code, subject: ref(patient.id), encounter: ref(g.id), ...(c.onsetDateTime ? { onsetDateTime: c.onsetDateTime } : {}), ...(c.recordedDate ? { recordedDate: c.recordedDate } : {}) }));
+    const vs = mineV.map(o => ({ resourceType: 'Observation', id: o.id, meta: { profile: [NRCES + 'ObservationVitalSigns'] }, status: o.status, category: o.category, code: o.code, subject: ref(patient.id), encounter: ref(g.id), effectiveDateTime: o.effectiveDateTime, ...(o.valueQuantity ? { valueQuantity: o.valueQuantity } : {}) }));
+    const sections = [...(dx.length ? [sec('Diagnosis', cc(SCT, '148006', 'Preliminary diagnosis'), dx.map(d => d.id))] : []), ...(vs.length ? [sec('Vital Signs', cc(SCT, '46680005', 'Vital signs'), vs.map(o => o.id))] : [])];
     const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'OPConsultRecord'] }, status: 'final', type: cc(SCT, '371530004', 'Clinical consultation report'),
       subject: ref(patient.id), date: IST(Date.parse(g.period.start)), author: [ref(a.practitioner.id)], title: 'OP Consultation Record', custodian: ref(a.organization.id), encounter: ref(g.id),
-      ...(dx.length ? { section: [sec('Diagnosis', cc(SCT, '148006', 'Preliminary diagnosis'), dx.map(d => d.id))] } : {}) };
-    bundles.push({ hiType: 'OPConsultation', patient: patient.id, encounter: g.id, ...(isAdded ? { added: true } : {}), bundle: base(a, Date.parse(g.period.start), comp, [enc, ...dx]) }); if (!isAdded) n[g.class.code]++;
+      ...(sections.length ? { section: sections } : {}) };
+    bundles.push({ hiType: 'OPConsultation', patient: patient.id, encounter: g.id, ...(isAdded ? { added: true } : {}), bundle: base(a, Date.parse(g.period.start), comp, [enc, ...dx, ...vs]) }); if (!isAdded) n[g.class.code]++;
   }
-  return { bundles, summary: { opConsultations: bundles.length, amb: n.AMB, emer: n.EMER, addedEncounters: added.length, conditions: [...placed.values()].reduce((k, v) => k + v.length, 0), unplacedConditions: unplaced } };
+  return { bundles, summary: { opConsultations: bundles.length, amb: n.AMB, emer: n.EMER, addedEncounters: added.length, conditions: [...placed.values()].reduce((k, v) => k + v.length, 0), unplacedConditions: unplaced, vitals: [...vplaced.values()].reduce((k, v) => k + v.length, 0), unplacedVitals } };
 }
 
 // 0b.1e: parity between the formats. `defBundle` = the default generator's Bundle, `abdmBundles` = `abdm.bundles` of the same seed and count.
@@ -202,6 +218,24 @@ if (require.main === module && process.argv.includes('--selftest')) {
       bs = copy(); const c1 = bs.flatMap(b => b.bundle.entry).find(e => e.resource.resourceType === 'Condition').resource; c1.code = { coding: [{ system: 'x', code: 'y' }] }; assert.ok(has(bs, /^Condition .* differs/) && has(bs, /^diagnoses of patient/), 'a changed diagnosis is caught');
     }
   }
+  // 0b.2d
+  { const ops = opConsultationsFrom(gen, { seed: 7 }, got), vs = gen.entry.map(e => e.resource).filter(isVital), gv = new Map(vs.map(x => [x.id, x]));
+    const out = ops.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'Observation').map(e => ({ o: e.resource, b })));
+    assert.ok(vs.length > 100, 'test data has vitals'); assert.strictEqual(out.length + ops.summary.unplacedVitals, vs.length, 'every vital placed or counted'); assert.strictEqual(ops.summary.vitals, out.length); assert.strictEqual(ops.summary.unplacedVitals, 0);
+    assert.deepStrictEqual(out.map(x => x.o.id).sort(), vs.map(x => x.id).sort(), 'none lost, none doubled');
+    out.forEach(({ o, b }) => { const g = gv.get(o.id); assert.deepStrictEqual(o.code, g.code); assert.deepStrictEqual(o.valueQuantity, g.valueQuantity); assert.strictEqual(o.effectiveDateTime, g.effectiveDateTime); assert.strictEqual(o.subject.reference, 'urn:uuid:' + b.patient); assert.strictEqual(o.encounter.reference, 'urn:uuid:' + b.encounter);
+      assert.ok(!('interpretation' in o) && !('referenceRange' in o), 'nothing invented'); });
+    ops.bundles.forEach(b => { assert.deepStrictEqual(check(b.bundle), [], b.encounter); const c = b.bundle.entry[0].resource, n = b.bundle.entry.filter(e => e.resource.resourceType === 'Observation').length, sc = (c.section || []).find(x => x.title === 'Vital Signs');
+      assert.strictEqual(sc ? sc.entry.length : 0, n, 'the Vital Signs section lists exactly its Observations'); });
+    assert.strictEqual(JSON.stringify(ops), JSON.stringify(opConsultationsFrom(gen, { seed: 7 })), 'same seed, same output');
+    const P = id => ({ resourceType: 'Patient', id, gender: 'male', birthDate: '1980-01-01' }), E = (id, pat, start) => ({ resourceType: 'Encounter', id, class: { code: 'AMB' }, subject: { reference: 'Patient/' + pat }, period: { start, end: start } });
+    const V = (id, pat, at) => ({ resourceType: 'Observation', id, status: 'final', category: [{ coding: [{ code: 'vital-signs' }] }], code: { coding: [{ system: 'http://loinc.org', code: '8867-4' }] }, subject: { reference: 'Patient/' + pat }, valueQuantity: { value: 70, unit: '/min' }, effectiveDateTime: at });
+    const hb = { entry: [P('a'), E('e1', 'a', '2020-01-01T08:00:00Z'), E('e2', 'a', '2020-01-01T12:00:00Z'), E('e3', 'a', '2020-03-01T08:00:00Z'), V('v1', 'a', '2020-01-01T13:00:00Z'), V('v2', 'a', '2020-01-01T07:00:00Z'), V('v3', 'a', '2020-02-01T08:00:00Z'), V('v4', 'a', '2019-01-01T08:00:00Z'), V('v5', 'a', '2021-01-01T08:00:00Z'), V('v6', 'a', 'bad'), P('b'), V('v7', 'b', '2020-01-01T08:00:00Z'), V('v8', 'zz', '2020-01-01T08:00:00Z')].map(resource => ({ resource })) };
+    const r = opConsultationsFrom(hb, { seed: 1 }), where = id => (r.bundles.find(b => b.bundle.entry.some(x => x.resource.id === id)) || {}).encounter;
+    assert.strictEqual(where('v1'), 'e2', 'same day: latest visit at or before'); assert.strictEqual(where('v2'), 'e1', 'same day, all visits later: first of that day'); assert.strictEqual(where('v3'), 'e2', 'no visit that day: nearest earlier');
+    assert.strictEqual(where('v4'), 'e1', 'before the first visit: first visit'); assert.strictEqual(where('v5'), 'e3', 'after the last visit: last visit'); assert.strictEqual(where('v6'), undefined); assert.strictEqual(where('v7'), undefined);
+    assert.strictEqual(r.summary.vitals, 5); assert.strictEqual(r.summary.unplacedVitals, 3, 'bad date, patient with no visit and unknown patient are counted, not hidden');
+    const en = generateBundle({ count: 60, seed: 7, endDate: '2026-06-01', enrich: true, inpatient: true }).bundle, er = opConsultationsFrom(en, { seed: 7 }); assert.strictEqual(er.summary.vitals + er.summary.unplacedVitals, en.entry.filter(e => isVital(e.resource)).length, 'enriched data too'); }
   // 0b.2a
   { const rx = prescriptionsFrom(gen, { seed: 7 }, got), ms = gen.entry.map(e => e.resource).filter(x => x.resourceType === 'MedicationStatement');
     const reqs = rx.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'MedicationRequest').map(e => e.resource));
