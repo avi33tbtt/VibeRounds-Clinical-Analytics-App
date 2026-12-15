@@ -66,7 +66,7 @@ test('the UI helper bundle of a generated ABDM set imports with the same counts 
   assert.ok(!('abdm' in one.json), 'the box unticked: no ABDM in the answer');
   // S34.16a: format abdm = ABDM documents only, for the Patients count
   const f = await call('POST', '/api/synthetic/generate', { count: '4', years: '8', seed: '5', format: 'abdm', endDate: '2026-01-01' });
-  assert.strictEqual(f.status, 200); assert.strictEqual(f.json.format, 'abdm'); assert.ok(!('bundle' in f.json), 'no default bundle'); assert.strictEqual(f.json.summary.bundles, f.json.abdm.bundles.length); assert.strictEqual(f.json.summary.patients + f.json.summary.patientsWithoutDocuments, 4); assert.ok(f.json.abdm.bundles.every((x) => x.hiType === 'OPConsultation'), 'S34.16b: OPConsultation documents made from the generated patients');
+  assert.strictEqual(f.status, 200); assert.strictEqual(f.json.format, 'abdm'); assert.ok(!('bundle' in f.json), 'no default bundle'); assert.strictEqual(f.json.summary.bundles, f.json.abdm.bundles.length); assert.strictEqual(f.json.summary.patients + f.json.summary.patientsWithoutDocuments, 4); assert.ok(f.json.abdm.bundles.some((x) => x.hiType === 'OPConsultation') && f.json.abdm.bundles.every((x) => f.json.abdm.summary.hiTypes.includes(x.hiType)), 'S34.16b/c: documents of the four types made from the generated patients');
   const combined = synAbdmBundle(g.json.abdm);
   const r = await call('POST', '/api/import-fhir', { batchId: SUF + '_abdm', bundle: combined });
   assert.strictEqual(r.status, 200, JSON.stringify(r.json)); assert.deepStrictEqual(r.json.skippedSamples, []);
