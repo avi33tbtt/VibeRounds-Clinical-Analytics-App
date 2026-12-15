@@ -131,7 +131,23 @@ function diagnosticReportsFrom(bundle, opts = {}, actors = actorsFrom(bundle, op
   return { bundles, summary: { diagnosticReports: bundles.length, labs, unplacedLabs: unplaced } };
 }
 
-module.exports = { actorsFrom, opConsultationsFrom, prescriptionsFrom, diagnosticReportsFrom, parityProblems };
+// 0b.2c: one ImmunizationRecord document per patient per day from the generated Immunizations. Each Immunization keeps its id, status, vaccine code (CVX as generated), date and dose number;
+// nothing else is invented (no lot, site, route or recommendation: the generator has none).
+function immunizationRecordsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts)) {
+  const known = new Set(actors.patients.map(p => p.id)), byId = new Map(actors.patients.map(p => [p.id, p])), res = ((bundle && bundle.entry) || []).map(e => e.resource).filter(Boolean);
+  const { groups, unplaced } = byDay(res.filter(x => x.resourceType === 'Immunization'), x => x.occurrenceDateTime, known), bundles = []; let vaccines = 0;
+  for (const [key, list] of groups) {
+    const [pid, day] = key.split('|'), patient = byId.get(pid), a = actorSet(patient, actors, `im-${pid}-${day}`), first = list.reduce((m, x) => Math.min(m, Date.parse(x.occurrenceDateTime)), Infinity);
+    const shots = list.map(x => ({ resourceType: 'Immunization', id: x.id, meta: { profile: [NRCES + 'Immunization'] }, status: x.status || 'completed', vaccineCode: x.vaccineCode, patient: ref(patient.id), occurrenceDateTime: x.occurrenceDateTime,
+      ...(x.primarySource !== undefined ? { primarySource: x.primarySource } : {}), performer: [{ actor: ref(a.practitioner.id) }], ...(x.protocolApplied ? { protocolApplied: x.protocolApplied } : {}) }));
+    const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'ImmunizationRecord'] }, status: 'final', type: cc(SCT, '41000179103', 'Immunization record'), subject: ref(patient.id), date: IST(first),
+      author: [ref(a.practitioner.id)], title: 'Immunization Record', custodian: ref(a.organization.id), section: [sec('Immunization', cc(SCT, '41000179103', 'Immunization record'), shots.map(s => s.id))] };
+    bundles.push({ hiType: 'ImmunizationRecord', patient: pid, day, bundle: base(a, first, comp, shots) }); vaccines += shots.length;
+  }
+  return { bundles, summary: { immunizationRecords: bundles.length, vaccines, unplacedVaccines: unplaced } };
+}
+
+module.exports = { actorsFrom, opConsultationsFrom, prescriptionsFrom, diagnosticReportsFrom, immunizationRecordsFrom, parityProblems };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), { generateBundle } = require('./synthetic');
@@ -216,5 +232,20 @@ if (require.main === module && process.argv.includes('--selftest')) {
     const r = diagnosticReportsFrom(hb, { seed: 1 }); assert.strictEqual(r.bundles.length, 2); assert.deepStrictEqual(r.bundles.map(b => b.bundle.entry.filter(e => e.resource.resourceType === 'Observation').length), [2, 1], 'vitals are not labs'); assert.strictEqual(r.summary.unplacedLabs, 2);
     const en = generateBundle({ count: 60, seed: 7, endDate: '2026-06-01', enrich: true, inpatient: true }).bundle; assert.strictEqual(diagnosticReportsFrom(en, { seed: 7 }).summary.labs, en.entry.filter(e => isLab(e.resource)).length, 'enriched data too');
     assert.deepStrictEqual(diagnosticReportsFrom({}).bundles, [], 'empty input'); }
+  // 0b.2c
+  { const ir = immunizationRecordsFrom(gen, { seed: 7 }, got), vx = gen.entry.map(e => e.resource).filter(x => x.resourceType === 'Immunization'), gv = new Map(vx.map(x => [x.id, x]));
+    const out = ir.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'Immunization').map(e => ({ o: e.resource, b })));
+    assert.ok(vx.length > 20, 'test data has vaccines'); assert.strictEqual(out.length, vx.length, 'one Immunization per generated Immunization'); assert.strictEqual(ir.summary.vaccines, vx.length); assert.strictEqual(ir.summary.unplacedVaccines, 0);
+    assert.deepStrictEqual(out.map(x => x.o.id).sort(), vx.map(x => x.id).sort(), 'none lost, none doubled');
+    out.forEach(({ o, b }) => { const g = gv.get(o.id); assert.deepStrictEqual(o.vaccineCode, g.vaccineCode, 'CVX kept as generated'); assert.strictEqual(o.occurrenceDateTime, g.occurrenceDateTime); assert.strictEqual(o.occurrenceDateTime.slice(0, 10), b.day); assert.strictEqual(o.patient.reference, 'urn:uuid:' + b.patient);
+      assert.deepStrictEqual(o.protocolApplied, g.protocolApplied); assert.ok(!('lotNumber' in o) && !('site' in o) && !('route' in o), 'nothing invented'); });
+    ir.bundles.forEach(b => { assert.deepStrictEqual(check(b.bundle), [], b.day); assert.strictEqual(b.bundle.entry[0].resource.resourceType, 'Composition'); });
+    assert.strictEqual(new Set(ir.bundles.map(b => b.patient + '|' + b.day)).size, ir.bundles.length, 'one document per patient per day'); assert.strictEqual(new Set(ir.bundles.map(b => b.bundle.id)).size, ir.bundles.length, 'bundle ids unique');
+    assert.strictEqual(JSON.stringify(ir), JSON.stringify(immunizationRecordsFrom(gen, { seed: 7 })), 'same seed, same output');
+    const I = (id, pat, at) => ({ resourceType: 'Immunization', id, status: 'completed', vaccineCode: { coding: [{ system: 'cvx', code: id }] }, patient: { reference: 'Patient/' + pat }, ...(at ? { occurrenceDateTime: at } : {}) });
+    const hb = { entry: [{ resourceType: 'Patient', id: 'a', gender: 'male', birthDate: '1980-01-01' }, I('i1', 'a', '2020-01-01T08:00:00Z'), I('i2', 'a', '2020-01-01T20:00:00Z'), I('i3', 'a', '2020-01-02T01:00:00Z'), I('i4', 'a'), I('i5', 'zz', '2020-01-01T08:00:00Z')].map(resource => ({ resource })) };
+    const r = immunizationRecordsFrom(hb, { seed: 1 }); assert.strictEqual(r.bundles.length, 2); assert.deepStrictEqual(r.bundles.map(b => b.bundle.entry.filter(e => e.resource.resourceType === 'Immunization').length), [2, 1]); assert.strictEqual(r.summary.unplacedVaccines, 2, 'no date or unknown patient is counted, not hidden');
+    const en = generateBundle({ count: 60, seed: 7, endDate: '2026-06-01', enrich: true, inpatient: true }).bundle; assert.strictEqual(immunizationRecordsFrom(en, { seed: 7 }).summary.vaccines, en.entry.filter(e => e.resource.resourceType === 'Immunization').length, 'enriched data too');
+    assert.deepStrictEqual(immunizationRecordsFrom({}).bundles, [], 'empty input'); }
   console.log('synthetic-abdm-from selftest ok');
 }
