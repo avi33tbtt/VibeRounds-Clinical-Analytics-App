@@ -5,7 +5,7 @@
 // Conditions and wiring come in rows 0b.1c and d.
 // Names and fake identifiers come from their own seeded stream, so the generator's main random stream is never touched.
 // PROTOTYPE. Synthetic data only. Not for clinical use. Fake ABHA numbers (prefix 00-). Not NRCES-validated, not ABDM-certified.
-const { NRCES, SCT, cc, coding, ref, sec, base, IST, check, hashSeed, mulberry32 } = require('./synthetic-abdm');
+const { NRCES, SCT, LOINC, cc, coding, ref, sec, base, IST, check, hashSeed, mulberry32 } = require('./synthetic-abdm');
 const actorSet = (patient, actors, tag) => ({ id: p => (['patient', 'practitioner', 'organization'].includes(p) ? { patient: patient.id, practitioner: actors.practitioner.id, organization: actors.organization.id }[p] : `${p}-${tag}`), patient, practitioner: actors.practitioner, organization: actors.organization });
 const whoIs = x => String(x.subject && x.subject.reference || x.patient && x.patient.reference).split(/[\/:]/).pop();
 // one group per patient per UTC day: Map key `${patient}|${day}` -> resources (those without a usable date are counted, not placed)
@@ -113,7 +113,25 @@ function prescriptionsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts))
   return { bundles, summary: { prescriptions: bundles.length, medications, unplacedMedications: unplaced } };
 }
 
-module.exports = { actorsFrom, opConsultationsFrom, prescriptionsFrom, parityProblems };
+// 0b.2b: one DiagnosticReport document per patient per day from the generated laboratory Observations. Each Observation keeps its id, status, code, value, unit and date; nothing is added
+// (the generator makes no reference ranges or interpretations, so none are invented). The report lists them in `result`.
+const isLab = x => x.resourceType === 'Observation' && (x.category || []).some(c => (c.coding || []).some(k => k.code === 'laboratory'));
+function diagnosticReportsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts)) {
+  const known = new Set(actors.patients.map(p => p.id)), byId = new Map(actors.patients.map(p => [p.id, p])), res = ((bundle && bundle.entry) || []).map(e => e.resource).filter(Boolean);
+  const { groups, unplaced } = byDay(res.filter(isLab), x => x.effectiveDateTime, known), bundles = []; let labs = 0;
+  for (const [key, list] of groups) {
+    const [pid, day] = key.split('|'), patient = byId.get(pid), a = actorSet(patient, actors, `dr-${pid}-${day}`), first = list.reduce((m, x) => Math.min(m, Date.parse(x.effectiveDateTime)), Infinity);
+    const obs = list.map(x => ({ resourceType: 'Observation', id: x.id, meta: { profile: [NRCES + 'ObservationGeneralAssessment'] }, status: x.status, category: x.category, code: x.code, subject: ref(patient.id), effectiveDateTime: x.effectiveDateTime, ...(x.valueQuantity ? { valueQuantity: x.valueQuantity } : {}) }));
+    const dr = { resourceType: 'DiagnosticReport', id: a.id('diagnostic-report'), meta: { profile: [NRCES + 'DiagnosticReportLab'] }, status: 'final', category: [cc('http://terminology.hl7.org/CodeSystem/v2-0074', 'LAB', 'Laboratory')],
+      code: cc(LOINC, '11502-2', 'Laboratory report'), subject: ref(patient.id), effectiveDateTime: IST(first), issued: IST(first), performer: [ref(a.organization.id)], resultsInterpreter: [ref(a.practitioner.id)], result: obs.map(o => ref(o.id)) };
+    const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'DiagnosticReportRecord'] }, status: 'final', type: cc(SCT, '721981007', 'Diagnostic studies report'), subject: ref(patient.id), date: IST(first),
+      author: [ref(a.practitioner.id)], title: 'Diagnostic Report', custodian: ref(a.organization.id), section: [sec('Diagnostic Report', cc(SCT, '721981007', 'Diagnostic studies report'), [dr.id])] };
+    bundles.push({ hiType: 'DiagnosticReport', patient: pid, day, bundle: base(a, first, comp, [dr, ...obs]) }); labs += obs.length;
+  }
+  return { bundles, summary: { diagnosticReports: bundles.length, labs, unplacedLabs: unplaced } };
+}
+
+module.exports = { actorsFrom, opConsultationsFrom, prescriptionsFrom, diagnosticReportsFrom, parityProblems };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), { generateBundle } = require('./synthetic');
@@ -183,5 +201,20 @@ if (require.main === module && process.argv.includes('--selftest')) {
     const r = prescriptionsFrom(hb, { seed: 1 }); assert.strictEqual(r.bundles.length, 2, 'two days, two documents'); assert.deepStrictEqual(r.bundles.map(b => b.bundle.entry.filter(e => e.resource.resourceType === 'MedicationRequest').length), [2, 1]); assert.strictEqual(r.summary.unplacedMedications, 2, 'no date or unknown patient is counted, not hidden');
     const en = generateBundle({ count: 60, seed: 7, endDate: '2026-06-01', enrich: true, inpatient: true }).bundle; assert.strictEqual(prescriptionsFrom(en, { seed: 7 }).summary.medications, en.entry.filter(e => e.resource.resourceType === 'MedicationStatement').length, 'enriched data too');
     assert.deepStrictEqual(prescriptionsFrom({}).bundles, [], 'empty input'); }
+  // 0b.2b
+  { const dr = diagnosticReportsFrom(gen, { seed: 7 }, got), labs = gen.entry.map(e => e.resource).filter(isLab), gl = new Map(labs.map(x => [x.id, x]));
+    const out = dr.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'Observation').map(e => ({ o: e.resource, b })));
+    assert.ok(labs.length > 20, 'test data has labs'); assert.strictEqual(out.length, labs.length, 'one Observation per lab'); assert.strictEqual(dr.summary.labs, labs.length); assert.strictEqual(dr.summary.unplacedLabs, 0);
+    assert.deepStrictEqual(out.map(x => x.o.id).sort(), labs.map(x => x.id).sort(), 'none lost, none doubled');
+    out.forEach(({ o, b }) => { const g = gl.get(o.id); assert.deepStrictEqual(o.code, g.code); assert.deepStrictEqual(o.valueQuantity, g.valueQuantity); assert.strictEqual(o.effectiveDateTime, g.effectiveDateTime); assert.strictEqual(o.effectiveDateTime.slice(0, 10), b.day); assert.strictEqual(o.subject.reference, 'urn:uuid:' + b.patient); assert.ok(!('interpretation' in o) && !('referenceRange' in o), 'nothing invented'); });
+    dr.bundles.forEach(b => { assert.deepStrictEqual(check(b.bundle), [], b.day); const rep = b.bundle.entry.find(e => e.resource.resourceType === 'DiagnosticReport').resource, obsIds = b.bundle.entry.filter(e => e.resource.resourceType === 'Observation').map(e => 'urn:uuid:' + e.resource.id);
+      assert.deepStrictEqual(rep.result.map(r => r.reference), obsIds, 'the report lists exactly its Observations'); assert.strictEqual(b.bundle.entry[0].resource.resourceType, 'Composition'); });
+    assert.strictEqual(new Set(dr.bundles.map(b => b.patient + '|' + b.day)).size, dr.bundles.length, 'one document per patient per day'); assert.strictEqual(new Set(dr.bundles.map(b => b.bundle.id)).size, dr.bundles.length, 'bundle ids unique');
+    assert.strictEqual(JSON.stringify(dr), JSON.stringify(diagnosticReportsFrom(gen, { seed: 7 })), 'same seed, same output');
+    const L = (id, pat, at, cat = 'laboratory') => ({ resourceType: 'Observation', id, status: 'final', category: [{ coding: [{ code: cat }] }], code: { coding: [{ system: 'http://loinc.org', code: id }] }, subject: { reference: 'Patient/' + pat }, valueQuantity: { value: 1, unit: 'u' }, ...(at ? { effectiveDateTime: at } : {}) });
+    const hb = { entry: [{ resourceType: 'Patient', id: 'a', gender: 'male', birthDate: '1980-01-01' }, L('l1', 'a', '2020-01-01T08:00:00Z'), L('l2', 'a', '2020-01-01T20:00:00Z'), L('l3', 'a', '2020-01-02T01:00:00Z'), L('l4', 'a'), L('l5', 'zz', '2020-01-01T08:00:00Z'), L('v1', 'a', '2020-01-01T08:00:00Z', 'vital-signs')].map(resource => ({ resource })) };
+    const r = diagnosticReportsFrom(hb, { seed: 1 }); assert.strictEqual(r.bundles.length, 2); assert.deepStrictEqual(r.bundles.map(b => b.bundle.entry.filter(e => e.resource.resourceType === 'Observation').length), [2, 1], 'vitals are not labs'); assert.strictEqual(r.summary.unplacedLabs, 2);
+    const en = generateBundle({ count: 60, seed: 7, endDate: '2026-06-01', enrich: true, inpatient: true }).bundle; assert.strictEqual(diagnosticReportsFrom(en, { seed: 7 }).summary.labs, en.entry.filter(e => isLab(e.resource)).length, 'enriched data too');
+    assert.deepStrictEqual(diagnosticReportsFrom({}).bundles, [], 'empty input'); }
   console.log('synthetic-abdm-from selftest ok');
 }
