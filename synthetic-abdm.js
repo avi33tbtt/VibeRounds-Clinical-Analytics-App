@@ -223,7 +223,7 @@ function check(bundle) {
   return bad;
 }
 
-module.exports = { opConsultation, prescription, diagnosticReport, dischargeSummary, immunizationRecord, wellnessRecord, generateSet, HI_TYPES, MAX_PATIENTS, check, actors, sec, base, entry, ref, cc, coding, IST, NRCES, SCT, LOINC, UCUM };
+module.exports = { hashSeed, mulberry32, opConsultation, prescription, diagnosticReport, dischargeSummary, immunizationRecord, wellnessRecord, generateSet, HI_TYPES, MAX_PATIENTS, check, actors, sec, base, entry, ref, cc, coding, IST, NRCES, SCT, LOINC, UCUM };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), b = opConsultation({ seed: 7, n: 1 });
