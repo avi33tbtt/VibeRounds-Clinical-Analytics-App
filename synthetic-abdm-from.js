@@ -73,7 +73,26 @@ function opConsultationsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts
   return { bundles, summary: { opConsultations: bundles.length, amb: n.AMB, emer: n.EMER, addedEncounters: added.length, conditions: [...placed.values()].reduce((k, v) => k + v.length, 0), unplacedConditions: unplaced } };
 }
 
-module.exports = { actorsFrom, opConsultationsFrom };
+// 0b.1e: parity between the formats. `defBundle` = the default generator's Bundle, `abdmBundles` = `abdm.bundles` of the same seed and count.
+// Returns a list of problems ([] = the same patients, visits (AMB and EMER), conditions and diagnoses per patient). Admissions (IMP) are not compared: they wait for S34.16d.
+// A default patient with no visit and no condition (for example a newborn near the end date) has no document to sit in, so it is not expected in ABDM (summary.patientsWithoutDocuments).
+// Visits added by the converter (id ending `-opc-added`) have no default twin and are left out of the visit comparison.
+function parityProblems(defBundle, abdmBundles) {
+  const bad = [], res = ((defBundle && defBundle.entry) || []).map(e => e.resource), abdm = (abdmBundles || []).flatMap(b => b.bundle.entry.map(e => e.resource));
+  const of = (list, t, keep = () => true) => new Map(list.filter(x => x.resourceType === t && keep(x)).map(x => [x.id, x])), who = x => String(x.subject && x.subject.reference).split(/[\/:]/).pop();
+  const dx = c => (c.code && c.code.coding && c.code.coding[0]) ? `${c.code.coding[0].system}|${c.code.coding[0].code}` : 'none';
+  const same = (name, a, b, eq) => { for (const [id, x] of a) { const y = b.get(id); if (!y) bad.push(`${name} ${id} missing in ABDM`); else if (!eq(x, y)) bad.push(`${name} ${id} differs`); } for (const id of b.keys()) if (!a.has(id)) bad.push(`${name} ${id} only in ABDM`); };
+  const seen = new Set(res.filter(x => (x.resourceType === 'Encounter' && ['AMB', 'EMER'].includes(x.class.code)) || x.resourceType === 'Condition').map(who));
+  same('Patient', of(res, 'Patient', x => seen.has(x.id)), of(abdm, 'Patient'), (x, y) => x.gender === y.gender && x.birthDate === y.birthDate && x.deceasedDateTime === y.deceasedDateTime);
+  same('Encounter', of(res, 'Encounter', x => ['AMB', 'EMER'].includes(x.class.code)), of(abdm, 'Encounter', x => !/-opc-added$/.test(x.id)), (x, y) => x.class.code === y.class.code && x.period.start === y.period.start && x.period.end === y.period.end);
+  const dc = of(res, 'Condition'), ac = of(abdm, 'Condition');
+  same('Condition', dc, ac, (x, y) => dx(x) === dx(y) && x.onsetDateTime === y.onsetDateTime && who(x) === who(y));
+  const per = m => { const o = {}; for (const c of m.values()) (o[who(c)] = o[who(c)] || []).push(dx(c)); for (const k in o) o[k] = [...new Set(o[k])].sort().join(','); return o; };
+  const pd = per(dc), pa = per(ac); for (const k of new Set([...Object.keys(pd), ...Object.keys(pa)])) if (pd[k] !== pa[k]) bad.push(`diagnoses of patient ${k} differ`);
+  return bad;
+}
+
+module.exports = { actorsFrom, opConsultationsFrom, parityProblems };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), { generateBundle } = require('./synthetic');
@@ -113,5 +132,20 @@ if (require.main === module && process.argv.includes('--selftest')) {
     assert.strictEqual(r.summary.addedEncounters, 1); assert.strictEqual(where('c4'), 'b-opc-added'); assert.strictEqual(where('c5'), 'b-opc-added');
     const ad = r.bundles.find(b => b.added).bundle.entry.find(x => x.resource.resourceType === 'Encounter').resource; assert.strictEqual(Date.parse(ad.period.start), Date.parse('2020-03-01T00:00:00Z'), 'added visit dated at the first onset');
     assert.strictEqual(r.summary.conditions, 5); r.bundles.forEach(b => assert.deepStrictEqual(check(b.bundle), [])); }
+  // 0b.1e: the two formats of one seed agree (run at the 0b.T test stop)
+  for (const seed of [7, 42]) {
+    const o = { count: 200, seed, endDate: '2026-06-01' }, d = generateBundle(o), f = generateBundle({ ...o, format: 'abdm' });
+    assert.deepStrictEqual(parityProblems(d.bundle, f.abdm.bundles), [], `seed ${seed}: patients, visits, conditions and diagnoses per patient agree`);
+    assert.strictEqual(f.summary.patients + f.summary.patientsWithoutDocuments, d.summary.patients); assert.ok(f.summary.patientsWithoutDocuments >= 0); assert.strictEqual(f.summary.conditions, d.summary.conditions); assert.strictEqual(f.summary.encounters + f.summary.encountersNotConverted, d.summary.encounters, 'visits plus not-yet-converted admissions');
+    if (seed === 42) {   // the check can fail: each planted difference is caught
+      const copy = () => JSON.parse(JSON.stringify(f.abdm.bundles)), has = (bs, re) => parityProblems(d.bundle, bs).some(x => re.test(x));
+      let bs = copy(); const b0 = bs.find(b => b.bundle.entry.some(e => e.resource.resourceType === 'Condition')); b0.bundle.entry = b0.bundle.entry.filter(e => e.resource.resourceType !== 'Condition' || e !== b0.bundle.entry.find(x => x.resource.resourceType === 'Condition'));
+      assert.ok(has(bs, /^Condition .* missing/), 'a lost condition is caught');
+      bs = copy(); { const pid = bs[0].patient; bs.forEach(b => b.bundle.entry.forEach(e => { if (e.resource.resourceType === 'Patient' && e.resource.id === pid) e.resource.gender = e.resource.gender === 'male' ? 'female' : 'male'; })); } assert.ok(has(bs, /^Patient .* differs/), 'a changed patient is caught');
+      bs = copy().slice(1); assert.ok(has(bs, /^Encounter .* missing/), 'a lost visit is caught');
+      { const first = f.abdm.bundles[0].patient; bs = copy().filter(b => b.patient !== first); } assert.ok(has(bs, /^Patient .* missing/), 'a lost patient is caught');
+      bs = copy(); const c1 = bs.flatMap(b => b.bundle.entry).find(e => e.resource.resourceType === 'Condition').resource; c1.code = { coding: [{ system: 'x', code: 'y' }] }; assert.ok(has(bs, /^Condition .* differs/) && has(bs, /^diagnoses of patient/), 'a changed diagnosis is caught');
+    }
+  }
   console.log('synthetic-abdm-from selftest ok');
 }
