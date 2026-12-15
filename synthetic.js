@@ -352,12 +352,15 @@ function applyUncoded(entries, rng2, mode) {
 const MED_TERMS = Object.fromEntries(Object.values(T.MEDICATIONS).map(d => [d.code, d.terms || []]));
 
 function generateBundle(opts = {}) {
-  // S34.16a: `format` = the shape of the output. 'default' (or nothing) is everything below, untouched. 'abdm' gives ABDM document bundles only, six per patient, for the Patients count
-  // (at most 200 for now); the default-only options (messy, inpatient, enrich, uncoded, disease, insurance) do not apply to it until S34.16b to d make the ABDM documents from the generated patients.
+  // S34.16a/b: `format` = the shape of the output. 'default' (or nothing) is everything below, untouched. 'abdm' (at most 200 patients for now) first makes the clean default patients for the same seed,
+  // count, years and end date, then turns them into ABDM OPConsultation documents (synthetic-abdm-from.js): the same patients, visits and diagnoses as the Default format.
+  // The default-only options (messy, inpatient, enrich, uncoded, disease, insurance) do not apply to it until S34.16c and d. The old invented set stays behind the `abdm` option below.
   if (/^abdm$/i.test(String(opts.format))) {
     const count = clamp(parseInt(opts.count, 10) || 100, 1, 5000), years = clamp(parseInt(opts.years, 10) || 8, 1, 20), seed = opts.seed ?? 42, end = +new Date(opts.endDate || new Date());
-    const abdm = require('./synthetic-abdm').generateSet({ seed, patients: count, end });
-    return { format: 'abdm', abdm, summary: { format: 'abdm', patients: abdm.summary.patients, requestedPatients: count, bundles: abdm.summary.bundles, resources: abdm.bundles.reduce((n, b) => n + b.bundle.entry.length, 0), seed, years, endDate: new Date(end).toISOString().slice(0, 10), note: abdm.summary.note } };
+    const made = generateBundle({ count: Math.min(count, require('./synthetic-abdm').MAX_PATIENTS), years, seed, endDate: new Date(end) });
+    const ops = require('./synthetic-abdm-from').opConsultationsFrom(made.bundle, { seed }), note = 'Synthetic. Made from the same generated patients as the Default format. Not NRCES-validated, not ABDM-certified.';
+    const abdm = { bundles: ops.bundles, summary: { patients: made.summary.patients, hiTypes: ['OPConsultation'], bundles: ops.bundles.length, note } };
+    return { format: 'abdm', abdm, summary: { format: 'abdm', patients: made.summary.patients, requestedPatients: count, encounters: ops.summary.amb + ops.summary.emer, encountersNotConverted: made.bundle.entry.filter(e => e.resource.resourceType === 'Encounter').length - (ops.summary.amb + ops.summary.emer), conditions: ops.summary.conditions, addedEncounters: ops.summary.addedEncounters, bundles: ops.bundles.length, resources: ops.bundles.reduce((k, x) => k + x.bundle.entry.length, 0), seed, years, endDate: new Date(end).toISOString().slice(0, 10), note } };
   }
   const o = { count: 100, seed: 42, years: 8, endDate: new Date(), ...opts };
   o.count = clamp(parseInt(o.count, 10) || 100, 1, 5000);
@@ -797,11 +800,16 @@ if (require.main === module && process.argv.includes('--selftest')) {
     assert.strictEqual(abdmCount(generateBundle({ ...base, count: 5, abdm: true })), 30, 'fewer patients than 20: one set per patient');
     assert.strictEqual(JSON.stringify(on.abdm), JSON.stringify(generateBundle({ ...base, abdm: true }).abdm), 'same seed, same ABDM set');
     const chk = require('./synthetic-abdm').check; on.abdm.bundles.forEach(b => assert.deepStrictEqual(chk(b.bundle), [], b.hiType)); }
-  // S34.16a: format abdm = ABDM documents only, one per hiType per patient, no default bundle; format default or absent = unchanged
-  { const f = generateBundle({ ...base, count: 5, format: 'abdm' }), set = require('./synthetic-abdm').generateSet({ seed: base.seed, patients: 5, end: +new Date(base.endDate) });
-    assert.strictEqual(f.format, 'abdm'); assert.ok(!('bundle' in f), 'no default bundle'); assert.strictEqual(f.summary.patients, 5); assert.strictEqual(f.summary.bundles, 30);
-    assert.strictEqual(JSON.stringify(f.abdm), JSON.stringify(set), 'the same documents as the ABDM generator'); assert.strictEqual(generateBundle({ ...base, count: 400, format: 'ABDM' }).summary.patients, 200, 'capped at 200');
-    assert.strictEqual(generateBundle({ ...base, count: 400, format: 'ABDM' }).summary.requestedPatients, 400);
+  // S34.16a/b: format abdm = ABDM documents only, made from the same patients as the default run; format default or absent = unchanged
+  { const f = generateBundle({ ...base, count: 5, format: 'abdm' }), d = generateBundle({ ...base, count: 5 }), s = f.summary;
+    assert.strictEqual(f.format, 'abdm'); assert.ok(!('bundle' in f), 'no default bundle'); assert.strictEqual(s.patients, d.summary.patients); assert.strictEqual(s.encounters + s.encountersNotConverted, d.summary.encounters, 'visits plus not-yet-converted admissions equal the default encounters'); assert.strictEqual(s.conditions, d.summary.conditions, 'same conditions');
+    assert.strictEqual(s.addedEncounters, 0); assert.strictEqual(s.bundles, f.abdm.bundles.length); assert.ok(f.abdm.bundles.every(x => x.hiType === 'OPConsultation')); assert.deepStrictEqual(f.abdm.summary.hiTypes, ['OPConsultation']);
+    const ids = t => new Set(f.abdm.bundles.flatMap(x => x.bundle.entry.filter(e => e.resource.resourceType === t).map(e => e.resource.id))), dids = t => new Set(d.bundle.entry.filter(e => e.resource.resourceType === t).map(e => e.resource.id));
+    for (const t of ['Patient', 'Encounter', 'Condition']) assert.deepStrictEqual([...ids(t)].sort(), [...dids(t)].sort(), t + ' ids the same in both formats');
+    assert.strictEqual(JSON.stringify(f), JSON.stringify(generateBundle({ ...base, count: 5, format: 'abdm' })), 'same seed, same result');
+    assert.strictEqual(JSON.stringify(f.abdm.bundles.length ? generateBundle({ ...base, count: 5, format: 'abdm', messy: true }).summary : 0), JSON.stringify(s), 'default-only options do not change the ABDM format yet');
+    assert.strictEqual(generateBundle({ ...base, count: 400, format: 'ABDM' }).summary.patients, 200, 'capped at 200'); assert.strictEqual(generateBundle({ ...base, count: 400, format: 'ABDM' }).summary.requestedPatients, 400);
+    { const c4 = generateBundle({ ...base, count: 400, format: 'ABDM' }).summary, c2 = generateBundle({ seed: base.seed, years: base.years, endDate: base.endDate, count: 200 }).summary; assert.strictEqual(c4.encounters + c4.encountersNotConverted, c2.encounters, 'the capped run matches the clean default run of 200'); assert.strictEqual(c4.conditions, c2.conditions); assert.ok(c4.encountersNotConverted > 0, 'admissions are reported, not hidden'); }
     assert.strictEqual(JSON.stringify(generateBundle({ ...base, format: 'default' })), JSON.stringify(r), 'format default: whole result unchanged'); }
   console.log('synthetic.js self-test: all checks passed');
 }
