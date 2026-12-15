@@ -205,7 +205,7 @@ function wellnessRecord({ seed = 42, n = 1, when = Date.UTC(2026, 0, 30, 4, 0) }
 
 // S34.15d: one bundle per hiType per patient. Uses its own seeds (never the generator's random stream), so it cannot change anything else.
 const HI_TYPES = [['OPConsultation', opConsultation], ['Prescription', prescription], ['DiagnosticReport', diagnosticReport], ['DischargeSummary', dischargeSummary], ['ImmunizationRecord', immunizationRecord], ['WellnessRecord', wellnessRecord]];
-const MAX_PATIENTS = 200;
+const MAX_PATIENTS = 1000;   // 0b.3g: most patients whose documents are returned (format abdm); above it the run still counts everything but returns the summary only
 function generateSet({ seed = 42, patients = 20, end = Date.now() } = {}) {
   const count = Math.min(MAX_PATIENTS, Math.max(1, parseInt(patients, 10) || 1)), day = 86400000, bundles = [];
   const stamp = (n, k) => Math.floor((end - (1 + ((n * 7 + k * 3) % 300)) * day) / day) * day + 5 * 3600000;   // a day in the last 300 days, 05:00 UTC

@@ -380,6 +380,13 @@ if (require.main === module && process.argv.includes('--selftest')) {
     for (const k of ['patients', 'opConsultations', 'prescriptions', 'diagnosticReports', 'immunizationRecords', 'dischargeSummaries', 'medications', 'labs', 'vaccines', 'vitals', 'procedures', 'admissions', 'conditions']) assert.strictEqual(f.summary[k], n.summary[k], k + ' unchanged by insurance');
     assert.strictEqual(f.abdm.bundles.length, n.abdm.bundles.length, 'no document made from insurance'); f.abdm.bundles.forEach(b => assert.deepStrictEqual(check(b.bundle), [])); assert.ok(f.abdm.bundles.every(b => !b.bundle.entry.some(e => ['Coverage', 'ExplanationOfBenefit', 'Claim', 'Invoice'].includes(e.resource.resourceType))), 'no insurance resource inside a document');
     for (const v of [false, 'false', 'no', '0', undefined]) assert.ok(!('Coverage' in generateBundle({ count: 30, seed: 7, endDate: '2026-06-01', format: 'abdm', insurance: v }).summary.notConverted), 'off values are not passed'); }
+  // 0b.3g: the cap is 1000 patients; above it the run converts and counts everything but returns no documents
+  { const { MAX_PATIENTS } = require('./synthetic-abdm'); assert.strictEqual(MAX_PATIENTS, 1000, 'the cap is 1000'); const o = { seed: 7, endDate: '2026-06-01', format: 'abdm' };
+    const at = generateBundle({ ...o, count: MAX_PATIENTS }), over = generateBundle({ ...o, count: MAX_PATIENTS + 1 });
+    assert.strictEqual(at.summary.requestedPatients, 1000); assert.ok(at.summary.patients > 900, 'a run at the cap is not cut to 200'); assert.strictEqual(at.summary.documentsReturned, true); assert.strictEqual(at.abdm.bundles.length, at.summary.bundles, 'at the cap the documents are returned');
+    assert.strictEqual(over.summary.documentsReturned, false); assert.deepStrictEqual(over.abdm.bundles, [], 'above the cap no documents are returned'); assert.strictEqual(over.abdm.summary.bundlesOmitted, over.summary.bundles, 'the omitted documents are counted, not hidden');
+    assert.ok(over.summary.patients > at.summary.patients - 5 && over.summary.bundles > 0 && over.summary.medications > 0, 'above the cap the counts are still full'); assert.strictEqual(over.summary.documentCap, 1000); assert.ok(JSON.stringify(over).length < 100000, 'the response is the summary only');
+    const small = generateBundle({ ...o, count: 50 }); assert.strictEqual(small.summary.documentsReturned, true); assert.strictEqual(small.abdm.bundles.length, small.summary.bundles); }
   // 0b.2a
   { const rx = prescriptionsFrom(gen, { seed: 7 }, got), ms = gen.entry.map(e => e.resource).filter(x => x.resourceType === 'MedicationStatement');
     const reqs = rx.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'MedicationRequest').map(e => e.resource));
