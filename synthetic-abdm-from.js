@@ -39,10 +39,23 @@ function actorsFrom(bundle, { seed = 42 } = {}) {
   return { patients, practitioner, organization, summary: { patients: patients.length } };
 }
 
-// 0b.2d and 0b.2g: vital-signs Observations and Procedures also go into the OPConsultation (see below). 0b.1b and 0b.1c: one OPConsultation document per generated outpatient (AMB) or emergency (EMER) encounter. The Encounter keeps the generated id, class, period and reason.
+// 0b.2d and 0b.2g: vital-signs Observations and Procedures also go into the OPConsultation (see below); 0b.3a: a Procedure inside an admission goes to its DischargeSummary instead (summary.proceduresInStays). 0b.1b and 0b.1c: one OPConsultation document per generated outpatient (AMB) or emergency (EMER) encounter. The Encounter keeps the generated id, class, period and reason.
 // Each generated Condition goes once into the first visit on or after its onset (else the patient's last visit). A patient with conditions but no AMB or EMER visit gets one added
 // visit (id `<patient>-opc-added`, dated at the first onset), counted in summary.addedEncounters, so no diagnosis is lost. `actors` can be passed in when already made.
 const isVital = x => x.resourceType === 'Observation' && (x.category || []).some(c => (c.coding || []).some(k => k.code === 'vital-signs'));
+// 0b.3a: a Procedure performed inside an admission (class IMP) of the same patient, from its start to its end, belongs to that admission's DischargeSummary (the earliest admission if stays overlap).
+// Returns Map procedure id -> admission id. Procedures outside every stay stay with the OPConsultation rule.
+const procDate = o => o.performedDateTime || (o.performedPeriod && o.performedPeriod.start);
+const whoOf = x => String((x.subject && x.subject.reference) || (x.patient && x.patient.reference)).split(/[\/:]/).pop();
+function stayProcedures(res, known) {
+  const stays = new Map(); res.filter(g => g.resourceType === 'Encounter' && g.class && g.class.code === 'IMP' && g.period && Number.isFinite(Date.parse(g.period.start)) && known.has(whoOf(g))).forEach(g => { const p = whoOf(g); if (!stays.has(p)) stays.set(p, []); stays.get(p).push(g); });
+  for (const v of stays.values()) v.sort((x, y) => Date.parse(x.period.start) - Date.parse(y.period.start));
+  const out = new Map();
+  res.filter(x => x.resourceType === 'Procedure').forEach(o => { const vs = stays.get(whoOf(o)), at = Date.parse(procDate(o)); if (!vs || !Number.isFinite(at)) return;
+    const g = vs.find(x => Date.parse(x.period.start) <= at && at <= Date.parse((x.period.end || x.period.start))); if (g) out.set(o.id, g.id); });
+  return out;
+}
+const procedureOf = (o, patientId, encId) => ({ resourceType: 'Procedure', id: o.id, meta: { profile: [NRCES + 'Procedure'] }, status: o.status || 'completed', code: o.code, subject: ref(patientId), encounter: ref(encId), ...(o.performedDateTime ? { performedDateTime: o.performedDateTime } : {}), ...(o.performedPeriod ? { performedPeriod: o.performedPeriod } : {}) });
 const CAT = 'http://terminology.hl7.org/CodeSystem/condition-category', VER = 'http://terminology.hl7.org/CodeSystem/condition-ver-status';
 function opConsultationsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts)) {
   const byId = new Map(actors.patients.map(p => [p.id, p])), res = ((bundle && bundle.entry) || []).map(e => e.resource).filter(Boolean);
@@ -77,7 +90,7 @@ function opConsultationsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts
     }
     return { placed: out, lost };
   };
-  const pv = placeByDay(res.filter(isVital), o => o.effectiveDateTime), pp = placeByDay(res.filter(x => x.resourceType === 'Procedure'), o => o.performedDateTime || (o.performedPeriod && o.performedPeriod.start));
+  const pv = placeByDay(res.filter(isVital), o => o.effectiveDateTime), inStay = stayProcedures(res, new Set(byId.keys())), pp = placeByDay(res.filter(x => x.resourceType === 'Procedure' && !inStay.has(x.id)), procDate);
   const vplaced = pv.placed, unplacedVitals = pv.lost, pplaced = pp.placed, unplacedProcedures = pp.lost;
   const bundles = [];
   for (const g of [...visits, ...added]) {
@@ -89,19 +102,19 @@ function opConsultationsFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts
     const dx = mineC.map(c => ({ resourceType: 'Condition', id: c.id, meta: { profile: [NRCES + 'Condition'] }, ...(c.clinicalStatus ? { clinicalStatus: c.clinicalStatus } : {}), verificationStatus: cc(VER, 'confirmed', 'Confirmed'),
       category: [cc(CAT, 'encounter-diagnosis', 'Encounter Diagnosis')], code: c.code, subject: ref(patient.id), encounter: ref(g.id), ...(c.onsetDateTime ? { onsetDateTime: c.onsetDateTime } : {}), ...(c.recordedDate ? { recordedDate: c.recordedDate } : {}) }));
     const vs = mineV.map(o => ({ resourceType: 'Observation', id: o.id, meta: { profile: [NRCES + 'ObservationVitalSigns'] }, status: o.status, category: o.category, code: o.code, subject: ref(patient.id), encounter: ref(g.id), effectiveDateTime: o.effectiveDateTime, ...(o.valueQuantity ? { valueQuantity: o.valueQuantity } : {}) }));
-    const pr = mineP.map(o => ({ resourceType: 'Procedure', id: o.id, meta: { profile: [NRCES + 'Procedure'] }, status: o.status || 'completed', code: o.code, subject: ref(patient.id), encounter: ref(g.id), ...(o.performedDateTime ? { performedDateTime: o.performedDateTime } : {}), ...(o.performedPeriod ? { performedPeriod: o.performedPeriod } : {}) }));
+    const pr = mineP.map(o => procedureOf(o, patient.id, g.id));
     const sections = [...(dx.length ? [sec('Diagnosis', cc(SCT, '148006', 'Preliminary diagnosis'), dx.map(d => d.id))] : []), ...(vs.length ? [sec('Vital Signs', cc(SCT, '46680005', 'Vital signs'), vs.map(o => o.id))] : []), ...(pr.length ? [sec('Procedures', cc(SCT, '371525003', 'Clinical procedure report'), pr.map(o => o.id))] : [])];
     const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'OPConsultRecord'] }, status: 'final', type: cc(SCT, '371530004', 'Clinical consultation report'),
       subject: ref(patient.id), date: IST(Date.parse(g.period.start)), author: [ref(a.practitioner.id)], title: 'OP Consultation Record', custodian: ref(a.organization.id), encounter: ref(g.id),
       ...(sections.length ? { section: sections } : {}) };
     bundles.push({ hiType: 'OPConsultation', patient: patient.id, encounter: g.id, ...(isAdded ? { added: true } : {}), bundle: base(a, Date.parse(g.period.start), comp, [enc, ...dx, ...vs, ...pr]) }); if (!isAdded) n[g.class.code]++;
   }
-  return { bundles, summary: { opConsultations: bundles.length, amb: n.AMB, emer: n.EMER, addedEncounters: added.length, conditions: [...placed.values()].reduce((k, v) => k + v.length, 0), unplacedConditions: unplaced, vitals: [...vplaced.values()].reduce((k, v) => k + v.length, 0), unplacedVitals, procedures: [...pplaced.values()].reduce((k, v) => k + v.length, 0), unplacedProcedures } };
+  return { bundles, summary: { opConsultations: bundles.length, amb: n.AMB, emer: n.EMER, addedEncounters: added.length, conditions: [...placed.values()].reduce((k, v) => k + v.length, 0), unplacedConditions: unplaced, vitals: [...vplaced.values()].reduce((k, v) => k + v.length, 0), unplacedVitals, procedures: [...pplaced.values()].reduce((k, v) => k + v.length, 0), unplacedProcedures, proceduresInStays: inStay.size } };
 }
 
 // 0b.1e: parity between the formats. `defBundle` = the default generator's Bundle, `abdmBundles` = `abdm.bundles` of the same seed and count.
-// Returns a list of problems ([] = the same patients, visits (AMB and EMER), conditions and diagnoses per patient, and (0b.2f) the same medications, labs, vaccines and vitals: same id, patient, code, value and date).
-// Procedures are compared too (0b.2g). Admissions (IMP) and allergies are not compared: they have no ABDM document yet.
+// Returns a list of problems ([] = the same patients, visits (AMB and EMER) and admissions (IMP), conditions and diagnoses per patient, and (0b.2f) the same medications, labs, vaccines and vitals: same id, patient, code, value and date).
+// Procedures are compared too (0b.2g). Admissions (IMP) are compared with the visits (0b.3a). ICU stays (ACUTE) and allergies are not compared: they have no ABDM document yet.
 // A default patient with no visit and no condition (for example a newborn near the end date) has no document to sit in, so it is not expected in ABDM (summary.patientsWithoutDocuments).
 // Visits added by the converter (id ending `-opc-added`) have no default twin and are left out of the visit comparison.
 function parityProblems(defBundle, abdmBundles) {
@@ -109,9 +122,9 @@ function parityProblems(defBundle, abdmBundles) {
   const of = (list, t, keep = () => true) => new Map(list.filter(x => x.resourceType === t && keep(x)).map(x => [x.id, x])), who = x => String((x.subject && x.subject.reference) || (x.patient && x.patient.reference)).split(/[\/:]/).pop();
   const dx = c => (c.code && c.code.coding && c.code.coding[0]) ? `${c.code.coding[0].system}|${c.code.coding[0].code}` : 'none';
   const same = (name, a, b, eq) => { for (const [id, x] of a) { const y = b.get(id); if (!y) bad.push(`${name} ${id} missing in ABDM`); else if (!eq(x, y)) bad.push(`${name} ${id} differs`); } for (const id of b.keys()) if (!a.has(id)) bad.push(`${name} ${id} only in ABDM`); };
-  const seen = new Set(res.filter(x => (x.resourceType === 'Encounter' && ['AMB', 'EMER'].includes(x.class.code)) || ['Condition', 'MedicationStatement', 'Immunization'].includes(x.resourceType) || isLab(x) || isVital(x)).map(who));
+  const seen = new Set(res.filter(x => (x.resourceType === 'Encounter' && ['AMB', 'EMER', 'IMP'].includes(x.class.code)) || ['Condition', 'MedicationStatement', 'Immunization'].includes(x.resourceType) || isLab(x) || isVital(x)).map(who));
   same('Patient', of(res, 'Patient', x => seen.has(x.id)), of(abdm, 'Patient'), (x, y) => x.gender === y.gender && x.birthDate === y.birthDate && x.deceasedDateTime === y.deceasedDateTime);
-  same('Encounter', of(res, 'Encounter', x => ['AMB', 'EMER'].includes(x.class.code)), of(abdm, 'Encounter', x => !/-opc-added$/.test(x.id)), (x, y) => x.class.code === y.class.code && x.period.start === y.period.start && x.period.end === y.period.end);
+  same('Encounter', of(res, 'Encounter', x => ['AMB', 'EMER', 'IMP'].includes(x.class.code)), of(abdm, 'Encounter', x => !/-opc-added$/.test(x.id)), (x, y) => x.class.code === y.class.code && x.period.start === y.period.start && x.period.end === y.period.end);
   const dc = of(res, 'Condition'), ac = of(abdm, 'Condition');
   same('Condition', dc, ac, (x, y) => dx(x) === dx(y) && x.onsetDateTime === y.onsetDateTime && who(x) === who(y));
   const per = m => { const o = {}; for (const c of m.values()) (o[who(c)] = o[who(c)] || []).push(dx(c)); for (const k in o) o[k] = [...new Set(o[k])].sort().join(','); return o; };
@@ -178,7 +191,26 @@ function immunizationRecordsFrom(bundle, opts = {}, actors = actorsFrom(bundle, 
   return { bundles, summary: { immunizationRecords: bundles.length, vaccines, unplacedVaccines: unplaced } };
 }
 
-module.exports = { actorsFrom, opConsultationsFrom, prescriptionsFrom, diagnosticReportsFrom, immunizationRecordsFrom, parityProblems };
+// 0b.3a: one DischargeSummary document per generated admission (class IMP). The Encounter keeps id, class, period and reason. Procedures performed inside the stay are placed here (each once, moved out of the OPConsultation);
+// diagnoses stay in the OPConsultation, medications and labs in their own documents, and nothing is invented (no discharge medication list, disposition or care plan). An admission with nothing else gets just the Encounter.
+// ICU stays (class ACUTE, only with the `inpatient` option) are left to 0b.3c. An admission of an unknown patient or without a start is counted in summary.unplacedAdmissions.
+function dischargeSummariesFrom(bundle, opts = {}, actors = actorsFrom(bundle, opts)) {
+  const known = new Set(actors.patients.map(p => p.id)), byId = new Map(actors.patients.map(p => [p.id, p])), res = ((bundle && bundle.entry) || []).map(e => e.resource).filter(Boolean);
+  const stays = stayProcedures(res, known), mine = new Map(); res.filter(x => x.resourceType === 'Procedure' && stays.has(x.id)).forEach(o => { const k = stays.get(o.id); if (!mine.has(k)) mine.set(k, []); mine.get(k).push(o); });
+  const bundles = []; let unplaced = 0, procedures = 0;
+  for (const g of res.filter(x => x.resourceType === 'Encounter' && x.class && x.class.code === 'IMP')) {
+    if (!known.has(whoOf(g)) || !g.period || !Number.isFinite(Date.parse(g.period.start))) { unplaced++; continue; }
+    const patient = byId.get(whoOf(g)), a = actorSet(patient, actors, `ds-${g.id}`), end = Date.parse(g.period.end || g.period.start), pr = (mine.get(g.id) || []).map(o => procedureOf(o, patient.id, g.id));
+    const enc = { resourceType: 'Encounter', id: g.id, status: 'finished', class: coding('http://terminology.hl7.org/CodeSystem/v3-ActCode', 'IMP', 'inpatient encounter'), type: [cc(SCT, '32485007', 'Hospital admission')], subject: ref(patient.id), participant: [{ individual: ref(a.practitioner.id) }],
+      period: g.period, ...(g.reasonCode ? { reasonCode: g.reasonCode } : {}), serviceProvider: ref(a.organization.id) };
+    const comp = { resourceType: 'Composition', id: a.id('composition'), meta: { profile: [NRCES + 'DischargeSummaryRecord'] }, status: 'final', type: cc(SCT, '373942005', 'Discharge summary'), subject: ref(patient.id), date: IST(end),
+      author: [ref(a.practitioner.id)], title: 'Discharge Summary', custodian: ref(a.organization.id), encounter: ref(g.id), ...(pr.length ? { section: [sec('Procedures', cc(SCT, '371525003', 'Clinical procedure report'), pr.map(o => o.id))] } : {}) };
+    bundles.push({ hiType: 'DischargeSummary', patient: patient.id, encounter: g.id, bundle: base(a, end, comp, [enc, ...pr]) }); procedures += pr.length;
+  }
+  return { bundles, summary: { dischargeSummaries: bundles.length, admissions: bundles.length, procedures, unplacedAdmissions: unplaced } };
+}
+
+module.exports = { actorsFrom, opConsultationsFrom, prescriptionsFrom, diagnosticReportsFrom, immunizationRecordsFrom, dischargeSummariesFrom, parityProblems };
 
 if (require.main === module && process.argv.includes('--selftest')) {
   const assert = require('assert'), { generateBundle } = require('./synthetic');
@@ -222,7 +254,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   for (const seed of [7, 42]) {
     const o = { count: 200, seed, endDate: '2026-06-01' }, d = generateBundle(o), f = generateBundle({ ...o, format: 'abdm' });
     assert.deepStrictEqual(parityProblems(d.bundle, f.abdm.bundles), [], `seed ${seed}: patients, visits, conditions and diagnoses per patient agree`);
-    assert.strictEqual(f.summary.patients + f.summary.patientsWithoutDocuments, d.summary.patients); assert.ok(f.summary.patientsWithoutDocuments >= 0); assert.strictEqual(f.summary.conditions, d.summary.conditions); assert.strictEqual(f.summary.encounters + f.summary.encountersNotConverted, d.summary.encounters, 'visits plus not-yet-converted admissions');
+    assert.strictEqual(f.summary.patients + f.summary.patientsWithoutDocuments, d.summary.patients); assert.ok(f.summary.patientsWithoutDocuments >= 0); assert.strictEqual(f.summary.conditions, d.summary.conditions); assert.strictEqual(f.summary.encounters + f.summary.admissions + f.summary.encountersNotConverted, d.summary.encounters, 'visits plus admissions plus not-yet-converted stays');
     if (seed === 42) {   // the check can fail: each planted difference is caught
       const copy = () => JSON.parse(JSON.stringify(f.abdm.bundles)), has = (bs, re) => parityProblems(d.bundle, bs).some(x => re.test(x));
       let bs = copy(); const b0 = bs.find(b => b.bundle.entry.some(e => e.resource.resourceType === 'Condition')); b0.bundle.entry = b0.bundle.entry.filter(e => e.resource.resourceType !== 'Condition' || e !== b0.bundle.entry.find(x => x.resource.resourceType === 'Condition'));
@@ -268,8 +300,7 @@ if (require.main === module && process.argv.includes('--selftest')) {
   // 0b.2g
   { const ops = opConsultationsFrom(gen, { seed: 7 }, got), ps = gen.entry.map(e => e.resource).filter(x => x.resourceType === 'Procedure'), gp = new Map(ps.map(x => [x.id, x]));
     const out = ops.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'Procedure').map(e => ({ o: e.resource, b })));
-    assert.ok(ps.length > 10, 'test data has procedures'); assert.strictEqual(out.length + ops.summary.unplacedProcedures, ps.length, 'every procedure placed or counted'); assert.strictEqual(ops.summary.procedures, out.length);
-    assert.deepStrictEqual(out.map(x => x.o.id).sort(), ps.filter(x => !ops.summary.unplacedProcedures || out.some(y => y.o.id === x.id)).map(x => x.id).sort(), 'none doubled, none lost apart from the counted ones');
+    assert.ok(ps.length > 10, 'test data has procedures'); assert.strictEqual(out.length + ops.summary.unplacedProcedures + ops.summary.proceduresInStays, ps.length, 'every procedure placed, in a stay or counted'); assert.strictEqual(ops.summary.procedures, out.length); assert.strictEqual(new Set(out.map(x => x.o.id)).size, out.length, 'none doubled');
     out.forEach(({ o, b }) => { const g = gp.get(o.id); assert.deepStrictEqual(o.code, g.code); assert.strictEqual(o.performedDateTime, g.performedDateTime); assert.strictEqual(o.subject.reference, 'urn:uuid:' + b.patient); assert.strictEqual(o.encounter.reference, 'urn:uuid:' + b.encounter); });
     ops.bundles.forEach(b => { assert.deepStrictEqual(check(b.bundle), [], b.encounter); const c = b.bundle.entry[0].resource, n = b.bundle.entry.filter(e => e.resource.resourceType === 'Procedure').length, sc = (c.section || []).find(x => x.title === 'Procedures');
       assert.strictEqual(sc ? sc.entry.length : 0, n, 'the Procedures section lists exactly its Procedures'); });
@@ -279,6 +310,27 @@ if (require.main === module && process.argv.includes('--selftest')) {
     const r = opConsultationsFrom(hb, { seed: 1 }), where = id => (r.bundles.find(b => b.bundle.entry.some(x => x.resource.id === id)) || {}).encounter;
     assert.strictEqual(where('x1'), 'e1', 'same day'); assert.strictEqual(where('x2'), 'e1', 'no visit that day: nearest earlier'); assert.strictEqual(where('x3'), 'e1', 'before the first visit: first visit'); assert.strictEqual(where('x4'), 'e2', 'after the last visit: last visit');
     assert.strictEqual(r.summary.procedures, 4); assert.strictEqual(r.summary.unplacedProcedures, 3, 'no date, patient with no visit and unknown patient are counted, not hidden'); }
+  // 0b.3a
+  { const ds = dischargeSummariesFrom(gen, { seed: 7 }, got), ops = opConsultationsFrom(gen, { seed: 7 }, got), R = gen.entry.map(e => e.resource), imp = R.filter(x => x.resourceType === 'Encounter' && x.class.code === 'IMP'), ps = R.filter(x => x.resourceType === 'Procedure');
+    assert.ok(imp.length > 3, 'test data has admissions'); assert.strictEqual(ds.bundles.length, imp.length, 'one DischargeSummary per admission'); assert.strictEqual(ds.summary.unplacedAdmissions, 0);
+    ds.bundles.forEach(b => { assert.deepStrictEqual(check(b.bundle), [], b.encounter); const g = imp.find(x => x.id === b.encounter), E = b.bundle.entry.find(e => e.resource.resourceType === 'Encounter').resource;
+      assert.strictEqual(E.class.code, 'IMP'); assert.deepStrictEqual(E.period, g.period); assert.deepStrictEqual(E.reasonCode, g.reasonCode); assert.strictEqual(E.subject.reference, 'urn:uuid:' + b.patient); assert.strictEqual(b.bundle.entry[0].resource.resourceType, 'Composition');
+      b.bundle.entry.filter(e => e.resource.resourceType === 'Procedure').forEach(e => { const at = Date.parse(e.resource.performedDateTime); assert.ok(Date.parse(g.period.start) <= at && at <= Date.parse(g.period.end), 'a procedure in a summary was performed inside the stay'); assert.strictEqual(e.resource.encounter.reference, 'urn:uuid:' + g.id); }); });
+    const inDs = ds.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'Procedure').map(e => e.resource.id)), inOp = ops.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'Procedure').map(e => e.resource.id));
+    assert.strictEqual(ds.summary.procedures, inDs.length); assert.strictEqual(ops.summary.proceduresInStays, inDs.length, 'the two converters agree on which procedures sit in a stay'); assert.strictEqual(inDs.length + inOp.length + ops.summary.unplacedProcedures, ps.length, 'every procedure once, in total');
+    assert.strictEqual(new Set([...inDs, ...inOp]).size, inDs.length + inOp.length, 'none doubled across the two document types');
+    assert.strictEqual(new Set(ds.bundles.map(b => b.bundle.id)).size, ds.bundles.length, 'bundle ids unique'); assert.strictEqual(JSON.stringify(ds), JSON.stringify(dischargeSummariesFrom(gen, { seed: 7 })), 'same seed, same output');
+    const P = id => ({ resourceType: 'Patient', id, gender: 'male', birthDate: '1980-01-01' }), I = (id, pat, a, b) => ({ resourceType: 'Encounter', id, class: { code: 'IMP' }, subject: { reference: 'Patient/' + pat }, ...(a ? { period: { start: a, ...(b ? { end: b } : {}) } } : {}) });
+    const X = (id, pat, at) => ({ resourceType: 'Procedure', id, status: 'completed', code: { coding: [{ system: 's', code: id }] }, subject: { reference: 'Patient/' + pat }, performedDateTime: at });
+    const A = (id, pat, start) => ({ resourceType: 'Encounter', id, class: { code: 'AMB' }, subject: { reference: 'Patient/' + pat }, period: { start, end: start } });
+    const hb = { entry: [P('a'), I('i1', 'a', '2020-01-10T00:00:00Z', '2020-01-20T00:00:00Z'), I('i2', 'a', '2020-01-15T00:00:00Z', '2020-01-25T00:00:00Z'), A('e1', 'a', '2020-01-01T00:00:00Z'), X('x1', 'a', '2020-01-12T00:00:00Z'), X('x2', 'a', '2020-01-17T00:00:00Z'), X('x3', 'a', '2020-01-20T00:00:00Z'), X('x4', 'a', '2020-01-22T00:00:00Z'), X('x5', 'a', '2020-01-10T00:00:00Z'), X('x6', 'a', '2020-01-26T00:00:00Z'),
+      P('b'), I('i3', 'b', '2021-01-01T00:00:00Z'), I('i4', 'zz', '2021-01-01T00:00:00Z', '2021-01-02T00:00:00Z'), I('i5', 'b')].map(resource => ({ resource })) };
+    const d = dischargeSummariesFrom(hb, { seed: 1 }), o = opConsultationsFrom(hb, { seed: 1 }), inD = id => (d.bundles.find(b => b.bundle.entry.some(e => e.resource.id === id)) || {}).encounter, inO = id => (o.bundles.find(b => b.bundle.entry.some(e => e.resource.id === id)) || {}).encounter;
+    assert.strictEqual(inD('x1'), 'i1', 'inside a stay'); assert.strictEqual(inD('x2'), 'i1', 'overlapping stays: the earliest'); assert.strictEqual(inD('x3'), 'i1', 'on the last moment of the stay'); assert.strictEqual(inD('x5'), 'i1', 'on the first moment of the stay'); assert.strictEqual(inD('x4'), 'i2', 'inside the later stay only');
+    assert.strictEqual(inO('x1'), undefined, 'a procedure in a stay is not also in a visit'); assert.strictEqual(inO('x6'), 'e1', 'a procedure after every stay follows the visit rule'); assert.strictEqual(inD('x6'), undefined); assert.strictEqual(o.summary.proceduresInStays, 5);
+    assert.strictEqual(d.summary.dischargeSummaries, 3, 'an admission with nothing else still gets its summary'); assert.strictEqual(d.summary.unplacedAdmissions, 2, 'unknown patient and no start are counted'); { const b3 = d.bundles.find(b => b.encounter === 'i3'); assert.ok(b3 && !b3.bundle.entry.some(e => e.resource.resourceType === 'Procedure') && !('section' in b3.bundle.entry[0].resource), 'an admission with nothing else: the Encounter only, no section'); }
+    const en = generateBundle({ count: 60, seed: 7, endDate: '2026-06-01', enrich: true, inpatient: true }).bundle; assert.strictEqual(dischargeSummariesFrom(en, { seed: 7 }).bundles.length, en.entry.filter(e => e.resource.resourceType === 'Encounter' && e.resource.class.code === 'IMP').length, 'enriched data too (ICU stays wait for 0b.3c)');
+    assert.deepStrictEqual(dischargeSummariesFrom({}).bundles, [], 'empty input'); }
   // 0b.2a
   { const rx = prescriptionsFrom(gen, { seed: 7 }, got), ms = gen.entry.map(e => e.resource).filter(x => x.resourceType === 'MedicationStatement');
     const reqs = rx.bundles.flatMap(b => b.bundle.entry.filter(e => e.resource.resourceType === 'MedicationRequest').map(e => e.resource));
