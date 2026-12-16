@@ -21,6 +21,9 @@
 //   quality: { version: 1, status: 'computed', reason: null, population, elements, output: { denominator, excluded: [{ reason, count }], coverage }, refs } as docs section 1.
 //   Without a spec, or when eligible() throws or answers something else, status is 'not-computed' with a reason and no number is shown. An element is required unless `required: false`.
 //   Each excluded member is counted once, under the first reason in EXCLUDE_ORDER. The small-cell rule is the caller's (Cohort), not this module's.
+// Record unit (S34.31c2): spec.unit 'record' is for list analytics, where the counts are records, not cases (docs section 1). spec.members are still the cases' records; each record of a listed type
+//   becomes one member (id 'Type/id', caseId), eligible(member) is asked per record, an element counts only records of its own type and gets `total` (its counts add up to `total`, not to `eligible`),
+//   and a record is usable when it is present for every required element of its type. There is no `conflicting` or `noRecord` in this unit (one record cannot conflict, a missing record is not a record).
 // Self-test:  node data-quality.js --selftest
 
 const CODES = ['REQUIRED', 'BAD_DATE', 'CODE_NO_SYSTEM', 'BAD_VALUE', 'BROKEN_REF'];
@@ -324,10 +327,55 @@ const EXCLUDE_ORDER = ['invalid', 'conflicting', 'notApplicable', 'notAssessed',
 const round3 = n => Math.round(n * 1000) / 1000;
 const notComputed = reason => ({ version: 1, status: 'not-computed', reason });
 
+
+function qualityOfRecords(spec, ctx) {
+  const els = spec.elements;
+  const rows = els.map(el => ({ key: el.key, label: el.label, present: 0, missing: 0, unknown: 0, notAssessed: 0, invalid: 0, conflicting: 0, notApplicable: 0, noRecord: 0, duplicated: 0, total: 0 }));
+  const refs = {};
+  const addRef = (key, r, i) => { const list = refs[key] || (refs[key] = []); if (list.length >= MAX_REFS) rows[i].truncated = true; else list.push(refOf(r)); };
+  const entries = new Map();   // record object -> { caseId, idx: [element indexes] }
+  for (const m of spec.members) {
+    els.forEach((el, i) => {
+      const mine = (m.records || []).filter(r => matches(r, el) && classifyStatus(r) !== 'dropped');
+      const dup = findDuplicates(mine);
+      rows[i].duplicated += dup.count;
+      for (const x of dup.extras) addRef(`${el.key}.duplicated`, x, i);
+      for (const r of mine) if (!dup.extras.has(r)) { if (!entries.has(r)) entries.set(r, { caseId: m.id, idx: [] }); entries.get(r).idx.push(i); }
+    });
+  }
+  let eligible = 0, no = 0, unresolved = 0, denominator = 0;
+  const reasons = new Map();
+  for (const [r, e] of entries) {
+    let ans;
+    try { ans = spec.eligible({ id: `${r.resourceType}/${r.id}`, caseId: e.caseId, records: [r] }); } catch (err) { return notComputed('eligibility could not be decided'); }
+    if (ans === 'no') { no++; continue; }
+    if (ans === 'unknown') { unresolved++; continue; }
+    if (ans !== 'yes') return notComputed('eligibility could not be decided');
+    eligible++;
+    let first = null;
+    for (const i of e.idx) {
+      const cat = classify(r, els[i], ctx);
+      rows[i][cat]++; rows[i].total++;
+      if (cat !== 'present') addRef(`${els[i].key}.${cat}`, r, i);
+      if (els[i].required !== false && cat !== 'present' && (first === null || EXCLUDE_ORDER.indexOf(cat) < EXCLUDE_ORDER.indexOf(first))) first = cat;
+    }
+    if (first === null) denominator++; else reasons.set(first, (reasons.get(first) || 0) + 1);
+  }
+  const base = eligible + unresolved;
+  return {
+    version: 1, status: 'computed', reason: null,
+    population: { unit: 'record', total: entries.size, eligible, excluded: no, unresolved, coverage: base ? round3(eligible / base) : null },
+    elements: rows,
+    output: { denominator, excluded: EXCLUDE_ORDER.filter(k => reasons.has(k)).map(k => ({ reason: k, count: reasons.get(k) })), coverage: eligible ? round3(denominator / eligible) : null },
+    refs,
+  };
+}
+
 function qualityOf(spec) {
   if (!spec || typeof spec !== 'object') return notComputed('no data quality rule for this output');
   if (!Array.isArray(spec.members) || typeof spec.eligible !== 'function' || !Array.isArray(spec.elements) || !spec.elements.length) return notComputed('the output has no data quality rule');
   const ctx = Object.assign({ asOf: spec.asOf }, spec.ctx || {});
+  if (spec.unit === 'record') return qualityOfRecords(spec, ctx);
   const yes = [];
   let no = 0, unresolved = 0;
   for (const m of spec.members) {
@@ -366,6 +414,46 @@ module.exports = {
 
 
 
+
+  selftestRecordUnit() {
+    const assert = require('assert');
+    const asOf = '2026-12-16T00:00:00Z';
+    const cond = (id, extra) => ({ resourceType: 'Condition', id, subject: { reference: 'Patient/p1' }, code: { coding: [{ system: 'http://snomed.info/sct', code: '44054006' }] }, onsetDateTime: '2020-01-01', ...extra });
+    const med = (id, extra) => ({ resourceType: 'MedicationStatement', id, status: 'active', subject: { reference: 'Patient/p1' }, medicationCodeableConcept: { coding: [{ system: 'http://www.nlm.nih.gov/research/umls/rxnorm', code: '6809' }] }, effectiveDateTime: '2021-01-01', ...extra });
+    const enc = { resourceType: 'Encounter', id: 'e1', status: 'finished', subject: { reference: 'Patient/p1' } };
+    const elements = [
+      { key: 'problem', label: 'Problems', resource: 'Condition', needs: ['code', 'date'], required: true },
+      { key: 'drug', label: 'Drugs', resource: ['MedicationRequest', 'MedicationStatement'], needs: ['code'], required: true },
+    ];
+    const members = [
+      { id: 'p1', records: [cond('c1'), cond('c2', { onsetDateTime: undefined }), cond('c3', { onsetDateTime: 'soon' }), cond('c4', { verificationStatus: { coding: [{ code: 'entered-in-error' }] } }), med('m1'), med('m2', { effectiveDateTime: '2022-01-01' }), med('m2', { effectiveDateTime: '2022-01-01' }), enc] },
+      { id: 'p2', records: [cond('c5', { code: { coding: [{ system: 'http://snomed.info/sct', code: '261665006' }] } }), med('m3', { medicationCodeableConcept: { text: 'unnamed' } })] },
+    ];
+    const q = withQuality({}, { unit: 'record', members, elements, eligible: () => 'yes', asOf }).quality;
+    assert.strictEqual(q.population.unit, 'record');
+    assert.deepStrictEqual([q.population.total, q.population.eligible, q.population.excluded, q.population.unresolved], [7, 7, 0, 0], 'records of the listed types only: no encounter, no entered-in-error, no copy');
+    const pr = q.elements[0], dr = q.elements[1];
+    assert.deepStrictEqual([pr.total, pr.present, pr.missing, pr.invalid, pr.unknown, pr.noRecord, pr.conflicting], [4, 1, 1, 1, 1, 0, 0]);
+    assert.deepStrictEqual([dr.total, dr.present, dr.missing, dr.duplicated], [3, 2, 1, 1]);
+    assert.strictEqual(CATS.filter(k => k !== 'duplicated').reduce((n, k) => n + pr[k], 0), pr.total, 'counts add up to the element total, not to the population');
+    assert.deepStrictEqual(q.output, { denominator: 3, excluded: [{ reason: 'invalid', count: 1 }, { reason: 'unknown', count: 1 }, { reason: 'missing', count: 2 }], coverage: 0.429 });
+    assert.deepStrictEqual(q.refs['problem.invalid'], [{ resource: 'Condition', id: 'c3' }]);
+    assert.deepStrictEqual(q.refs['drug.duplicated'], [{ resource: 'MedicationStatement', id: 'm2' }]);
+    // eligibility is asked per record (id, caseId, records); no and unknown are counted apart
+    const asked = [];
+    const e = withQuality({}, { unit: 'record', members, elements, asOf, eligible: m => { asked.push(m.caseId); return m.id === 'Condition/c1' ? 'no' : m.id === 'Condition/c5' ? 'unknown' : 'yes'; } }).quality;
+    assert.deepStrictEqual([e.population.total, e.population.eligible, e.population.excluded, e.population.unresolved, e.population.coverage], [7, 5, 1, 1, 0.833]);
+    assert.deepStrictEqual([e.elements[0].total, e.output.denominator], [2, 2]);
+    assert.ok(asked.includes('p1') && asked.includes('p2'));
+    // an element that is not required does not exclude a record
+    const opt = withQuality({}, { unit: 'record', members, asOf, eligible: () => 'yes', elements: [elements[0], { ...elements[1], required: false }] }).quality;
+    assert.strictEqual(opt.output.denominator, 4 + 3 - 3, 'usable problems (1) + all drugs (3) = 4 records; excluded problems 3');
+    // no records, bad eligibility
+    const none = withQuality({}, { unit: 'record', members: [{ id: 'p1', records: [enc] }], elements, asOf, eligible: () => 'yes' }).quality;
+    assert.deepStrictEqual([none.status, none.population.total, none.population.coverage, none.output.coverage], ['computed', 0, null, null]);
+    assert.strictEqual(withQuality({}, { unit: 'record', members, elements, asOf, eligible: () => 'maybe' }).quality.status, 'not-computed');
+    assert.strictEqual(withQuality({}, { unit: 'record', members, elements, asOf, eligible: () => { throw new Error('x'); } }).quality.status, 'not-computed');
+  },
   selftestWithQuality() {
     const assert = require('assert');
     const asOf = '2026-12-16T00:00:00Z';
@@ -539,6 +627,7 @@ module.exports = {
     module.exports.selftestCompleteness();
     module.exports.selftestDuplicates();
     module.exports.selftestWithQuality();
+    module.exports.selftestRecordUnit();
     console.log('data-quality self-test: ok');
   },
 };

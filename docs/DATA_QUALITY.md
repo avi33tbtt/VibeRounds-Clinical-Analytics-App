@@ -26,6 +26,8 @@ Built on the server, carried on every analytic result. The page only displays it
 - `output.denominator` = eligible members with a usable value for every required element. `output.coverage = denominator / eligible`. Each excluded member is counted once, under the first reason in the order of section 2.
 - `refs`: at most 50 per key, for drill-down (S34.35, S34.36). Ids only, no values. `elements[].truncated: true` when cut.
 - Case app: the unit is the case. For list analytics (one case) `unit` is `record` and the counts are that case's records.
+  - Record unit (S34.31c2): each record of a listed type is one member (`id` is `Type/id`); `eligible(member)` is asked per record; an element counts only records of its own type and has `total` (its counts add up to `total`, not to `eligible`; `total` is at most `population.eligible`); a record is usable when it is present for every required element of its type. No `conflicting` and no `noRecord` in this unit. Duplicate extras and entered-in-error records are not members.
+  - An element's `resource` may be a type or a list of types (e.g. `MedicationRequest` and `MedicationStatement`, because the stores keep one or the other).
 - Cohort app: the small-cell rule applies to every count, including `quality`; suppressed numbers are `null`, and `refs` are omitted for them.
 
 ## 2. Categories, read from the stored FHIR JSON
