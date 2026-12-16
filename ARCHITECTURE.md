@@ -43,9 +43,10 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 ### Root
 - `.gitignore` (4 lines)
 - `about.html` (278 lines): About · Vibe Rounds
-- `index.html` (11898 lines): Vibe Rounds · Clinical analytics on FHIR data
+- `index.html` (11935 lines): Vibe Rounds · Clinical analytics on FHIR data
 - `login.html` (68 lines): Sign in · Vibe Rounds
 - `vibe-rounds-project-patterns-approach.html` (608 lines): Vibe Rounds: pattern encyclopedia, article, plan and build chunks (11 of 13 done)
+- `abdm-import.test.js` (80 lines): S34.15e: the importer takes the synthetic ABDM document bundles (synthetic-abdm.js, one per hiType per patient) through POST /api/import-fhir.
 - `allergy-custom-sql-check.js` (52 lines)
 - `analytics.js` (4604 lines): analytics.js: the analytics engine and everything it registers, in one file
 - `batch-reserved.test.js` (53 lines): FHIR_EMR_INTEGRATION.md EMR-1: the batch names `emr` and `emr_<number>` are refused for import and delete. Starts the real server on a REAL database.
@@ -139,17 +140,18 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `spec-cohort.js` (55 lines): Which analytics specs can a population (or the chosen patients of it) feed? (S7.09c4b; Marketplace encyclopedia chunk 7.3). READ-ONLY: SELECT only.
 - `spec-cohort.test.js` (77 lines): S7.09c4b: which analytics specs a population can feed, read from fhir_*_<suffix> tables. Real server import on a REAL database. PROTOTYPE. Synthetic data only.
 - `spec-count.test.js` (56 lines): S7.09c4a: how many patients of a group each analytics spec can feed (ready, partial, missing). PROTOTYPE. Synthetic data only. Not for clinical use.
+- `synthetic-abdm-from.js` (436 lines): S34.16b (CIO row 0b.1a): ABDM people made from the generated patients of the default generator, not invented ones.
 - `synthetic-abdm.js` (266 lines): S34.15a to c: synthetic ABDM (Ayushman Bharat Digital Mission) FHIR R4 document bundles, hiTypes OPConsultation, Prescription, DiagnosticReport, DischargeSummary, Immuniz
 - `synthetic-disease.js` (366 lines): Synthetic data for the disease modules (disease-modules/*.json), added on top of what synthetic.js already generates.
 - `synthetic-insurance.js` (162 lines): Patterns tracker I2: synthetic Coverage and ExplanationOfBenefit resources (generator option `insurance`). DEMO DATA: payer rules,
-- `synthetic.js` (794 lines): Synthetic FHIR R4 data generator for Vibe Rounds.
+- `synthetic.js` (861 lines): Synthetic FHIR R4 data generator for Vibe Rounds.
 - `terminology-files-check.js` (82 lines): P2d check on a real SQL engine (PGlite = Postgres in memory): npm install --no-save @electric-sql/pglite && node terminology-files-check.js
 - `terminology-files.js` (334 lines): P2d: real terminology files, loaded safely. PROTOTYPE. Not for clinical use. No terminology file is bundled in the repo.
 - `terminology.js` (330 lines): Shared clinical terminology used by the synthetic generator (synthetic.js)
 - `vaccine-custom-sql-check.js` (61 lines): id, sex, birth, diabetes?, [dose dates]
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (54 lines)
-- `ARCHITECTURE.md` (354 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (357 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
@@ -204,8 +206,10 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 
 ### `docs/`
 - `CASE_COHORT_PARITY.md` (104 lines): Case app and cohort app: parity of the DM2 and HTN analytics
+- `DATA_QUALITY.md` (106 lines): Data Quality Engine: design (S34.26 / DQ1)
 - `DISEASE_MODULE_DESIGN.md` (35 lines): Disease Module: Design (1 page)
 - `HOW_TO_ADD_A_DISEASE.md` (36 lines): How to add a disease
+- `IMPORT_TRAPS.md` (19 lines): Import traps (CIO row 0b.4)
 - `INSURANCE_DATA.md` (70 lines): Insurance and cost data
 - `KNOWN-LIMITS.md` (28 lines): Known limits (Cohort app, v0.1.0-demo candidate)
 - `PACKAGE_MAPPING.md` (79 lines): Disease profile to package format v2 (Z0 / S34.07)
