@@ -200,6 +200,7 @@ function matches(r, element) {
   return element.codes.some(c => have.includes(c));
 }
 
+const normUnit = u => String(u ?? '').toLowerCase().replace(/[^a-z0-9/%]/g, '');
 function classify(r, element, ctx = {}) {
   const st = r.status, vs = r.verificationStatus;
   const vcode = codesOf(vs).map(c => c.code);
@@ -216,6 +217,8 @@ function classify(r, element, ctx = {}) {
   if (needs.includes('value') && valueOf(r) === null && !(Array.isArray(r.component) && r.component.some(c => valueOf(c) !== null))) return 'missing';
   if (needs.includes('date') && !dateOf(r)) return 'missing';
   if (needs.includes('code') && !element.field && firstCode(r, element) === null) return 'missing';
+  // S34.31d1: an element with a `unit` reads only that unit. Another unit or none is `invalid` for this output (never converted).
+  if (element.unit && valueOf(r) !== null && normUnit((r.valueQuantity || {}).unit || (r.valueQuantity || {}).code) !== normUnit(element.unit)) return 'invalid';
   return 'present';
 }
 
