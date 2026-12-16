@@ -11,7 +11,7 @@
 //   classifyMember(records, element, ctx) -> present | notAssessed | unknown | invalid | missing | notApplicable | conflicting | noRecord
 //   completeness(members, elements, ctx) -> { elements: [{ key, label, present, missing, unknown, notAssessed, invalid, conflicting, notApplicable, noRecord, duplicated }], refs, dropped }
 //   members: [{ id, records: [FHIR resources] }], pass the ELIGIBLE members only: the nine counts of an element add up to members.length. duplicated stays 0 until S34.29.
-//   element: { key, label, resource, codes: ['system|code' or 'code'] (none = every record of the type), needs: ['value','date','code'], field: 'gender' (Patient attribute instead of a code) }
+//   element: { key, label, resource (a type, or a list of types such as ['MedicationRequest', 'MedicationStatement']), codes: ['system|code' or 'code'] (none = every record of the type), needs: ['value','date','code'], field: 'gender' (Patient attribute instead of a code) }
 //   refs: { 'hba1c.invalid': [{ resource, id }] } at most 50 per key, ids only; an element gets truncated: true when cut. entered-in-error records count nowhere and are counted in `dropped`.
 // Part 3 (S34.29): findDuplicates(resources) -> { sets: [{ kind: 'id' | 'content', keep: ref, extra: [ref] }], extras: Set of the extra resource objects, count }
 //   'id': the same resourceType + id more than once. 'content': same patient, resource type, system + code, effective date-time, value and unit under different ids; a record with no date or no code is never matched.
@@ -189,7 +189,7 @@ const firstCode = (r, element) => {
   return null;
 };
 function matches(r, element) {
-  if (!r || r.resourceType !== element.resource) return false;
+  if (!r || !(Array.isArray(element.resource) ? element.resource : [element.resource]).includes(r.resourceType)) return false;
   if (element.field || !(element.codes && element.codes.length)) return true;
   const t = TYPES[r.resourceType];
   const have = [];
@@ -362,7 +362,7 @@ function withQuality(result, spec) {
 }
 
 module.exports = {
-  CODES, CATS, EXCLUDE_ORDER, withQuality, findDuplicates, classify, classifyMember, completeness, validateResource, validateBatch, makesInvalid, bounds,
+  CODES, CATS, EXCLUDE_ORDER, withQuality, notComputed, findDuplicates, classify, classifyMember, completeness, validateResource, validateBatch, makesInvalid, bounds,
 
 
 
