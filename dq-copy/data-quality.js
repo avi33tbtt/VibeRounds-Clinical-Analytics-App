@@ -303,6 +303,8 @@ function completeness(members, elements, ctx = {}) {
   const out = elements.map(el => {
     const row = { key: el.key, label: el.label, present: 0, missing: 0, unknown: 0, notAssessed: 0, invalid: 0, conflicting: 0, notApplicable: 0, noRecord: 0, duplicated: 0 };
     for (const m of members) {
+      // S34.31d2: an element may apply to some members only; for the others it is `notApplicable` and never excludes them (member units only).
+      if (el.appliesTo && !el.appliesTo(m)) { row.notApplicable++; continue; }
       const mine = (m.records || []).filter(r => matches(r, el));
       const dup = findDuplicates(mine);
       const d = classifyMemberDetail(mine.filter(r => !dup.extras.has(r)), el, ctx);
@@ -393,6 +395,7 @@ function qualityOf(spec) {
   for (const m of yes) {
     let first = null;
     for (const el of required) {
+      if (el.appliesTo && !el.appliesTo(m)) continue;
       const mine = (m.records || []).filter(r => matches(r, el));
       const cat = classifyMember(mine.filter(r => !findDuplicates(mine).extras.has(r)), el, ctx);
       if (cat !== 'present' && (first === null || EXCLUDE_ORDER.indexOf(cat) < EXCLUDE_ORDER.indexOf(first))) first = cat;

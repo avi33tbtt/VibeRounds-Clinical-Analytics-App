@@ -2,12 +2,12 @@
   "format": "dq-copy-provenance/1",
   "note": "Byte-identical copy, never edited here. A change is made in the Case repo and copied again (node dq-copy-sync.js <case clone>). Design: docs/DATA_QUALITY.md.",
   "source": "https://github.com/avi33tbtt/VibeRounds-Case-Based-Clinical-Analytics-App",
-  "commit": "d213466",
+  "commit": "c536244",
   "files": [
     {
       "upstream": "data-quality.js",
       "local": "dq-copy/data-quality.js",
-      "sha256": "a33b329e5cb272cc56fb7cf23831d250a347b5886232480a3dce3b6b0332d05f"
+      "sha256": "bb5e5ca941e8dc324fdefc59627bcfee18c695a65ce8b1fa79ffb8c9aa684a99"
     }
   ]
 }
