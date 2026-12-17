@@ -1,7 +1,7 @@
 'use strict';
 // Data Quality, Cohort: rules per catalog analytic (docs/DATA_QUALITY.md section 7). PROTOTYPE. Synthetic data only. Not for clinical use.
 // S34.33c1: family P1 (patients): demographics, equity_check, region_payer, multimorbidity, high_utilizers, risk_stratification.
-// S34.33c2: family P2 (condition group), see below.
+// S34.33c2: family P2 (condition group); S34.33c3: family P5 (records), see below.
 // Eligibility follows the analytic's own query. Where it cannot be repeated here (text mode, condition or date filter) the answer is not computed.
 const { setQualityRule } = require('./cohort-quality');
 
@@ -112,6 +112,44 @@ Object.assign(RULES, {
       return first && first <= cut ? 'yes' : 'no';
     } });
   },
+});
+
+// ---- S34.33c3: family P5 (records). Unit = record: usable for code (and date where the analytic orders or windows by it).
+const FILTERED = { notComputed: 'a code or condition filter is set; no data quality check for a filtered list' };
+const isSet = (args, ...keys) => keys.some(k => String((args && args[k]) || '').trim());
+const later = mode => mode === 'v4' || mode === 'v5';
+const rec = (key, label, resource, needs) => ({ key, label, resource, needs, required: true });
+const RX = ['MedicationRequest', 'MedicationStatement'];
+const coded = withDate => (withDate ? ['code', 'date'] : ['code']);
+const drugRec = d => rec('drug', 'Drug records', RX, coded(d));
+const obsRec = d => rec('result', 'Lab and vital results', 'Observation', coded(d));
+const procRec = d => rec('procedure', 'Procedures', 'Procedure', coded(d));
+const dxRec = d => rec('condition', 'Conditions', 'Condition', coded(d));
+const visitRec = needs => rec('encounter', 'Encounters', 'Encounter', needs);
+
+function records(elements, eligible) {
+  const types = elements.flatMap(e => [].concat(e.resource)).filter(t => t !== 'MedicationStatement');   // the reader has one medication source
+  return { unit: 'record', types: [...new Set(types)], elements, eligible: eligible || (() => 'yes') };
+}
+const classOf = r => r.class && r.class.code;
+
+Object.assign(RULES, {
+  medication_utilization: ({ mode, args }) => (mode === 'v1' ? TEXT : isSet(args, 'concept', 'code', 'term') ? FILTERED : records([drugRec(later(mode))])),
+  procedure_volume: ({ mode, args }) => (mode === 'v1' ? TEXT : isSet(args, 'code', 'term') ? FILTERED : records([procRec(later(mode))])),
+  allergy_profile: ({ mode }) => (mode === 'v1' ? TEXT : records([rec('allergy', 'Allergy records', 'AllergyIntolerance', coded(later(mode))), drugRec(later(mode))])),
+  polypharmacy: ({ mode }) => (mode === 'v1' ? TEXT : records([drugRec(later(mode))])),
+  coprescription_candidates: () => records([drugRec(true)]),
+  learned_terms: () => records([dxRec(false)]),
+  test_ordering: ({ mode, args }) => (isSet(args, 'code') ? FILTERED : records([obsRec(later(mode))])),
+  lab_cooccurrence: () => records([obsRec(true)]),
+  encounter_utilization: ({ mode }) => (mode === 'v1' ? TEXT : records([visitRec(later(mode) ? ['date'] : [])])),
+  seasonal_pattern: ({ args = {} }) => {
+    if (args.source === 'ob') return isSet(args, 'code') ? FILTERED : records([obsRec(true)]);
+    return records([visitRec(['date'])], m => (!args.cls || classOf(m.records[0]) === args.cls ? 'yes' : 'no'));
+  },
+  // one episode = one inpatient discharge (class IMP with an end date)
+  inpatient_trajectory: () => records([visitRec(['date'])], m => (classOf(m.records[0]) === 'IMP' && m.records[0].period && m.records[0].period.end ? 'yes' : 'no')),
+  pathway_frequencies: () => records([dxRec(true), drugRec(true), procRec(true), visitRec(['date'])]),
 });
 
 function registerQualityRules() { for (const [id, rule] of Object.entries(RULES)) setQualityRule(id, rule); }

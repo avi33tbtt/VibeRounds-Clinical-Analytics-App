@@ -49,3 +49,23 @@ test('P2 rules: eligibility is the condition group', async () => {
   const q = await CQ.qualityFor(pool, ctx, 'condition_prevalence', { mode: 'v2', args: {} });
   assert.equal(q.status, 'computed');
 });
+
+test('P5 rules: the unit is the record', async () => {
+  const p5 = ['medication_utilization', 'procedure_volume', 'allergy_profile', 'polypharmacy', 'coprescription_candidates', 'learned_terms', 'test_ordering', 'lab_cooccurrence', 'encounter_utilization', 'seasonal_pattern', 'inpatient_trajectory', 'pathway_frequencies'];
+  const sub = { reference: 'Patient/p0' };
+  const recs = [
+    { resourceType: 'MedicationStatement', id: 'm1', status: 'active', subject: sub, medicationCodeableConcept: { coding: [{ system: 's', code: '1' }] }, effectiveDateTime: '2020-01-01' },
+    { resourceType: 'MedicationRequest', id: 'm2', status: 'active', subject: sub, medicationCodeableConcept: { text: 'unnamed' } },
+    { resourceType: 'Encounter', id: 'e1', status: 'finished', subject: sub, class: { code: 'IMP' }, period: { start: '2020-01-01', end: '2020-01-03' } },
+    { resourceType: 'Encounter', id: 'e2', status: 'finished', subject: sub, class: { code: 'AMB' }, period: { start: '2020-02-01' } },
+  ].map(j => ({ resource_type: j.resourceType, patient_id: 'p0', json_content: j }));
+  const two = { connect: async () => ({ release() {}, query: async (sql, params) => (/SELECT DISTINCT patient_id/.test(sql) ? { rows: [{ patient_id: 'p0' }] } : { rows: params ? recs : [] }) }) };
+  registerQualityRules();
+  for (const id of p5) assert.equal((await CQ.qualityFor(two, ctx, id, { mode: 'v4', args: {}, min: 1 })).status, 'computed', id);
+  const run = (id, args = {}) => CQ.qualityFor(two, ctx, id, { mode: 'v4', args, min: 1 });
+  const rx = await run('medication_utilization');
+  assert.deepEqual([rx.population.unit, rx.population.eligible, rx.output.denominator], ['record', 2, 1]);
+  assert.equal((await run('inpatient_trajectory')).population.eligible, 1);
+  assert.equal((await run('seasonal_pattern', { cls: 'AMB' })).population.eligible, 1);
+  assert.equal((await run('medication_utilization', { code: '1' })).status, 'not-computed');
+});
