@@ -4,7 +4,8 @@
 // S34.33c2: family P2 (condition group); S34.33c3: family P5 (records); S34.33d1: family P3, lab_vital_summary and lab_ranges;
 // S34.33d2: the rest of P3, chronic_control, guideline_adherence and derived_values;
 // S34.33d3: family P4 (eligibility rule), preventive_screening and vaccination_coverage;
-// S34.33d4a: family P6 (follow-up), readmission_drivers and medication_adherence, see below.
+// S34.33d4a: family P6 (follow-up), readmission_drivers and medication_adherence;
+// S34.33d4b: the rest of P6, pico_study, peco_study and kaplan_meier, see below.
 // Eligibility follows the analytic's own query. Where it cannot be repeated here (text mode, condition or date filter) the answer is not computed.
 const { setQualityRule } = require('./cohort-quality');
 
@@ -348,6 +349,56 @@ Object.assign(RULES, {
       },
       // a fill dated after the as-of date is not read by the analytic
       prepare: r => (mine(r) && fillDate(r) > asOf ? { resourceType: 'AfterAsOf' } : r),
+    };
+  },
+});
+
+// ---- S34.33d4b: the rest of P6. Index = first dated diagnosis of the condition; a condition with no date is `missing`, not guessed.
+const addDays = (d, n) => daysBefore(d, -n);
+const firstDx = (m, codes) => m.records.filter(r => r.resourceType === 'Condition' && codes.includes(codeOf(r)) && onset(r)).map(onset).sort()[0];
+const indexEl = codes => ({ key: 'index', label: 'Index diagnosis (dated)', resource: 'Condition', codes, needs: ['code', 'date'], required: true });
+
+// PICO / PECO: excluded = under 90 + days of follow-up, or exposure before the index date. Arms and early outcomes are not applied.
+const study = peco => ({ asOf, args = {} }) => {
+  const codes = pick(args), etype = peco && args.etype ? String(args.etype) : 'drug';
+  const iv = typedCodes(args.iv === undefined ? (etype === 'drug' ? '861007' : know().CONDITIONS.hypertension.code) : args.iv);
+  if (!iv.length || (etype !== 'drug' && etype !== 'dx')) return { notComputed: 'no exposure chosen' };
+  const days = Math.round(Math.min(Math.max(number(args.days, 365) || 365, 30), 1825));
+  const prior = (r, idx) => (etype === 'dx'
+    ? r.resourceType === 'Condition' && iv.includes(codeOf(r)) && onset(r) && onset(r) < idx
+    : RXS.includes(r.resourceType) && iv.includes(drugCodeOf(r)) && fillDate(r) && fillDate(r) < idx);
+  return {
+    types: ['Condition', ...(etype === 'drug' ? DRUG_TYPES : [])],
+    elements: [indexEl(codes)],
+    eligible: m => {
+      if (!m.records.some(r => r.resourceType === 'Condition' && codes.includes(codeOf(r)))) return 'no';
+      const idx = firstDx(m, codes);
+      if (!idx) return 'yes';
+      return addDays(idx, 90 + days) > asOf || m.records.some(r => prior(r, idx)) ? 'no' : 'yes';
+    },
+  };
+};
+
+Object.assign(RULES, {
+  pico_study: study(false),
+  peco_study: study(true),
+  // no minimum follow-up (censored instead). Excluded: index after the as-of date, death before the origin, and for readmission no discharge on or after the diagnosis.
+  kaplan_meier: ({ asOf, args = {} }) => {
+    const codes = pick(args), readmission = args.event === 'readmission';
+    return {
+      types: ['Patient', 'Condition', ...(readmission ? ['Encounter'] : [])],
+      elements: [indexEl(codes)],
+      eligible: m => {
+        if (!m.records.some(r => r.resourceType === 'Condition' && codes.includes(codeOf(r)))) return 'no';
+        let origin = firstDx(m, codes);
+        if (!origin) return 'yes';
+        if (readmission) {
+          origin = m.records.filter(r => r.resourceType === 'Encounter' && classOf(r) === 'IMP').map(r => String((r.period && r.period.end) || '').slice(0, 10)).filter(d => d && d >= origin).sort()[0];
+          if (!origin) return 'no';
+        }
+        const p = m.records.find(r => r.resourceType === 'Patient') || {}, died = String(p.deceasedDateTime || '').slice(0, 10);
+        return origin > asOf || (died.length === 10 && died < origin) ? 'no' : 'yes';
+      },
     };
   },
 });

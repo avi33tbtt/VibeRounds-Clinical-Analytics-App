@@ -141,3 +141,19 @@ test('P6 rules: index rule of the analytic (readmission, adherence)', async () =
   assert.deepEqual([re.population.eligible, re.output.denominator], [1, 1]);
   assert.equal((await run('medication_adherence', { drug: 'nope' })).status, 'not-computed');
 });
+
+test('P6 rules: studies and survival use the index date and follow-up', async () => {
+  const row = (patient, j) => ({ resource_type: j.resourceType, patient_id: patient, json_content: j });
+  const dx = (p, date) => row(p, { resourceType: 'Condition', id: `c-${p}`, subject: { reference: `Patient/${p}` }, code: { coding: [{ code: 'X1' }] }, ...(date ? { onsetDateTime: date } : {}) });
+  const who = ['p0', 'p1', 'p2', 'p3'];
+  const recs = [row('p3', { resourceType: 'Patient', id: 'p3', deceasedDateTime: '2019-01-01' }),
+    dx('p0', '2020-01-01'), dx('p1', '2025-10-01'), dx('p2'), dx('p3', '2020-01-01'),
+    row('p3', { resourceType: 'MedicationStatement', id: 'm', status: 'active', subject: { reference: 'Patient/p3' }, medicationCodeableConcept: { coding: [{ code: '861007' }] }, effectiveDateTime: '2019-06-01' })];
+  const db = { connect: async () => ({ release() {}, query: async (sql, params) => (/SELECT DISTINCT patient_id/.test(sql) ? { rows: who.map(patient_id => ({ patient_id })) } : { rows: params ? recs : [] }) }) };
+  registerQualityRules();
+  const run = (id, args = {}) => CQ.qualityFor(db, ctx, id, { mode: 'v4', args: { dxcodes: 'X1', ...args }, min: 1 });
+  const nums = q => [q.status, q.population.eligible, q.elements[0].missing, q.output.denominator];
+  for (const id of ['pico_study', 'peco_study']) assert.deepEqual(nums(await run(id)), ['computed', 2, 1, 1], id);
+  assert.deepEqual(nums(await run('kaplan_meier')), ['computed', 3, 1, 2]);
+  assert.equal((await run('kaplan_meier', { event: 'readmission' })).population.eligible, 1, 'only the undated one is left to resolve');
+});
