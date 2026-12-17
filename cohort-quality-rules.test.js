@@ -124,3 +124,20 @@ test('P4 rules: age, sex and condition decide; unknown is unresolved; no record 
   assert.equal((await run('vaccination_coverage', { vaccine: 'tdap' })).population.eligible, 2);
   assert.equal((await run('vaccination_coverage', { vaccine: 'custom' })).status, 'not-computed');
 });
+
+test('P6 rules: index rule of the analytic (readmission, adherence)', async () => {
+  const row = (patient, j) => ({ resource_type: j.resourceType, patient_id: patient, json_content: j });
+  const fill = (p, id, date) => row(p, { resourceType: 'MedicationStatement', id, status: 'active', subject: { reference: `Patient/${p}` }, medicationCodeableConcept: { coding: [{ code: '861007' }] }, ...(date ? { effectiveDateTime: date } : {}) });
+  const who = ['p0', 'p1', 'p2', 'p3'];
+  const recs = [...who.map(p => row(p, { resourceType: 'Patient', id: p, gender: 'female', birthDate: '1950-01-01' })),
+    fill('p0', 'a', '2025-01-01'), fill('p1', 'b', '2025-12-20'), fill('p2', 'c'),
+    row('p3', { resourceType: 'Encounter', id: 'e', status: 'finished', subject: { reference: 'Patient/p3' }, class: { code: 'IMP' }, period: { start: '2025-01-01', end: '2025-01-05' } })];
+  const db = { connect: async () => ({ release() {}, query: async (sql, params) => (/SELECT DISTINCT patient_id/.test(sql) ? { rows: who.map(patient_id => ({ patient_id })) } : { rows: params ? recs : [] }) }) };
+  registerQualityRules();
+  const run = (id, args = {}) => CQ.qualityFor(db, ctx, id, { mode: 'v4', args, min: 1 });
+  const adh = await run('medication_adherence');
+  assert.deepEqual([adh.population.eligible, adh.elements[0].present, adh.elements[0].missing, adh.output.denominator], [2, 1, 1, 1]);
+  const re = await run('readmission_drivers');
+  assert.deepEqual([re.population.eligible, re.output.denominator], [1, 1]);
+  assert.equal((await run('medication_adherence', { drug: 'nope' })).status, 'not-computed');
+});

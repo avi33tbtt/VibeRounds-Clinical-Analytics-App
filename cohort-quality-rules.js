@@ -3,7 +3,8 @@
 // S34.33c1: family P1 (patients): demographics, equity_check, region_payer, multimorbidity, high_utilizers, risk_stratification.
 // S34.33c2: family P2 (condition group); S34.33c3: family P5 (records); S34.33d1: family P3, lab_vital_summary and lab_ranges;
 // S34.33d2: the rest of P3, chronic_control, guideline_adherence and derived_values;
-// S34.33d3: family P4 (eligibility rule), preventive_screening and vaccination_coverage, see below.
+// S34.33d3: family P4 (eligibility rule), preventive_screening and vaccination_coverage;
+// S34.33d4a: family P6 (follow-up), readmission_drivers and medication_adherence, see below.
 // Eligibility follows the analytic's own query. Where it cannot be repeated here (text mode, condition or date filter) the answer is not computed.
 const { setQualityRule } = require('./cohort-quality');
 
@@ -315,6 +316,39 @@ Object.assign(RULES, {
     const keys = Object.prototype.hasOwnProperty.call(V, args.vaccine) ? [args.vaccine] : Object.keys(V);
     const codes = keys.flatMap(k => [V[k].code, ...(V[k].snomedDraft || [])]);
     return eligibility({ asOf, minAge: Math.min(...keys.map(k => VAX_MIN_AGE[k] || 0)), age: yearsByDays, record: recordEl('Immunization records', 'Immunization', codes, later(mode)) });
+  },
+});
+
+// ---- S34.33d4a: family P6 (follow-up). The index rule is the analytic's own.
+const RXS = ['MedicationRequest', 'MedicationStatement'];
+const fillDate = r => String(r.effectiveDateTime || r.authoredOn || '').slice(0, 10);   // as the importer fills prescribed_date
+const drugCodeOf = r => { const c = r.medicationCodeableConcept && list(r.medicationCodeableConcept.coding)[0]; return c && c.code; };
+
+Object.assign(RULES, {
+  // eligible: any inpatient stay with an end date (the analytic excludes no discharge for short follow-up). Unit = patient, not discharge.
+  readmission_drivers: () => {
+    const base = patientParts(['age', 'gender'], ['Encounter', 'Condition', ...DRUG_TYPES], [conditions, drugs]);
+    return { ...base, eligible: m => (m.records.some(r => r.resourceType === 'Encounter' && classOf(r) === 'IMP' && r.period && r.period.end) ? 'yes' : 'no') };
+  },
+  // eligible: a fill of the drug; a first fill less than one supply period before the as-of date = excluded (not evaluable)
+  medication_adherence: ({ asOf, args = {} }) => {
+    const typed = typedCodes(args.drugcodes), picked = typed.length ? typed : typedCodes(args.rxdrug);
+    const known = know().MEDICATIONS[args.drug || 'metformin'];
+    const codes = picked.length ? picked : known && [known.code];
+    if (!codes) return { notComputed: 'unknown medication' };
+    const supply = Math.min(Math.max(Math.round(number(args.supply, 30) || 30), 7), 180);
+    const mine = r => RXS.includes(r.resourceType) && codes.includes(drugCodeOf(r));
+    return {
+      types: DRUG_TYPES,
+      elements: [{ key: 'fill', label: 'Fills of the drug', resource: RXS, codes, needs: ['code', 'date'], required: true }],
+      eligible: m => {
+        if (!m.records.some(mine)) return 'no';
+        const first = m.records.filter(mine).map(fillDate).filter(Boolean).sort()[0];
+        return first && first > daysBefore(asOf, supply) ? 'no' : 'yes';
+      },
+      // a fill dated after the as-of date is not read by the analytic
+      prepare: r => (mine(r) && fillDate(r) > asOf ? { resourceType: 'AfterAsOf' } : r),
+    };
   },
 });
 
