@@ -82,3 +82,25 @@ test('P3 lab rules: eligible = patients with the test, usable = a number', async
   assert.deepEqual([all.population.eligible, all.output.denominator], [3, 2]);
   assert.equal((await run('lab_vital_summary', {}, 'v1')).status, 'not-computed');
 });
+
+test('P3 control and derived rules: condition group, window and eGFR inputs', async () => {
+  const T = require('./knowledge').terminology;
+  const row = (patient, j) => ({ resource_type: j.resourceType, patient_id: patient, json_content: j });
+  const dx = (p, key) => row(p, { resourceType: 'Condition', id: `${p}-${key}`, subject: { reference: `Patient/${p}` }, code: { coding: [{ code: T.CONDITIONS[key].code }] } });
+  const obs = (p, id, lab, value, date, unit) => row(p, { resourceType: 'Observation', id, status: 'final', subject: { reference: `Patient/${p}` }, code: { coding: [{ code: T.LABS[lab].code }] }, effectiveDateTime: date, valueQuantity: { value, ...(unit ? { unit } : {}) } });
+  const pt = (p, birthDate) => row(p, { resourceType: 'Patient', id: p, gender: 'female', birthDate });
+  const recs = [pt('p0', '1960-01-01'), pt('p1', '1960-01-01'), pt('p2', '2015-01-01'),
+    dx('p0', 'diabetes'), dx('p1', 'diabetes'), dx('p1', 'hypertension'),
+    obs('p0', 'a', 'hba1c', 6.5, '2025-06-01'), obs('p1', 'b', 'hba1c', 8, '2020-01-01'), obs('p1', 'c', 'sbp', 130, '2025-06-01'),
+    obs('p0', 'd', 'creatinine', 1, '2025-06-01'), obs('p1', 'e', 'creatinine', 90, '2025-06-01', 'umol/L'), obs('p2', 'f', 'creatinine', 1, '2025-06-01')];
+  const three = { connect: async () => ({ release() {}, query: async (sql, params) => (/SELECT DISTINCT patient_id/.test(sql) ? { rows: ['p0', 'p1', 'p2'].map(patient_id => ({ patient_id })) } : { rows: params ? recs : [] }) }) };
+  registerQualityRules();
+  const run = (id, args = {}, mode = 'v4') => CQ.qualityFor(three, ctx, id, { mode, args, min: 1 });
+  const nums = q => [q.status, q.population.eligible, q.output.denominator];
+  assert.deepEqual(nums(await run('chronic_control')), ['computed', 2, 1], 'old result is outside the window');
+  assert.deepEqual(nums(await run('chronic_control', {}, 'v2')), ['computed', 2, 2], 'V2 reads all results');
+  assert.deepEqual(nums(await run('guideline_adherence')), ['computed', 2, 1]);
+  assert.deepEqual(nums(await run('derived_values')), ['computed', 2, 1], 'child excluded, umol/L not usable');
+  assert.equal((await run('derived_values', {}, 'v2')).status, 'computed');
+  for (const [id, args] of [['chronic_control', { measure: 'custom' }], ['guideline_adherence', { loinc: '1-1' }]]) assert.equal((await run(id, args)).status, 'not-computed');
+});

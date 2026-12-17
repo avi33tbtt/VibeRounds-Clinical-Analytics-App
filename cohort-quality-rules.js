@@ -1,7 +1,8 @@
 'use strict';
 // Data Quality, Cohort: rules per catalog analytic (docs/DATA_QUALITY.md section 7). PROTOTYPE. Synthetic data only. Not for clinical use.
 // S34.33c1: family P1 (patients): demographics, equity_check, region_payer, multimorbidity, high_utilizers, risk_stratification.
-// S34.33c2: family P2 (condition group); S34.33c3: family P5 (records); S34.33d1: family P3, lab_vital_summary and lab_ranges, see below.
+// S34.33c2: family P2 (condition group); S34.33c3: family P5 (records); S34.33d1: family P3, lab_vital_summary and lab_ranges;
+// S34.33d2: the rest of P3, chronic_control, guideline_adherence and derived_values, see below.
 // Eligibility follows the analytic's own query. Where it cannot be repeated here (text mode, condition or date filter) the answer is not computed.
 const { setQualityRule } = require('./cohort-quality');
 
@@ -178,6 +179,83 @@ Object.assign(RULES, {
     return measured(l.display, typed.length ? typed : [l.code]);
   },
   lab_ranges: () => measured('Lab and vital results', null),
+});
+
+// ---- S34.33d2: the rest of P3. A time window of the analytic is applied before the check: a result outside it is not there (`noRecord`).
+const CUSTOM = { notComputed: 'a measure of your own is set; no data quality check for a custom measure' };
+const know = () => require('./knowledge').terminology;
+const resultDate = r => String(r.effectiveDateTime || r.issued || '').slice(0, 10);   // as the importer fills effective_date
+const monthsBefore = (asOf, n) => { const d = new Date(`${asOf}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 10); };
+const within = (asOf, from) => r => r.resourceType !== 'Observation' || (resultDate(r) > from && resultDate(r) <= asOf);
+const resultEl = (key, label, code, needs, extra) => ({ key, label, resource: 'Observation', codes: [code], needs, required: true, ...extra });
+// each measure's prepare keeps the other resource types as they are
+const inWindow = keep => r => (keep(r) ? numericOnly(r) : { resourceType: 'OutOfWindow' });
+
+// elements apply to the patients with that measure's condition; a patient with two conditions needs both results
+function measures(list, { dated, from, asOf }) {
+  const T = know(), has = (m, x) => hasDx(m, [T.CONDITIONS[x.condition].code]);
+  return {
+    types: ['Condition', 'Observation'],
+    elements: list.map(x => resultEl(x.lab, T.LABS[x.lab].display, T.LABS[x.lab].code, dated ? ['value', 'date', 'code'] : ['value', 'code'], { appliesTo: m => has(m, x) })),
+    eligible: m => (list.some(x => has(m, x)) ? 'yes' : 'no'),
+    prepare: dated ? inWindow(within(asOf, from)) : numericOnly,
+  };
+}
+
+// CKD-EPI inputs: latest creatinine (mg/dL or no unit, above 0) in the window, birth date, sex female or male; under 18 at the result = excluded
+function egfr(asOf, months) {
+  const code = know().LABS.creatinine.code, from = monthsBefore(asOf, months);
+  const creatinine = m => m.records.filter(r => r.resourceType === 'Observation' && codeOf(r) === code);
+  const patient = m => m.records.find(r => r.resourceType === 'Patient') || {};
+  const keep = inWindow(within(asOf, from));
+  return {
+    types: ['Patient', 'Observation'],
+    elements: [
+      resultEl('creatinine', 'eGFR: creatinine', code, ['value', 'date', 'code'], { unit: 'mg/dL' }),
+      { key: 'birthDate', label: 'eGFR: birth date', resource: 'Patient', field: 'birthDate', required: true },
+      { key: 'sex', label: 'eGFR: sex (female or male)', resource: 'Patient', field: '_q_sex', required: true },
+    ],
+    // a patient with any creatinine result is in the test group; one with results only outside the window is `noRecord`
+    eligible: m => {
+      const found = creatinine(m), outside = m.records.some(r => r.resourceType === 'OutOfWindow' && r.creatinine);
+      if (!found.length && !outside) return 'no';
+      const born = String(patient(m).birthDate || ''), last = found.map(resultDate).sort().pop();
+      return born && last && Number(last.slice(0, 4)) - Number(born.slice(0, 4)) - (last.slice(5) < born.slice(5, 10) ? 1 : 0) < 18 ? 'no' : 'yes';
+    },
+    prepare: r => {
+      if (r.resourceType === 'Patient') {
+        const sex = String(r.gender || '').toLowerCase();
+        return { ...r, ...(sex === 'female' || sex === 'male' ? { _q_sex: sex } : sex ? { _q_sex: 'unknown' } : {}) };
+      }
+      const kept = keep(r);
+      if (kept.resourceType === 'OutOfWindow') return { ...kept, creatinine: codeOf(r) === code };
+      const q = kept.valueQuantity;
+      if (codeOf(kept) !== code || !q) return kept;
+      if (!(q.value > 0)) { const { valueQuantity, ...rest } = kept; return rest; }
+      return q.unit || q.code ? kept : { ...kept, valueQuantity: { ...q, unit: 'mg/dL' } };
+    },
+  };
+}
+
+Object.assign(RULES, {
+  chronic_control: ({ mode, asOf, args = {} }) => {
+    if (mode === 'v1') return TEXT;
+    if (args.measure === 'custom') return CUSTOM;
+    const all = know().CONTROL_MEASURES, m = all[args.measure] || all.diabetes_hba1c;
+    // V4 / V5: latest result within 365 days; V2 / V3: all results, no date needed
+    return measures([m], later(mode) ? { dated: true, asOf, from: daysBefore(asOf, 366) } : { dated: false });
+  },
+  guideline_adherence: ({ asOf, args = {} }) => {
+    if (isSet(args, 'test', 'loinc')) return CUSTOM;
+    return measures(Object.values(know().CONTROL_MEASURES), { dated: true, asOf, from: monthsBefore(asOf, 12) });
+  },
+  // V4 / V5: the eGFR inputs only (CHA2DS2-VASc has its own group and is not covered). V2 / V3: CHA2DS2-VASc age and sex.
+  derived_values: ({ mode, asOf, args = {} }) => {
+    if (later(mode)) return egfr(asOf, Math.min(Math.max(Math.round(Number(args.months) || 12), 1), 120));
+    const af = know().CONDITIONS.afib.code;
+    const els = patientParts(['age', 'gender']);
+    return { ...els, types: ['Patient', 'Condition'], elements: els.elements.map(e => ({ ...e, label: `CHA2DS2-VASc: ${e.label.toLowerCase()}` })), eligible: inGroup([af]) };
+  },
 });
 
 function registerQualityRules() { for (const [id, rule] of Object.entries(RULES)) setQualityRule(id, rule); }
