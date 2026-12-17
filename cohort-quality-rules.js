@@ -1,7 +1,7 @@
 'use strict';
 // Data Quality, Cohort: rules per catalog analytic (docs/DATA_QUALITY.md section 7). PROTOTYPE. Synthetic data only. Not for clinical use.
 // S34.33c1: family P1 (patients): demographics, equity_check, region_payer, multimorbidity, high_utilizers, risk_stratification.
-// S34.33c2: family P2 (condition group); S34.33c3: family P5 (records), see below.
+// S34.33c2: family P2 (condition group); S34.33c3: family P5 (records); S34.33d1: family P3, lab_vital_summary and lab_ranges, see below.
 // Eligibility follows the analytic's own query. Where it cannot be repeated here (text mode, condition or date filter) the answer is not computed.
 const { setQualityRule } = require('./cohort-quality');
 
@@ -150,6 +150,34 @@ Object.assign(RULES, {
   // one episode = one inpatient discharge (class IMP with an end date)
   inpatient_trajectory: () => records([visitRec(['date'])], m => (classOf(m.records[0]) === 'IMP' && m.records[0].period && m.records[0].period.end ? 'yes' : 'no')),
   pathway_frequencies: () => records([dxRec(true), drugRec(true), procRec(true), visitRec(['date'])]),
+});
+
+// ---- S34.33d1: family P3 (measured value), the two lab analytics. Eligible = patients with a result of the test; usable = a number.
+// As the importer fills the value column (server.js): valueQuantity.value, else valueInteger, else valueString, when it reads as a number.
+const numericOnly = r => {
+  if (r.resourceType !== 'Observation') return r;
+  const q = r.valueQuantity, raw = q?.value ?? r.valueInteger ?? r.valueString;
+  if (raw !== undefined && raw !== null && raw !== '' && Number.isFinite(Number(raw))) return typeof q?.value === 'number' ? r : { ...r, valueQuantity: { ...q, value: Number(raw) } };
+  return Object.fromEntries(Object.entries(r).filter(([k]) => !/^(value[A-Z]|component$)/.test(k)));
+};
+function measured(label, codes) {
+  return {
+    types: ['Observation'],
+    elements: [{ key: 'result', label, resource: 'Observation', ...(codes ? { codes } : {}), needs: ['value', 'code'], required: true }],
+    eligible: m => (m.records.some(r => r.resourceType === 'Observation' && codeOf(r) && (!codes || codes.includes(codeOf(r)))) ? 'yes' : 'no'),
+    prepare: numericOnly,
+  };
+}
+
+Object.assign(RULES, {
+  // the test is chosen as the analytic does: typed codes, else the LOINC code of the picked lab
+  lab_vital_summary: ({ mode, args = {} }) => {
+    if (mode === 'v1') return TEXT;
+    const labs = require('./knowledge').terminology.LABS, l = labs[args.lab || 'hba1c'] || labs.hba1c;
+    const typed = String(args.code || '').split(',').map(s => s.trim()).filter(Boolean);
+    return measured(l.display, typed.length ? typed : [l.code]);
+  },
+  lab_ranges: () => measured('Lab and vital results', null),
 });
 
 function registerQualityRules() { for (const [id, rule] of Object.entries(RULES)) setQualityRule(id, rule); }

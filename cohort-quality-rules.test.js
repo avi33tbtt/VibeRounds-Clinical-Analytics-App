@@ -69,3 +69,16 @@ test('P5 rules: the unit is the record', async () => {
   assert.equal((await run('seasonal_pattern', { cls: 'AMB' })).population.eligible, 1);
   assert.equal((await run('medication_utilization', { code: '1' })).status, 'not-computed');
 });
+
+test('P3 lab rules: eligible = patients with the test, usable = a number', async () => {
+  const obs = (patient, id, extra) => ({ resource_type: 'Observation', patient_id: patient, json_content: { resourceType: 'Observation', id, status: 'final', subject: { reference: `Patient/${patient}` }, code: { coding: [{ code: 'L1' }] }, effectiveDateTime: '2020-01-01', ...extra } });
+  const recs = [obs('p0', 'o0', { valueQuantity: { value: 7 } }), obs('p1', 'o1', { valueString: 'high' }), obs('p0', 'o3', { effectiveDateTime: '2020-02-01', valueString: '6.5' }), obs('p2', 'o2', { code: { coding: [{ code: 'L2' }] }, valueQuantity: { value: 1 } })];
+  const three = { connect: async () => ({ release() {}, query: async (sql, params) => (/SELECT DISTINCT patient_id/.test(sql) ? { rows: ['p0', 'p1', 'p2'].map(patient_id => ({ patient_id })) } : { rows: params ? recs : [] }) }) };
+  registerQualityRules();
+  const run = (id, args = {}, mode = 'v2') => CQ.qualityFor(three, ctx, id, { mode, args, min: 1 });
+  const one = await run('lab_vital_summary', { code: 'L1' });
+  assert.deepEqual([one.population.eligible, one.elements[0].present, one.elements[0].missing, one.output.denominator], [2, 1, 1, 1]);
+  const all = await run('lab_ranges');
+  assert.deepEqual([all.population.eligible, all.output.denominator], [3, 2]);
+  assert.equal((await run('lab_vital_summary', {}, 'v1')).status, 'not-computed');
+});
