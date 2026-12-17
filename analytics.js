@@ -3937,7 +3937,8 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
     const sections = await runSections(a[FN[mode]](useArgs, ctx), ctx, drilldown);
     const scope = { patients: ctx.patients, cohort: ctx.cohort, population: ctx.population, batches: ctx.suffixes.map(s => s || '(legacy tables)'), asOf: ctx.asOf };
     if (ENRICHED.has(mode)) scope.enrich = { domains: ctx.enrich.domains, version: ctx.enrich.version, share: await enrichShare(ctx) };
-    return { success: true, id, title: a.title, mode, methodInfo: METHOD_INFO[mode], scope, sections };
+    const quality = await require('./cohort-quality').qualityFor(pool, ctx, id, { mode, args: useArgs });   // S34.33b
+    return { success: true, id, title: a.title, mode, methodInfo: METHOD_INFO[mode], scope, sections, quality };
   }
 
   async function demographics({ dim = 'gender', mode = 'v1', args = {}, ...scopeOpts }) {
