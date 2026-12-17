@@ -62,10 +62,10 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `code-picker-modal.seed.js` (11 lines)
 - `code-picker-ui.js` (233 lines): Shared code picker (task P5a, stage 1). window.VRCodePicker.mount(el, { domain, scope, onChange, status, storageKey, fetchFn })
 - `code-picker-ui.test.js` (114 lines): P5a stage 1: the shared code picker (code-picker-ui.js). Mounted on a blank div in jsdom with a mock server.
-- `cohort-quality-read.js` (83 lines): Data Quality, Cohort: the one place that reads the raw FHIR JSON of a scope for the quality object (tracker row S34.33a). PROTOTYPE. Synthetic data only. Not for clinical
+- `cohort-quality-read.js` (89 lines): Data Quality, Cohort: the one place that reads the raw FHIR JSON of a scope for the quality object (tracker row S34.33a). PROTOTYPE. Synthetic data only. Not for clinical
 - `cohort-quality-read.test.js` (5 lines): S34.33a: the Cohort raw-record reader for Data Quality. PROTOTYPE. Synthetic data only. Not for clinical use.
-- `cohort-quality-rules.js` (408 lines): Data Quality, Cohort: rules per catalog analytic (docs/DATA_QUALITY.md section 7). PROTOTYPE. Synthetic data only. Not for clinical use.
-- `cohort-quality-rules.test.js` (159 lines): S34.33c1: Data Quality rules for the patient-level Cohort analytics. PROTOTYPE. Synthetic data only. Not for clinical use.
+- `cohort-quality-rules.js` (440 lines): Data Quality, Cohort: rules per catalog analytic (docs/DATA_QUALITY.md section 7). PROTOTYPE. Synthetic data only. Not for clinical use.
+- `cohort-quality-rules.test.js` (176 lines): S34.33c1: Data Quality rules for the patient-level Cohort analytics. PROTOTYPE. Synthetic data only. Not for clinical use.
 - `cohort-quality.js` (75 lines): Data Quality, Cohort: builds the `quality` object of one catalog run (tracker row S34.33b). PROTOTYPE. Synthetic data only. Not for clinical use.
 - `cohort-quality.test.js` (40 lines): S34.33b: the quality object of a Cohort catalog run. PROTOTYPE. Synthetic data only. Not for clinical use.
 - `cohort-specs-routes.js` (48 lines): Which analytics specs can a cohort feed? Route (S7.09c4c). GET /api/cohorts/:id/specs -> { success, result }, result as spec-cohort.js `countPopulationSpecs`

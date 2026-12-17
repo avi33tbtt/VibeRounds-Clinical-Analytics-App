@@ -157,3 +157,20 @@ test('P6 rules: studies and survival use the index date and follow-up', async ()
   assert.deepEqual(nums(await run('kaplan_meier')), ['computed', 3, 1, 2]);
   assert.equal((await run('kaplan_meier', { event: 'readmission' })).population.eligible, 1, 'only the undated one is left to resolve');
 });
+
+test('P7 coverage rules: the unit is the record, payer and start date needed', async () => {
+  const cov = (id, extra) => ({ resource_type: 'Coverage', patient_id: 'p0', json_content: { resourceType: 'Coverage', id, status: 'active', ...extra } });
+  const recs = [cov('a', { payer: 'private', start: '2020-01-01' }), cov('b', { payer: 'public', start: '2019-01-01', end: '2019-12-31' }), cov('c', { start: '2020-01-01' }), cov('d', { payer: 'x', status: 'draft' }),
+    { resource_type: 'Encounter', patient_id: 'p0', json_content: { resourceType: 'Encounter', id: 'e', status: 'finished', subject: { reference: 'Patient/p0' }, class: { code: 'IMP' }, period: { start: '2025-01-01', end: '2025-01-04' } } }];
+  let sql = '';
+  const db = { connect: async () => ({ release() {}, query: async (q, params) => { if (/SELECT DISTINCT patient_id/.test(q)) return { rows: [{ patient_id: 'p0' }] }; if (params) sql = q; return { rows: params ? recs : [] }; } }) };
+  registerQualityRules();
+  const run = (id, mode = 'v4') => CQ.qualityFor(db, ctx, id, { mode, args: {}, min: 1 });
+  const nums = q => [q.status, q.population.eligible, q.output.denominator];
+  assert.deepEqual(nums(await run('payer_mix', 'v2')), ['computed', 3, 2]);
+  assert.match(sql, /FROM cv WHERE patient_id/);
+  assert.deepEqual(nums(await run('payer_mix')), ['computed', 2, 1]);
+  assert.deepEqual(nums(await run('utilization_by_payer')), ['computed', 2, 1]);
+  assert.deepEqual(nums(await run('coverage_continuity')), ['computed', 3, 2]);
+  assert.deepEqual(nums(await run('readmission_by_payer')), ['computed', 4, 3]);
+});

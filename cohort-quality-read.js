@@ -14,12 +14,18 @@ const SOURCES = {   // FHIR resource type: [scope view, JSON column]
   Patient: ['p', 'pj'], Condition: ['dx', 'j'], Observation: ['ob', 'j'], MedicationRequest: ['rx', 'j'],
   Procedure: ['pr', 'j'], Encounter: ['en', 'j'], AllergyIntolerance: ['al', 'j'], Immunization: ['im', 'j'],
 };
+// S34.33d5a: the insurance views hold columns, not FHIR JSON, so the record is built from the columns the analytic itself reads.
+// Not real FHIR resources, and read only when a rule asks for them.
+const INSURANCE = {
+  Coverage: ['cv', "jsonb_strip_nulls(jsonb_build_object('resourceType', 'Coverage', 'id', fhir_resource_id, 'status', status, 'payer', payer_type_code, 'start', period_start::date, 'end', period_end::date))"],
+};
 
 // The only text built from input is taken from SOURCES; the patient ids travel as ONE bound parameter ($1) and the limit as $2.
 function buildRecordsSql(scopeWith, types) {
   const parts = types.map(t => {
-    if (!Object.prototype.hasOwnProperty.call(SOURCES, t)) throw new Error('Unknown resource type');
-    const [view, col] = SOURCES[t];
+    const from = Object.prototype.hasOwnProperty.call(SOURCES, t) ? SOURCES : INSURANCE;
+    if (!Object.prototype.hasOwnProperty.call(from, t)) throw new Error('Unknown resource type');
+    const [view, col] = from[t];
     return `SELECT '${t}' AS resource_type, patient_id, ${col} AS json_content FROM ${view} WHERE patient_id = ANY($1::text[])`;
   });
   return `${scopeWith} SELECT resource_type, patient_id, json_content FROM (${parts.join(' UNION ALL ')}) q ORDER BY patient_id, resource_type LIMIT $2`;
@@ -52,7 +58,7 @@ async function readScopeRecords(client, ctx, { types = Object.keys(SOURCES), max
   return { members: ids.map(id => ({ id, records: byId.get(id) })), tooMany: false };
 }
 
-module.exports = { buildRecordsSql, readScopeRecords, SOURCES, MAX_RECORDS };
+module.exports = { buildRecordsSql, readScopeRecords, SOURCES, INSURANCE, MAX_RECORDS };
 
 module.exports.selftest = async () => {
   const assert = require('assert');

@@ -5,7 +5,8 @@
 // S34.33d2: the rest of P3, chronic_control, guideline_adherence and derived_values;
 // S34.33d3: family P4 (eligibility rule), preventive_screening and vaccination_coverage;
 // S34.33d4a: family P6 (follow-up), readmission_drivers and medication_adherence;
-// S34.33d4b: the rest of P6, pico_study, peco_study and kaplan_meier, see below.
+// S34.33d4b: the rest of P6, pico_study, peco_study and kaplan_meier;
+// S34.33d5a: family P7 (insurance), the four coverage analytics, see below.
 // Eligibility follows the analytic's own query. Where it cannot be repeated here (text mode, condition or date filter) the answer is not computed.
 const { setQualityRule } = require('./cohort-quality');
 
@@ -401,6 +402,37 @@ Object.assign(RULES, {
       },
     };
   },
+});
+
+// ---- S34.33d5a: family P7, coverage analytics. Unit = record. Records come from the cv view (see cohort-quality-read.js).
+// A patient with no coverage record ('no_coverage_record' in the analytic) has no record here, so is not counted.
+const fieldEl = (key, label, resource, field) => ({ key, label, resource, field, required: true });
+const payerEl = fieldEl('payer', 'Payer type', 'Coverage', 'payer');
+const startEl = fieldEl('start', 'Coverage start date', 'Coverage', 'start');
+const IGNORED = ['entered-in-error', 'draft'];
+// `on` set = only coverage in force that day; one with no start date stays eligible and shows as missing
+const coverageOk = (r, on) => !IGNORED.includes(r.status) && !(on && ((r.start && r.start > on) || (r.end && r.end < on)));
+function coverage(elements, on) {
+  return { unit: 'record', types: ['Coverage'], elements, eligible: m => (coverageOk(m.records[0], on) ? 'yes' : 'no') };
+}
+
+Object.assign(RULES, {
+  payer_mix: ({ mode, asOf, args = {} }) => (later(mode)
+    ? coverage([payerEl, startEl], /^\d{4}-\d{2}-\d{2}$/.test(args.on || '') ? args.on : asOf)
+    : coverage([payerEl])),
+  coverage_continuity: () => coverage([payerEl, startEl]),
+  utilization_by_payer: ({ mode, asOf }) => (later(mode) ? coverage([payerEl, startEl], asOf) : coverage([payerEl])),
+  // two kinds of record: inpatient discharges (end date) and coverage periods (payer, start)
+  readmission_by_payer: () => ({
+    unit: 'record',
+    types: ['Encounter', 'Coverage'],
+    elements: [{ key: 'discharge', label: 'Inpatient discharges', resource: 'Encounter', needs: ['date'], required: true }, payerEl, startEl],
+    eligible: m => {
+      const r = m.records[0];
+      if (r.resourceType === 'Coverage') return coverageOk(r) ? 'yes' : 'no';
+      return classOf(r) === 'IMP' && r.period && r.period.end ? 'yes' : 'no';
+    },
+  }),
 });
 
 function registerQualityRules() { for (const [id, rule] of Object.entries(RULES)) setQualityRule(id, rule); }
