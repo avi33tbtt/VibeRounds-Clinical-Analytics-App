@@ -32,6 +32,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
 | which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `case-file-ui.js` (Import data tab card), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js`, `case-file-ui.test.js`; the same route and card also answer which analytics specs the files can feed (S7.09c3): `spec-check.js`, `case-file-spec.check.py` (browser check) |
+| Data Quality: raw FHIR JSON of a scope, paged, read-only (S34.33a) | `cohort-quality-read.js`, `cohort-quality-read.test.js`, `dq-copy/` |
 | what the Marketplace offers and what an admin installed (S3.11) | `market-install.js` (verified offer list of disease modules, install record with who and when, pinned copies, tampered file refused), `market-routes.js` (admin routes `/api/market/*`, permission `market:admin`, audit `market.*` in `security.js`), `market-active.js` (where the installs live, which modules are on), `disease-module.js` `startup` (installed modules read once at server start, S3.11c2b), `market-use.test.js`, `market-use.check.py` (browser check across restarts), `hf-dashboard.check.py` (browser check with PostgreSQL: heart failure playbook absent on a clean app, present after install, gone after remove, S13.07c), `market-ui.js` (Import data tab card, S3.11c1), `market-ui.test.js`, `market-ui.check.py` (browser check), `connectome/marketplace/` (VCC reader and sync copies, never edit), `market-install.test.js`, `market-routes.test.js` (`npm run test:market`) |
 | the Marketplace analytics-spec reader copy (S7.09c1) | `market-copy/` (byte copies from Marketplace, never edit; `PROVENANCE.json`), `market-copy-sync.js` (`node market-copy-sync.js <clone>`, `--check <clone>`), `market-copy.test.js` (`npm run test:market-copy`) |
 | which analytics specs a case file can feed (S7.09c2) | `spec-check.js` (pure: ready, partial, missing, refused per spec for the Cohort app; `countSpecs` counts them over many patients, S7.09c4a), `spec-check.test.js`, `spec-count.test.js` (`npm run test:specs`); `spec-cohort.js` reads a population's tables read-only and counts (S7.09c4b), `spec-cohort.test.js` (`npm run test:spec-cohort`, needs `TEST_DATABASE_URL`); `cohort-specs-routes.js` (route `GET /api/cohorts/:id/specs`, read-only, S7.09c4c), `cohort-specs-ui.js` (card under Existing Cohorts), `cohort-specs-routes.test.js`, `cohort-specs-ui.test.js` (`npm run test:cohort-specs`), `cohort-specs.check.py` (browser check, needs `TEST_DATABASE_URL`) |
@@ -76,6 +77,8 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `disease-sql-check.js` (438 lines)
 - `disease-v1-check.js` (36 lines)
 - `diseases.js` (1815 lines): Vibe Rounds: disease profiles (plan chunk 0.1). Pure functions, no database, no network.
+- `dq-copy-sync.js` (78 lines): S34.30b: byte-identical copy of the Case app's data-quality.js into dq-copy/ with dq-copy/PROVENANCE.json (Case commit, sha256).
+- `dq-copy.test.js` (46 lines): S34.30b: the Data Quality copy and its provenance. PROTOTYPE. Synthetic data only. Not for clinical use.
 - `drug-codes-sql-check.js` (70 lines): p1..p12 have diabetes (onset 2024-01-01). p1..p10 get drug 1 every 30 days from 2024-02-01 (p9, p10 stop after two fills); p1..p4 start drug 2 later; p5 starts it first.
 - `e2e-cohort-binding.js` (76 lines): End-to-end check of cohort <-> population binding against a RUNNING server (default http://localhost:3055) with
 - `ehr-private-address.test.js` (58 lines): S8.15g5b (finding 18): the FHIR fetch refuses names that lead to a private network. No database; DNS is faked.
@@ -151,7 +154,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `vaccine-custom-sql-check.js` (61 lines): id, sex, birth, diabetes?, [dose dates]
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (54 lines)
-- `ARCHITECTURE.md` (357 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (358 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
@@ -206,7 +209,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 
 ### `docs/`
 - `CASE_COHORT_PARITY.md` (104 lines): Case app and cohort app: parity of the DM2 and HTN analytics
-- `DATA_QUALITY.md` (106 lines): Data Quality Engine: design (S34.26 / DQ1)
+- `DATA_QUALITY.md` (108 lines): Data Quality Engine: design (S34.26 / DQ1)
 - `DISEASE_MODULE_DESIGN.md` (35 lines): Disease Module: Design (1 page)
 - `HOW_TO_ADD_A_DISEASE.md` (36 lines): How to add a disease
 - `IMPORT_TRAPS.md` (19 lines): Import traps (CIO row 0b.4)
@@ -225,6 +228,10 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `PHASE2-BLOCKS.md` (94 lines): Phase 2: data discovery, blocks, code picker
 - `PHASE3-5.md` (103 lines): Phases 3 to 5: logic, run, English to query, polish
 - `REFERENCE.md` (66 lines): Order, tests, risks, P0a inventory
+
+### `dq-copy/`
+- `data-quality.js` (641 lines): Data Quality Engine, part 1: structural validation of FHIR resources (tracker row S34.27 / DQ2; design: docs/DATA_QUALITY.md section 3).
+- `PROVENANCE.json` (13 lines)
 
 ### `fixtures/`
 - `insurance-bundle.json` (400 lines)
