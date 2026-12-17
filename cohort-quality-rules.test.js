@@ -104,3 +104,23 @@ test('P3 control and derived rules: condition group, window and eGFR inputs', as
   assert.equal((await run('derived_values', {}, 'v2')).status, 'computed');
   for (const [id, args] of [['chronic_control', { measure: 'custom' }], ['guideline_adherence', { loinc: '1-1' }]]) assert.equal((await run(id, args)).status, 'not-computed');
 });
+
+test('P4 rules: age, sex and condition decide; unknown is unresolved; no record is not an exclusion', async () => {
+  const T = require('./knowledge').terminology;
+  const row = (patient, j) => ({ resource_type: j.resourceType, patient_id: patient, json_content: j });
+  const pt = (p, extra) => row(p, { resourceType: 'Patient', id: p, ...extra });
+  const who = ['p0', 'p1', 'p2', 'p3'];
+  const recs = [pt('p0', { gender: 'female', birthDate: '1960-05-05' }), pt('p1', { gender: 'male', birthDate: '1960-05-05' }),
+    pt('p2', { gender: 'female' }), pt('p3', { gender: 'female', birthDate: '2022-01-01' }),
+    row('p0', { resourceType: 'Procedure', id: 'pr', status: 'completed', subject: { reference: 'Patient/p0' }, code: { coding: [{ code: T.PROCEDURES.mammography.code }] }, performedDateTime: '2025-01-01' }),
+    row('p0', { resourceType: 'Immunization', id: 'im', status: 'completed', patient: { reference: 'Patient/p0' }, vaccineCode: { coding: [{ code: '140' }] }, occurrenceDateTime: '2025-10-01' })];
+  const db = { connect: async () => ({ release() {}, query: async (sql, params) => (/SELECT DISTINCT patient_id/.test(sql) ? { rows: who.map(patient_id => ({ patient_id })) } : { rows: params ? recs : [] }) }) };
+  registerQualityRules();
+  const run = (id, args = {}) => CQ.qualityFor(db, ctx, id, { mode: 'v4', args, min: 1 });
+  const nums = q => [q.status, q.population.eligible, q.population.unresolved, q.output.denominator, q.elements[0].present];
+  assert.deepEqual(nums(await run('preventive_screening')), ['computed', 1, 1, 1, 1]);
+  assert.deepEqual(nums(await run('preventive_screening', { screen: 'custom', codes: 'zzz', sex: 'male' })), ['computed', 1, 0, 1, 0]);
+  assert.deepEqual(nums(await run('vaccination_coverage', { vaccine: 'influenza' })), ['computed', 3, 1, 3, 1]);
+  assert.equal((await run('vaccination_coverage', { vaccine: 'tdap' })).population.eligible, 2);
+  assert.equal((await run('vaccination_coverage', { vaccine: 'custom' })).status, 'not-computed');
+});

@@ -2,7 +2,8 @@
 // Data Quality, Cohort: rules per catalog analytic (docs/DATA_QUALITY.md section 7). PROTOTYPE. Synthetic data only. Not for clinical use.
 // S34.33c1: family P1 (patients): demographics, equity_check, region_payer, multimorbidity, high_utilizers, risk_stratification.
 // S34.33c2: family P2 (condition group); S34.33c3: family P5 (records); S34.33d1: family P3, lab_vital_summary and lab_ranges;
-// S34.33d2: the rest of P3, chronic_control, guideline_adherence and derived_values, see below.
+// S34.33d2: the rest of P3, chronic_control, guideline_adherence and derived_values;
+// S34.33d3: family P4 (eligibility rule), preventive_screening and vaccination_coverage, see below.
 // Eligibility follows the analytic's own query. Where it cannot be repeated here (text mode, condition or date filter) the answer is not computed.
 const { setQualityRule } = require('./cohort-quality');
 
@@ -255,6 +256,65 @@ Object.assign(RULES, {
     const af = know().CONDITIONS.afib.code;
     const els = patientParts(['age', 'gender']);
     return { ...els, types: ['Patient', 'Condition'], elements: els.elements.map(e => ({ ...e, label: `CHA2DS2-VASc: ${e.label.toLowerCase()}` })), eligible: inGroup([af]) };
+  },
+});
+
+// ---- S34.33d3: family P4 (eligibility rule). Age, sex and condition decide; a fact the rule needs but the record lacks = unresolved.
+// No screening or vaccine record is the gap being counted, never an exclusion: records are reported only (any date).
+const VAX_MIN_AGE = { influenza: 0.5, tdap: 11, covid19: 5 };   // as VAX_MIN_AGE in analytics.js
+const completedYears = (born, asOf) => Number(asOf.slice(0, 4)) - Number(born.slice(0, 4)) - (asOf.slice(5) < born.slice(5) ? 1 : 0);
+const yearsByDays = (born, asOf) => (Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${born}T00:00:00Z`)) / 86400000 / 365.25;
+const fullDate = d => (/^\d{4}/.test(d || '') ? `${d}-01-01`.slice(0, 10) : null);
+const typedCodes = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
+const number = (v, d) => (String(v ?? '').trim() === '' ? d : Number(v));
+const conditionCode = key => { const k = String(key || '').trim(), C = know().CONDITIONS; return k && (Object.prototype.hasOwnProperty.call(C, k) ? C[k].code : k); };
+
+function eligibility({ asOf, sex, minAge = 0, maxAge = null, age = completedYears, condition, record }) {
+  return {
+    types: ['Patient', record.resource, ...(condition ? ['Condition'] : [])],
+    elements: [{ ...record, required: false }],
+    eligible: m => {
+      if (condition && !hasDx(m, [condition])) return 'no';
+      const p = m.records.find(r => r.resourceType === 'Patient') || {};
+      const born = fullDate(p.birthDate), g = String(p.gender || '').toLowerCase();
+      let open = false;
+      if (sex) { if (g === 'female' || g === 'male') { if (g !== sex) return 'no'; } else open = true; }
+      if (!born) open = true;
+      else { const a = age(born, asOf); if (a < minAge || (maxAge !== null && a > maxAge)) return 'no'; }
+      return open ? 'unknown' : 'yes';
+    },
+  };
+}
+const KIND_RESOURCE = { pr: 'Procedure', ob: 'Observation', im: 'Immunization' };
+const recordEl = (label, resource, codes, dated) => ({ key: 'record', label: `${label} (any date)`, resource, codes, needs: dated ? ['code', 'date'] : ['code'] });
+
+Object.assign(RULES, {
+  preventive_screening: ({ mode, asOf, args = {} }) => {
+    if (mode === 'v1') return TEXT;
+    const T = know();
+    if (args.screen !== 'custom') {
+      const sc = T.SCREENINGS[args.screen] || T.SCREENINGS.mammogram;
+      return eligibility({ asOf, sex: sc.gender, minAge: sc.minAge, maxAge: sc.maxAge, record: recordEl('Screening procedures', 'Procedure', [T.PROCEDURES[sc.proc].code], later(mode)) });
+    }
+    const [pickKind, pickCode] = String(args.item || '').split('|');
+    const typed = typedCodes(args.codes), codes = typed.length ? typed : typedCodes(pickCode);
+    const resource = KIND_RESOURCE[typed.length ? (args.kind || 'pr') : pickKind];
+    if (!resource || !codes.length) return { notComputed: 'no screening code chosen' };
+    return eligibility({ asOf, sex: args.sex || null, minAge: number(args.minAge, 0), maxAge: number(args.maxAge, 120), condition: conditionCode(args.condition), record: recordEl('Screening records', resource, codes, later(mode)) });
+  },
+  // one object for all chosen vaccines: eligible = old enough for at least one of them
+  vaccination_coverage: ({ mode, asOf, args = {} }) => {
+    if (mode === 'v1') return TEXT;
+    if (args.vaccine === 'custom') {
+      const typed = typedCodes(args.vxcodes), codes = typed.length ? typed : typedCodes(args.vxitem);
+      if (!codes.length) return { notComputed: 'no vaccine code chosen' };
+      return eligibility({ asOf, sex: args.vsex || null, minAge: number(args.vminAge, 0), maxAge: number(args.vmaxAge, 120), age: (b, d) => Math.floor(yearsByDays(b, d)),
+        condition: conditionCode(args.vcondition), record: recordEl('Immunization records', 'Immunization', codes, later(mode)) });
+    }
+    const V = know().IMMUNIZATIONS;
+    const keys = Object.prototype.hasOwnProperty.call(V, args.vaccine) ? [args.vaccine] : Object.keys(V);
+    const codes = keys.flatMap(k => [V[k].code, ...(V[k].snomedDraft || [])]);
+    return eligibility({ asOf, minAge: Math.min(...keys.map(k => VAX_MIN_AGE[k] || 0)), age: yearsByDays, record: recordEl('Immunization records', 'Immunization', codes, later(mode)) });
   },
 });
 
