@@ -49,7 +49,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `vibe-rounds-project-patterns-approach.html` (608 lines): Vibe Rounds: pattern encyclopedia, article, plan and build chunks (11 of 13 done)
 - `abdm-import.test.js` (80 lines): S34.15e: the importer takes the synthetic ABDM document bundles (synthetic-abdm.js, one per hiType per patient) through POST /api/import-fhir.
 - `allergy-custom-sql-check.js` (52 lines)
-- `analytics.js` (4606 lines): analytics.js: the analytics engine and everything it registers, in one file
+- `analytics.js` (4607 lines): analytics.js: the analytics engine and everything it registers, in one file
 - `batch-reserved.test.js` (53 lines): FHIR_EMR_INTEGRATION.md EMR-1: the batch names `emr` and `emr_<number>` are refused for import and delete. Starts the real server on a REAL database.
 - `case-explorer-link.test.js` (44 lines): Row L3b: explorer "Open in Case app". Written, not run.
 - `case-file-routes.js` (47 lines): Check a case file, route (S3.09b). POST /api/case-file/check: one FHIR Bundle in, { success, result, specs } out, result as slice-check.js `checkModules`,
@@ -64,6 +64,8 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `code-picker-ui.test.js` (114 lines): P5a stage 1: the shared code picker (code-picker-ui.js). Mounted on a blank div in jsdom with a mock server.
 - `cohort-quality-read.js` (83 lines): Data Quality, Cohort: the one place that reads the raw FHIR JSON of a scope for the quality object (tracker row S34.33a). PROTOTYPE. Synthetic data only. Not for clinical
 - `cohort-quality-read.test.js` (5 lines): S34.33a: the Cohort raw-record reader for Data Quality. PROTOTYPE. Synthetic data only. Not for clinical use.
+- `cohort-quality-rules.js` (119 lines): Data Quality, Cohort: rules per catalog analytic (docs/DATA_QUALITY.md section 7). PROTOTYPE. Synthetic data only. Not for clinical use.
+- `cohort-quality-rules.test.js` (51 lines): S34.33c1: Data Quality rules for the patient-level Cohort analytics. PROTOTYPE. Synthetic data only. Not for clinical use.
 - `cohort-quality.js` (75 lines): Data Quality, Cohort: builds the `quality` object of one catalog run (tracker row S34.33b). PROTOTYPE. Synthetic data only. Not for clinical use.
 - `cohort-quality.test.js` (40 lines): S34.33b: the quality object of a Cohort catalog run. PROTOTYPE. Synthetic data only. Not for clinical use.
 - `cohort-specs-routes.js` (48 lines): Which analytics specs can a cohort feed? Route (S7.09c4c). GET /api/cohorts/:id/specs -> { success, result }, result as spec-cohort.js `countPopulationSpecs`
@@ -158,7 +160,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `vaccine-custom-sql-check.js` (61 lines): id, sex, birth, diabetes?, [dose dates]
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (54 lines)
-- `ARCHITECTURE.md` (367 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (369 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo

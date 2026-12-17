@@ -54,7 +54,7 @@ async function qualityFor(readPool, ctx, id, { mode, args, min = MIN_CELL_FLOOR 
   if (!rule) return DQ.notComputed('no data quality rule for this output');
   let client = null;
   try {
-    const parts = rule({ mode, asOf: ctx.asOf, args });
+    const parts = rule({ mode, asOf: ctx.asOf, args: args || {}, firstLine: ctx.firstLine });
     if (parts && parts.notComputed) return DQ.notComputed(String(parts.notComputed).slice(0, 200));
     client = await readPool.connect();
     await client.query('BEGIN READ ONLY');

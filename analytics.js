@@ -4269,6 +4269,7 @@ function register(app, pool, helpers = {}) {
 }
 
 module.exports = register;
+module.exports.pickCondition = pickCondition;   // S34.33c2: the data quality rules reuse it
 module.exports.createEngine = createEngine;
 module.exports.normalizeConcept = normalizeConcept;
 module.exports.CATALOG = CATALOG;

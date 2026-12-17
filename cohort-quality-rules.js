@@ -1,6 +1,7 @@
 'use strict';
 // Data Quality, Cohort: rules per catalog analytic (docs/DATA_QUALITY.md section 7). PROTOTYPE. Synthetic data only. Not for clinical use.
 // S34.33c1: family P1 (patients): demographics, equity_check, region_payer, multimorbidity, high_utilizers, risk_stratification.
+// S34.33c2: family P2 (condition group), see below.
 // Eligibility follows the analytic's own query. Where it cannot be repeated here (text mode, condition or date filter) the answer is not computed.
 const { setQualityRule } = require('./cohort-quality');
 
@@ -69,6 +70,49 @@ const RULES = {
   high_utilizers: () => patientParts([], ['Encounter'], [encounters]),
   risk_stratification: () => patientParts([], ['Condition', ...DRUG_TYPES], [conditions, drugs]),
 };
+
+// ---- S34.33c2: family P2 (condition group). No record is not an exclusion for a "% with X" output: elements are reported only.
+// Codes are matched as the store does (first coding of the Condition). V3 / V5 check the source codes, not the enriched ones.
+const codeOf = r => { const c = r.code && list(r.code.coding)[0]; return c && c.code; };
+const onset = r => String(r.onsetDateTime || r.recordedDate || '').slice(0, 10);
+const daysBefore = (asOf, n) => new Date(Date.parse(`${asOf}T00:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
+const hasDx = (m, codes, latest) => m.records.some(r => r.resourceType === 'Condition' && (!codes || codes.includes(codeOf(r))) && codeOf(r) && (!latest || (onset(r) && onset(r) <= latest)));
+const dated = seen('condition', 'Conditions', 'Condition', ['code', 'date']);
+
+function group({ elements, eligible }) {
+  return { types: ['Condition', ...(elements.includes(drugs) ? DRUG_TYPES : []), ...(elements.some(e => e.resource === 'Encounter') ? ['Encounter'] : [])], elements, eligible: eligible || (() => 'yes') };
+}
+const inGroup = (codes, latest) => m => (hasDx(m, codes, latest) ? 'yes' : 'no');
+const pick = a => require('./analytics').pickCondition(a).codes;   // the analytic's own choice of condition codes
+
+Object.assign(RULES, {
+  condition_prevalence: ({ mode }) => (mode === 'v1' ? TEXT : group({ elements: [mode === 'v4' || mode === 'v5' ? dated : conditions] })),
+  comorbidity: ({ mode }) => (mode === 'v1' ? TEXT : group({ elements: [mode === 'v4' || mode === 'v5' ? dated : conditions] })),
+  // onset known and at least 2 years of follow-up
+  chronic_candidates: ({ asOf }) => group({ elements: [dated, drugs], eligible: inGroup(null, daysBefore(asOf, 730)) }),
+  treatment_patterns: ({ mode, args = {} }) => (mode === 'v1' ? TEXT : group({ elements: [conditions, drugs], eligible: inGroup(pick({ concept: args.concept, dxcodes: args.dxcodes })) })),
+  treatment_links: () => group({ elements: [dated, drugs] }),
+  medication_sequence: ({ args = {}, firstLine }) => {
+    const one = args.concept && args.concept !== 'all' ? args.concept : null;
+    let codes = null;
+    if (String(args.dxcodes || '').trim()) codes = pick({ dxcodes: args.dxcodes });
+    else if (one) codes = pick({ concept: one });
+    else if (!String(args.earlier || '').trim()) {   // every condition of the treatment map that has a drug pair
+      const T = require('./knowledge').terminology;
+      codes = Object.entries(firstLine || T.TREATMENT_MAP).filter(([k, d]) => T.CONDITIONS[k] && d.length > 1).map(([k]) => T.CONDITIONS[k].code);
+    }
+    return group({ elements: [conditions, drugs], eligible: codes ? inGroup(codes) : null });
+  },
+  // index = first dated diagnosis; only patients with a full window before the as-of date
+  checkpoint_timing: ({ asOf, args = {} }) => {
+    const codes = pick(args), n = Math.floor(Number(args.window)), w = Math.min(1825, Math.max(7, n || 90));
+    const cut = daysBefore(asOf, w);
+    return group({ elements: [dated, encounters], eligible: m => {
+      const first = m.records.filter(r => r.resourceType === 'Condition' && codes.includes(codeOf(r)) && onset(r)).map(onset).sort()[0];
+      return first && first <= cut ? 'yes' : 'no';
+    } });
+  },
+});
 
 function registerQualityRules() { for (const [id, rule] of Object.entries(RULES)) setQualityRule(id, rule); }
 
