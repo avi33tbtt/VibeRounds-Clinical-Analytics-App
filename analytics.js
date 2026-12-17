@@ -4165,6 +4165,7 @@ function createEngine(pool, { sanitizeBatchId = s => String(s).replace(/[^a-zA-Z
 function register(app, pool, helpers = {}) {
   const readPool = helpers.readPool || pool;              // SELECT-only connection for cohort SQL and analytics (see db-readonly.sql)
   const engine = createEngine(readPool, helpers);
+  require('./cohort-quality-rules').registerQualityRules();   // S34.33c
   const { generateBundle } = require('./synthetic');
   const fail = (res, label, err) => { console.error(`${label}:`, err); res.status(err.status || 500).json({ success: false, error: err.status ? err.message : `${label} failed`, details: err.message }); };
   const scopeOf = b => ({ batchId: b.batchId, batchGroup: b.batchGroup, cohortId: b.cohortId, useCohort: true }); // analytics run on cohortId, else the most recently updated active cohort

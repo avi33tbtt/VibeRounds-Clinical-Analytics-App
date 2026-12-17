@@ -32,7 +32,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 | EMR feed contract | `FHIR_EMR_INTEGRATION.md`, `emr-rows.test.js`, `emr-readonly.test.js` |
 | design | `docs/DISEASE_MODULE_DESIGN.md`, `docs/CASE_COHORT_PARITY.md` |
 | which disease modules suit a patient (S3.09a) | `slice-check.js`, `case-file-routes.js` (POST /api/case-file/check), `case-file-ui.js` (Import data tab card), `connectome/PROVENANCE.json` (copies from VCC, never edit), `slice-check.test.js`, `case-file-routes.test.js`, `case-file-ui.test.js`; the same route and card also answer which analytics specs the files can feed (S7.09c3): `spec-check.js`, `case-file-spec.check.py` (browser check) |
-| Data Quality: raw FHIR JSON of a scope, paged, read-only (S34.33a) | `cohort-quality.js` (rules registry, small-cell rule, `quality` on each catalog run), `cohort-quality-read.js`, `dq-copy/`, their tests |
+| Data Quality: raw FHIR JSON of a scope, paged, read-only (S34.33a) | `cohort-quality.js` (rules registry, small-cell rule, `quality` on each catalog run), `cohort-quality-rules.js` (rules per analytic), `cohort-quality-read.js`, `dq-copy/`, their tests |
 | what the Marketplace offers and what an admin installed (S3.11) | `market-install.js` (verified offer list of disease modules, install record with who and when, pinned copies, tampered file refused), `market-routes.js` (admin routes `/api/market/*`, permission `market:admin`, audit `market.*` in `security.js`), `market-active.js` (where the installs live, which modules are on), `disease-module.js` `startup` (installed modules read once at server start, S3.11c2b), `market-use.test.js`, `market-use.check.py` (browser check across restarts), `hf-dashboard.check.py` (browser check with PostgreSQL: heart failure playbook absent on a clean app, present after install, gone after remove, S13.07c), `market-ui.js` (Import data tab card, S3.11c1), `market-ui.test.js`, `market-ui.check.py` (browser check), `connectome/marketplace/` (VCC reader and sync copies, never edit), `market-install.test.js`, `market-routes.test.js` (`npm run test:market`) |
 | the Marketplace analytics-spec reader copy (S7.09c1) | `market-copy/` (byte copies from Marketplace, never edit; `PROVENANCE.json`), `market-copy-sync.js` (`node market-copy-sync.js <clone>`, `--check <clone>`), `market-copy.test.js` (`npm run test:market-copy`) |
 | which analytics specs a case file can feed (S7.09c2) | `spec-check.js` (pure: ready, partial, missing, refused per spec for the Cohort app; `countSpecs` counts them over many patients, S7.09c4a), `spec-check.test.js`, `spec-count.test.js` (`npm run test:specs`); `spec-cohort.js` reads a population's tables read-only and counts (S7.09c4b), `spec-cohort.test.js` (`npm run test:spec-cohort`, needs `TEST_DATABASE_URL`); `cohort-specs-routes.js` (route `GET /api/cohorts/:id/specs`, read-only, S7.09c4c), `cohort-specs-ui.js` (card under Existing Cohorts), `cohort-specs-routes.test.js`, `cohort-specs-ui.test.js` (`npm run test:cohort-specs`), `cohort-specs.check.py` (browser check, needs `TEST_DATABASE_URL`) |
@@ -49,7 +49,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `vibe-rounds-project-patterns-approach.html` (608 lines): Vibe Rounds: pattern encyclopedia, article, plan and build chunks (11 of 13 done)
 - `abdm-import.test.js` (80 lines): S34.15e: the importer takes the synthetic ABDM document bundles (synthetic-abdm.js, one per hiType per patient) through POST /api/import-fhir.
 - `allergy-custom-sql-check.js` (52 lines)
-- `analytics.js` (4605 lines): analytics.js: the analytics engine and everything it registers, in one file
+- `analytics.js` (4606 lines): analytics.js: the analytics engine and everything it registers, in one file
 - `batch-reserved.test.js` (53 lines): FHIR_EMR_INTEGRATION.md EMR-1: the batch names `emr` and `emr_<number>` are refused for import and delete. Starts the real server on a REAL database.
 - `case-explorer-link.test.js` (44 lines): Row L3b: explorer "Open in Case app". Written, not run.
 - `case-file-routes.js` (47 lines): Check a case file, route (S3.09b). POST /api/case-file/check: one FHIR Bundle in, { success, result, specs } out, result as slice-check.js `checkModules`,
@@ -64,6 +64,8 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `code-picker-ui.test.js` (114 lines): P5a stage 1: the shared code picker (code-picker-ui.js). Mounted on a blank div in jsdom with a mock server.
 - `cohort-quality-read.js` (83 lines): Data Quality, Cohort: the one place that reads the raw FHIR JSON of a scope for the quality object (tracker row S34.33a). PROTOTYPE. Synthetic data only. Not for clinical
 - `cohort-quality-read.test.js` (5 lines): S34.33a: the Cohort raw-record reader for Data Quality. PROTOTYPE. Synthetic data only. Not for clinical use.
+- `cohort-quality.js` (75 lines): Data Quality, Cohort: builds the `quality` object of one catalog run (tracker row S34.33b). PROTOTYPE. Synthetic data only. Not for clinical use.
+- `cohort-quality.test.js` (40 lines): S34.33b: the quality object of a Cohort catalog run. PROTOTYPE. Synthetic data only. Not for clinical use.
 - `cohort-specs-routes.js` (48 lines): Which analytics specs can a cohort feed? Route (S7.09c4c). GET /api/cohorts/:id/specs -> { success, result }, result as spec-cohort.js `countPopulationSpecs`
 - `cohort-specs-routes.test.js` (77 lines): S7.09c4c: GET /api/cohorts/:id/specs on the REAL server and a REAL database. PROTOTYPE. Synthetic data only.
 - `cohort-specs-ui.js` (61 lines): Measures a cohort can feed, screen (S7.09c4c). Card under "Existing Cohorts": choose a cohort, see per analytics spec how many of its patients are ready,
@@ -156,7 +158,7 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `vaccine-custom-sql-check.js` (61 lines): id, sex, birth, diabetes?, [dose dates]
 - `emr-feed.fixture.json` (78 lines)
 - `package.json` (54 lines)
-- `ARCHITECTURE.md` (365 lines): Cohort analytics app architecture
+- `ARCHITECTURE.md` (367 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
 - `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
 - `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo

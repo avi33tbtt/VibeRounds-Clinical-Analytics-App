@@ -61,6 +61,7 @@ async function qualityFor(readPool, ctx, id, { mode, args, min = MIN_CELL_FLOOR 
     await client.query(`SET LOCAL statement_timeout = ${TIMEOUT_MS}`);
     const read = await readScopeRecords(client, ctx, { types: parts.types });
     if (read.tooMany) return DQ.notComputed('too many records; not checked, not sampled');
+    if (parts.prepare) for (const m of read.members) m.records = m.records.map(parts.prepare);
     const asOf = ctx.asOf ? `${ctx.asOf}T23:59:59Z` : new Date().toISOString();
     return suppressSmall(DQ.withQuality({}, { ...parts, members: read.members, asOf }).quality, min);
   } catch (e) {
