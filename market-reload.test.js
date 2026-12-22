@@ -27,3 +27,19 @@ test('off removes the disease analytics, on brings them back, the rest of the li
   set(true);
   assert.deepStrictEqual(ids(), before);
 });
+
+test('an off disease leaves the generator list and is refused at once; dm2 and htn are no exception', () => {
+  const S = require('./synthetic-disease');
+  const { file } = A.paths(process.env);
+  const set = (id, on) => { M.saveInstalled(file, M.setOn(M.loadInstalled(file), { kind: 'module', id }, on, { by: 'test', at: new Date().toISOString() })); DM.reload(); };
+  for (const id of ['dm2', 'htn', 'ckd']) {
+    assert.strictEqual(S.checkWanted(id), null);
+    if (id === 'dm2') set('dm2-htn', false);
+    set(id, false);
+    assert.ok(!S.offered().some(o => o.key === id), `${id} is not offered`);
+    assert.match(S.checkWanted(id) || '', new RegExp(`no generator for: ${id}`));
+    set(id, true);
+    assert.strictEqual(S.checkWanted(id), null);
+  }
+  set('dm2-htn', true);
+});

@@ -9113,25 +9113,32 @@ function downloadCatalogResults() {
 }
 
 // S13.05: one checkbox per disease the generator offers (loaded modules with a `generator` block: built-in, or installed and ON). Nothing is hardcoded.
+let SYN_BASE_KEYS = ['dm2', 'htn'];
 async function synLoadDiseases() {
     const box = document.getElementById('synDiseaseExtra'); if (!box) return;
     try {
         const r = await fetch('/api/synthetic/diseases'); const j = await r.json();
-        const list = (j.diseases || []).filter(d => d.key !== 'dm2' && d.key !== 'htn');
+        const all = j.diseases || [], list = all.filter(d => d.key !== 'dm2' && d.key !== 'htn');
+        const ticked = new Set([...box.querySelectorAll('.synDiseaseKey:checked')].map(c => c.value));
+        const dm = document.getElementById('synDisease');   // the fixed type 2 diabetes and hypertension box follows the same list
+        SYN_BASE_KEYS = all.map(d => d.key).filter(k => k === 'dm2' || k === 'htn');
+        if (!SYN_BASE_KEYS.length) dm.checked = false;
+        dm.disabled = !SYN_BASE_KEYS.length;
         box.innerHTML = '';
         for (const d of list) {
             const l = document.createElement('label');
             l.title = 'Makes a ' + d.title + ' cohort: more patients with it, and the labs, drugs, safety cases and therapy inertia its analytics count. Settings come from the disease module. Synthetic demo data';
             l.appendChild(document.createElement('br'));
-            const c = document.createElement('input'); c.type = 'checkbox'; c.className = 'synDiseaseKey'; c.value = d.key;
+            const c = document.createElement('input'); c.type = 'checkbox'; c.className = 'synDiseaseKey'; c.value = d.key; c.checked = ticked.has(d.key);
             l.appendChild(c); l.appendChild(document.createTextNode(' Disease module: ' + d.title));
             box.appendChild(l);
         }
+        synFormatChanged();
     } catch (e) { box.innerHTML = ''; }
 }
 function synDiseaseOption() {
     const keys = [...document.querySelectorAll('.synDiseaseKey:checked')].map(c => c.value), dm = document.getElementById('synDisease').checked;
-    return keys.length ? (dm ? ['dm2', 'htn', ...keys] : keys).join(',') : dm;
+    return keys.length ? (dm ? [...SYN_BASE_KEYS, ...keys] : keys).join(',') : dm;
 }
 synLoadDiseases();
 // S34.15f: all ABDM documents of a generated set as one collection Bundle (the importer reads resource by resource; ids are unique per document, patients repeat and are stored once)
@@ -9141,7 +9148,7 @@ function synAbdmBundle(abdm) { return { resourceType: 'Bundle', type: 'collectio
 const SYN_DEFAULT_ONLY = ['synMessy', 'synInpatient', 'synEnrich', 'synDisease', 'synUncoded', 'synInsurance', 'synPayerMix', 'synUninsured'];
 function synFormatChanged() {
     const abdm = document.getElementById('synFormat').value === 'abdm', note = document.getElementById('synFormatNote');
-    SYN_DEFAULT_ONLY.forEach(id => { const el = document.getElementById(id); if (el) { el.disabled = abdm; const lab = el.closest('label'); if (lab) lab.style.opacity = abdm ? '0.45' : ''; } });
+    SYN_DEFAULT_ONLY.forEach(id => { const el = document.getElementById(id); if (el) { el.disabled = abdm || (id === 'synDisease' && !SYN_BASE_KEYS.length); const lab = el.closest('label'); if (lab) lab.style.opacity = abdm ? '0.45' : ''; } });
     document.querySelectorAll('#synDiseaseExtra input, #synDiseaseExtra select').forEach(el => { el.disabled = abdm; });
     document.getElementById('synCount').max = abdm ? 200 : 5000;
     const nm = document.getElementById('synBatch'), seed = document.getElementById('synSeed').value;   // an untouched default batch name follows the format, so the two never share a batch

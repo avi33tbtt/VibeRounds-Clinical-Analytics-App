@@ -66,7 +66,7 @@ function checkWanted(opt, profiles = require('./disease-module').loadProfiles())
   if (!opt || /^(0|false|off|no|none)$/i.test(String(opt))) return null;
   const only = wanted(opt);
   if (!only) return null;
-  const known = new Set(offered(profiles).map(o => o.key).concat(['dm2', 'htn']));
+  const known = new Set(offered(profiles).map(o => o.key));
   const bad = [...only].filter(k => !known.has(k));
   return bad.length ? `no generator for: ${bad.join(', ')}. Install the disease first (Marketplace); one that is removed or off has no generator.` : null;
 }

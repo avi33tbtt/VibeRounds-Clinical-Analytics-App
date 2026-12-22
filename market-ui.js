@@ -85,6 +85,7 @@ const DONE = { install: 'Installed.', on: 'Switched on.', off: 'Switched off.', 
 function changed(j, done) {
   if (j.applied === false) return done + ' Applies after the server restarts.';
   if (typeof reloadCatalogUI === 'function') reloadCatalogUI(true);
+  if (typeof synLoadDiseases === 'function') synLoadDiseases();   // the generator list too (task L2)
   return done;
 }
 const act = (a, x) => call('/api/market/' + a, 'POST', { kind: x.kind, id: x.id }, j => changed(j, DONE[a]));
