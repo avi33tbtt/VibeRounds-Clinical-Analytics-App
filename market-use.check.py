@@ -1,3 +1,4 @@
+# (Since task L1 a change applies at once; it must also survive a restart.)
 # Browser check for S3.11c2c: headless Chromium on the real server.js (sign-in off, no database, a test Marketplace in a temp folder).
 # A module is installed, switched off and on and removed with the card; after each server restart the page shows it or not. Run: python3 market-use.check.py
 import hashlib, json, os, socket, subprocess, sys, tempfile, time, urllib.request
@@ -59,12 +60,11 @@ with sync_playwright() as p:
             def mine(which=TITLE): return pg.locator('#mkList .mk-item', has_text=which)
             def press(name, said, which=TITLE):
                 mine(which).get_by_role('button', name=name, exact=True).click(); msg(pg, said)
-                check(tag + name + ' says a restart is needed', 'after the server restarts' in pg.inner_text('#mkMsg'))
-            def step(label, shown):   # unchanged before the restart, changed after it
-                before = GROUP in groups_now[0]
-                load(); check(tag + label + ': unchanged before restart', (GROUP in groups(pg)) == before)
-                restart(port, src, data); load(); got = GROUP in groups(pg)
-                check(tag + label + (': listed' if shown else ': not listed') + ' after restart', got == shown)
+                check(tag + name + ' applies with no restart note', 'restart' not in pg.inner_text('#mkMsg'))
+            def step(label, shown):   # changed at once (task L1), and still so after a restart
+                load(); check(tag + label + (': listed' if shown else ': not listed') + ' at once', (GROUP in groups(pg)) == shown)
+                restart(port, src, data); load()
+                check(tag + label + (': listed' if shown else ': not listed') + ' after restart', (GROUP in groups(pg)) == shown)
                 check(tag + label + ': built-in HTN still listed', 'Disease: Hypertension' in groups(pg))
                 groups_now[0] = groups(pg)
             load(); groups_now = [groups(pg)]
@@ -77,16 +77,17 @@ with sync_playwright() as p:
             # S13.06b3: a built-in is removed with the same card, is gone after the restart, and installed again from the Marketplace it is back
             check(tag + 'built-in CKD listed at first', CKD_GROUP in groups(pg))
             card(); mine(CKD).get_by_role('button', name='Remove', exact=True).click(); pg.get_by_role('button', name='Yes, remove').click(); msg(pg, 'Removed.')
-            load(); check(tag + 'CKD removed: still listed before the restart', CKD_GROUP in groups(pg))
+            load(); check(tag + 'CKD removed: gone at once', CKD_GROUP not in groups(pg))
             restart(port, src, data); load(); check(tag + 'CKD removed: gone after the restart', CKD_GROUP not in groups(pg) and 'Disease: Hypertension' in groups(pg))
             restart(port, src, data); load(); check(tag + 'CKD stays removed after another restart', CKD_GROUP not in groups(pg))
             card(); press('Install', 'Installed.', CKD)
+            load(); check(tag + 'CKD installed again: listed at once', CKD_GROUP in groups(pg))
             restart(port, src, data); load(); check(tag + 'CKD installed again from the Marketplace: back after the restart', CKD_GROUP in groups(pg))
             # an altered installed copy is left out at the next start, and the card says so
             card(); press('Install', 'Installed.')
             d = os.path.join(data, 'copies/module'); open(os.path.join(d, [f for f in os.listdir(d) if f.startswith('htn-extra')][0]), 'a').write(' ')
             restart(port, src, data); load(); check(tag + 'altered copy: not listed', GROUP not in groups(pg))
-            card(); check(tag + 'altered copy: said on the card', 'Not used since the server started: htn-extra' in pg.inner_text('#mkList'))
+            card(); check(tag + 'altered copy: said on the card', 'Not used: htn-extra' in pg.inner_text('#mkList'))
             check(tag + 'card fits', pg.evaluate('document.getElementById("mkCard").getBoundingClientRect().right <= window.innerWidth + 1'))
             check(tag + 'no page error ' + str(errors), not errors)
             pg.close()

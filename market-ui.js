@@ -7,7 +7,7 @@
 const el = id => document.getElementById(id);
 const node = (tag, text) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; return n; };
 const clear = n => { while (n.firstChild) n.removeChild(n.firstChild); };
-const KIND = { module: 'Disease module' };
+const KIND = { module: 'Disease' };   // one entry per disease: its module and, where it has one, its rule pack (task D3)
 let busy = false, asking = null, last = null, problems = [];
 
 const say = (t, bad) => { const m = el('mkMsg'); m.textContent = t; m.style.color = bad ? '#b00020' : ''; };
@@ -19,12 +19,16 @@ function button(text, onClick, disabled) {
   const b = node('button', text); b.type = 'button'; b.disabled = !!disabled; b.style.marginRight = '8px'; b.addEventListener('click', onClick); return b;
 }
 
-function row(x, installed) {
+function row(x, installed, isOn) {
   const box = node('div'); box.className = 'mk-item'; box.style.cssText = 'border-top:1px solid #cfd8dc;padding:6px 0;overflow-wrap:anywhere';
   box.appendChild(node('h4', `${label(x)} (${state(x)})`));
   const meta = [`version ${x.version}`, installed ? (installed.on ? 'installed, on' : 'installed, off') : 'not installed'];
   if (installed) meta.push(installed.by === 'built-in' ? `built in, installed on the first start (${installed.at})` : `by ${installed.by} at ${installed.at}`);   // S13.06b3
   box.appendChild(node('p', meta.join('; ') + '.'));
+  if (x.includes) {
+    const missing = x.includes.filter(id => !isOn(id));
+    box.appendChild(node('p', `Combines ${x.includes.join(' and ')}.` + (missing.length ? ` Not used until ${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} installed and on.` : '')));
+  } else if (x.rules) box.appendChild(node('p', 'Its module and rule pack are installed, switched and removed together.'));
   if (x.newerOffered) box.appendChild(node('p', 'The Marketplace now offers a different version. It is not applied; the pinned version stays.'));
   const p = node('p');
   if (!installed) p.appendChild(button('Install', () => act('install', x)));
@@ -45,11 +49,12 @@ function draw(j) {
   const box = el('mkList'); clear(box);
   const installed = new Map((j.installed || []).map(i => [keyOf(i), i]));
   const offered = j.offered || [];
-  if (offered.length) for (const x of offered) box.appendChild(row({ ...x }, installed.get(keyOf(x))));
+  const isOn = id => !!(installed.get(`module|${id}`) || {}).on;
+  if (offered.length) for (const x of offered) box.appendChild(row({ ...x }, installed.get(keyOf(x)), isOn));
   const gone = (j.installed || []).filter(i => !offered.some(o => keyOf(o) === keyOf(i)));
   if (gone.length) {
     box.appendChild(node('p', 'Installed, but not in the list the Marketplace offers now:'));
-    for (const i of gone) box.appendChild(row({ ...i, newerOffered: false }, i));
+    for (const i of gone) box.appendChild(row({ ...i, newerOffered: false }, i, isOn));
   }
   if (!offered.length && !gone.length) box.appendChild(node('p', 'Nothing is offered or installed.'));
   if (!offered.length && gone.length) box.appendChild(node('p', 'Press Sync to see what the Marketplace offers. A module you remove can be installed again from there.'));   // S13.06b3

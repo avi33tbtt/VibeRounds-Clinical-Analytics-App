@@ -44,6 +44,7 @@ function offered(mp) {
     out.push({ kind: ROLE_KIND[f.role], id: m[2], version: typeof c.version === 'string' && c.version ? c.version : 'sha-' + f.sha256.slice(0, 8),
       status: typeof c.status === 'string' ? c.status : 'demo', draft: c.status !== 'reviewed', title: typeof c.title === 'string' ? c.title : m[2],
       path: f.path, checksum, bytes: f.bytes, sliceId: null,
+      ...(Array.isArray(c.includes) ? { includes: c.includes } : {}),   // D3: a combined disease needs these on
       ...(packs.has(`fhir/cohort/modules/rules/${m[2]}.rules.json`) ? { rules: { path: `fhir/cohort/modules/rules/${m[2]}.rules.json`, checksum: 'sha256:' + packs.get(`fhir/cohort/modules/rules/${m[2]}.rules.json`).sha256 } } : {}) });
   }
   return out.sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
