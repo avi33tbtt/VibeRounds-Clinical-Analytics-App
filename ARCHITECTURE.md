@@ -162,11 +162,11 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 - `package.json` (54 lines)
 - `ARCHITECTURE.md` (371 lines): Cohort analytics app architecture
 - `CHANGES.md` (317 lines): Changes
-- `DISEASE_MODULE_PLAN_AND_TRACKER.md` (233 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
-- `FHIR_EMR_INTEGRATION.md` (18 lines): FHIR EMR integration: what it means for this repo
+- `DISEASE_MODULE_PLAN_AND_TRACKER.md` (235 lines): Disease Module for the Cohort Analytics App: Plan and Tracker
+- `FHIR_EMR_INTEGRATION.md` (20 lines): FHIR EMR integration: what it means for this repo
 - `NOTICE-ABDM.md` (25 lines): Notice: ABDM bundle shapes
-- `PATTERNS_TRACKER.md` (71 lines): Patterns Tab Rebuild: Tracker (index)
-- `PLAN.md` (222 lines): VibeRounds Clinical Analytics App: Implementation Plan (small chunks)
+- `PATTERNS_TRACKER.md` (73 lines): Patterns Tab Rebuild: Tracker (index)
+- `PLAN.md` (224 lines): VibeRounds Clinical Analytics App: Implementation Plan (small chunks)
 - `README.md` (446 lines): Vibe Rounds
 - `case-file-spec.check.py` (60 lines)
 - `code-picker-modal.check.py` (61 lines)
@@ -226,13 +226,13 @@ Node, Express, PostgreSQL, single `index.html` + `about.html`. Cohort analytics,
 ### `docs/tracker/`
 - `DESIGN.md` (135 lines): Patterns tracker: goal, existing code, design
 - `LOG.md` (93 lines)
-- `PHASE-C-CONTROL.md` (13 lines): Phase C: Chronic disease control with any LOINC test
-- `PHASE-I-INSURANCE.md` (70 lines): Phase I: insurance and cost data
-- `PHASE-S-SCREENING.md` (17 lines): Phase S: Preventive screening with any code, age, sex and interval
-- `PHASE-U-CODES.md` (32 lines): Phase U: choose by code in the other analytics
-- `PHASE0-1.md` (86 lines): Phases 0 and 1: clear old tab, shell, dictionary, terminology
-- `PHASE2-BLOCKS.md` (94 lines): Phase 2: data discovery, blocks, code picker
-- `PHASE3-5.md` (103 lines): Phases 3 to 5: logic, run, English to query, polish
+- `PHASE-C-CONTROL.md` (15 lines): Phase C: Chronic disease control with any LOINC test
+- `PHASE-I-INSURANCE.md` (72 lines): Phase I: insurance and cost data
+- `PHASE-S-SCREENING.md` (19 lines): Phase S: Preventive screening with any code, age, sex and interval
+- `PHASE-U-CODES.md` (34 lines): Phase U: choose by code in the other analytics
+- `PHASE0-1.md` (88 lines): Phases 0 and 1: clear old tab, shell, dictionary, terminology
+- `PHASE2-BLOCKS.md` (96 lines): Phase 2: data discovery, blocks, code picker
+- `PHASE3-5.md` (105 lines): Phases 3 to 5: logic, run, English to query, polish
 - `REFERENCE.md` (66 lines): Order, tests, risks, P0a inventory
 
 ### `dq-copy/`
