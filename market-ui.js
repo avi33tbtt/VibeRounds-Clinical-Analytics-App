@@ -54,7 +54,7 @@ function draw(j) {
   if (!offered.length && !gone.length) box.appendChild(node('p', 'Nothing is offered or installed.'));
   if (!offered.length && gone.length) box.appendChild(node('p', 'Press Sync to see what the Marketplace offers. A module you remove can be installed again from there.'));   // S13.06b3
   if (j.problems) problems = j.problems;   // from server start; only the list call sends them
-  for (const x of problems) box.appendChild(node('p', `Not used since the server started: ${x.id}: ${x.error}.`));
+  for (const x of problems) box.appendChild(node('p', `Not used: ${x.id}: ${x.error}.`));
 }
 
 // fetch with the app's session cookie; a refusal throws with the server's own words
@@ -73,16 +73,21 @@ async function call(path, method, body, done) {
   busy = true; for (const b of el('mkCard').querySelectorAll('button')) b.disabled = true;
   try {
     const j = await api(path, { method, body });
-    asking = null; draw(j); say(done);
+    asking = null; draw(j); say(typeof done === 'function' ? done(j) : done);
   } catch (e) {
     if (e.status === 403) { clear(el('mkList')); say('Only an administrator can use the Marketplace.', true); }
     else { if (e.data && Array.isArray(e.data.installed)) draw({ installed: e.data.installed, offered: [] }); say(e.message, true); }
   } finally { busy = false; for (const b of el('mkCard').querySelectorAll('button')) b.disabled = false; }
 }
 
-const LATER = ' Applies after the server restarts.';
-const DONE = { install: 'Installed.' + LATER, on: 'Switched on.' + LATER, off: 'Switched off.' + LATER, remove: 'Removed.' + LATER + ' It can be installed again from the Marketplace (Sync first).' };
-const act = (a, x) => call('/api/market/' + a, 'POST', { kind: x.kind, id: x.id }, DONE[a]);
+const DONE = { install: 'Installed.', on: 'Switched on.', off: 'Switched off.', remove: 'Removed. It can be installed again from the Marketplace (Sync first).' };
+// The server applies a change at once (applied: false if it could not); the analytics list on this page is then read again.
+function changed(j, done) {
+  if (j.applied === false) return done + ' Applies after the server restarts.';
+  if (typeof reloadCatalogUI === 'function') reloadCatalogUI(true);
+  return done;
+}
+const act = (a, x) => call('/api/market/' + a, 'POST', { kind: x.kind, id: x.id }, j => changed(j, DONE[a]));
 const load = () => call('/api/market/items', 'GET', undefined, 'Read from the last synced copy, checked just now.');
 const sync = () => call('/api/market/sync', 'POST', {}, 'Synced and checked. Nothing was installed.');
 

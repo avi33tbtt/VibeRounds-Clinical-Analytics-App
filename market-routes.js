@@ -31,7 +31,7 @@ const TEXT = {
 const fail = (res, k) => { const [s, c, e] = TEXT[k]; return res.status(s).json({ success: false, code: c, error: e }); };
 class Refuse extends Error { constructor(k) { super(k); this.key = k; } }
 
-function register(app, { env = process.env, now = () => new Date(), syncFrom = sync.syncFrom, startProblems = () => require('./disease-module').startup().errors } = {}) {
+function register(app, { env = process.env, now = () => new Date(), syncFrom = sync.syncFrom, startProblems = () => require('./disease-module').startup().errors, reload = () => require('./disease-module').reload(env) } = {}) {
   const { file, copies, cache } = paths(env);
   let queue = Promise.resolve();   // one change at a time
   const exclusive = fn => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
@@ -42,6 +42,8 @@ function register(app, { env = process.env, now = () => new Date(), syncFrom = s
     if (!cur) throw new Refuse('none');
     try { return await loadMarketplace(cur.dir); } catch (e) { if (e instanceof MarketplaceError) throw new Refuse('unverified'); throw e; }
   }
+  // Saves the list and puts it into use. `applied: false` means it is saved but needs a server restart.
+  const apply = next => { M.saveInstalled(file, next); try { reload(); return true; } catch (e) { console.warn(`[marketplace] reload failed: ${e.message}`); return false; } };
   const who = req => ({ by: String(req.user && req.user.email || 'unknown').slice(0, 200), at: now().toISOString() });
   const item = body => { const b = body || {}; if (!M.KINDS.includes(b.kind) || typeof b.id !== 'string' || !ID.test(b.id)) throw new Refuse('item'); return { kind: b.kind, id: b.id }; };
   const view = (state, mp) => ({ installed: state.items, offered: mp ? M.offered(mp).map(o => { const i = state.items.find(x => x.kind === o.kind && x.id === o.id); return { ...o, installed: !!i, on: i ? i.on : false, pinnedChecksum: i ? i.checksum : null, newerOffered: !!i && i.checksum !== o.checksum }; }) : [] });
@@ -77,16 +79,16 @@ function register(app, { env = process.env, now = () => new Date(), syncFrom = s
   app.post('/api/market/install', run(async (req, res) => {
     const it = item(req.body), state = readInstalled(), mp = await readMarket();
     const next = M.installItem(state, mp, it, who(req), { copiesDir: copies });
-    if (next !== state) M.saveInstalled(file, next);
-    res.json({ success: true, ...view(next, mp) });
+    const applied = next === state || apply(next);
+    res.json({ success: true, applied, ...view(next, mp) });
   }));
 
   const change = (name, fn) => app.post('/api/market/' + name, run(async (req, res) => {
     const it = item(req.body), state = readInstalled();
     const next = fn(state, it, who(req));
-    if (next !== state) M.saveInstalled(file, next);
+    const applied = next === state || apply(next);
     let mp = null; try { mp = await readMarket(); } catch (e) { /* the change is local; the offered list is shown again by GET */ }
-    res.json({ success: true, ...view(next, mp) });
+    res.json({ success: true, applied, ...view(next, mp) });
   }));
   change('on', (s, it, w) => M.setOn(s, it, true, w));
   change('off', (s, it, w) => M.setOn(s, it, false, w));

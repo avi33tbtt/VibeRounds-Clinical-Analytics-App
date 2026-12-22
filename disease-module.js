@@ -296,7 +296,7 @@ function loadProfilesChecked(dir = DIR, installed = { items: [], problems: [] })
   }
 }
 
-// Option 2 (owner, S3.11c2a): the installed list is read once, when the server starts; a change applies after a restart.
+// The installed list is read when the server starts, and again by reload() after an install, on, off or remove (task L1).
 let started = null;
 function startup() {
   if (!started) {
@@ -789,7 +789,29 @@ function register(h, profiles = loadProfiles()) {
   return ids;
 }
 
-module.exports = { SCHEMA, validateProfile, loadProfiles, loadProfilesChecked, startup, LOINC_RANGE, register, cohortCte, latestLab, allResults, drugUse, codeMatch, BUILDERS };
+// The app's own catalog. registerLive() fills it at start; reload() swaps the disease analytics in place, so no restart is needed.
+let live = null;   // { catalog, helpers, defs, at }
+function buildDefs(helpers, profiles) { const defs = []; register({ ...helpers, def: a => defs.push(a) }, profiles); return defs; }
+function registerLive(catalog, helpers) {
+  const defs = buildDefs(helpers, loadProfiles());
+  live = { catalog, helpers, defs, at: catalog.length };
+  catalog.push(...defs);
+}
+// Reads the installed list again. Everything is built before anything is swapped: if it throws, the old analytics stay.
+function reload(env = process.env) {
+  const next = loadProfilesChecked(DIR, require('./market-active').active(env));
+  if (live) {
+    const defs = buildDefs(live.helpers, next.profiles);
+    const old = new Set(live.defs);
+    for (let i = live.catalog.length - 1; i >= 0; i--) if (old.has(live.catalog[i])) live.catalog.splice(i, 1);
+    live.catalog.splice(live.at, 0, ...defs);
+    live.defs = defs;
+  }
+  started = next;
+  for (const e of next.errors) console.warn(`[marketplace] module ${e.id}: ${e.error}`);
+}
+
+module.exports = { registerLive, reload, SCHEMA, validateProfile, loadProfiles, loadProfilesChecked, startup, LOINC_RANGE, register, cohortCte, latestLab, allResults, drugUse, codeMatch, BUILDERS };
 
 // ---------------------------------------------------------------- selftest
 if (require.main === module && process.argv.includes('--selftest')) {
