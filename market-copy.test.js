@@ -10,10 +10,10 @@ const { copyFromMarket, checkCopy, verifyCopy, OUT } = require('./market-copy-sy
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mc-'));
 const copyOfCopy = () => { const d = tmp(); fs.cpSync(OUT, path.join(d, 'market-copy'), { recursive: true }); return path.join(d, 'market-copy'); };
 const put = (root, f, text) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); };
-// a tiny stand-in Marketplace: the four scripts, one element, one spec
+// a tiny stand-in Marketplace: the five scripts, one element, one spec
 const fakeMarket = () => {
   const m = tmp();
-  for (const f of ['analytics-spec-reader.js', 'analytics-spec-schema.js', 'resolve-inbound.js', 'graph-queries.js']) put(m, `scripts/${f}`, `// ${f}\n`);
+  for (const f of ['analytics-spec-reader.js', 'analytics-spec-schema.js', 'resolve-inbound.js', 'graph-queries.js', 'package-v2-schema.js']) put(m, `scripts/${f}`, `// ${f}\n`);
   put(m, 'encyclopedia/encyclopedia-element/a.one/0.1.0.json', '{"id":"a.one"}\n');
   put(m, 'encyclopedia/analytics-spec/a.spec/0.1.0.json', '{"id":"a.spec"}\n');
   return m;
@@ -52,7 +52,7 @@ test('an edited, missing or unlisted copied file is reported', () => {
 
 test('copy then check against a Marketplace folder: current, then a change, an addition and a removal are reported', () => {
   const m = fakeMarket(), out = path.join(tmp(), 'market-copy');
-  assert.strictEqual(copyFromMarket(m, { outDir: out, commit: 'abc1234' }), 6);
+  assert.strictEqual(copyFromMarket(m, { outDir: out, commit: 'abc1234' }), 7);
   assert.deepStrictEqual([checkCopy(m, { outDir: out }), verifyCopy({ outDir: out })], [[], []]);
   fs.appendFileSync(path.join(m, 'scripts', 'resolve-inbound.js'), '// changed\n');
   put(m, 'encyclopedia/encyclopedia-element/a.two/0.1.0.json', '{"id":"a.two"}\n');
