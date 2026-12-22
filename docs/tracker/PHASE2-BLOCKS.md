@@ -1,6 +1,6 @@
 # Phase 2: data discovery, blocks, code picker
 
-> **PARKED (owner 2026-12-22): do not pick tasks from this file.** All work is tracked in the EMR repo: [M19](https://github.com/avi33tbtt/Vibe-Rounds---EMR/blob/main/program/plan/M19.md). Kept as history.
+> **PARKED (owner 2026-12-22): do not pick tasks from this file.** Current work is tracked in [TRACKER.md](https://github.com/avi33tbtt/Vibe-Rounds---Marketplace/blob/main/TRACKER.md). Kept as history.
 
 ### Phase 2: Blocks
 

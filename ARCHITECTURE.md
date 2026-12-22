@@ -1,5 +1,5 @@
 # Cohort analytics app architecture
-> **PROTOTYPE. Synthetic data only. Not for clinical use.** Stack overview: `program/STACK_ARCHITECTURE.md` in the EMR repo (https://github.com/avi33tbtt/Vibe-Rounds---EMR).
+> **PROTOTYPE. Synthetic data only. Not for clinical use.**
 > Rule for sessions: read this file first, then open **only** the files the task needs (use "Where to look" and the file map). Do not read the whole repo, `test/` as a whole, or a big plan file beyond the cited section (`grep -n`, then read those lines).
 
 ## What it is

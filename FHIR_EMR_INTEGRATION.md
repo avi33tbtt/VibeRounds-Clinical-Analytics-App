@@ -1,6 +1,6 @@
 # FHIR EMR integration: what it means for this repo
 
-> **Scope (owner 2026-12-22):** Install and run cohort analytics from the Marketplace (F01, F11). Other open rows in this repo are parked. Plan and tracker: [M19](https://github.com/avi33tbtt/Vibe-Rounds---EMR/blob/main/program/plan/M19.md).
+> **Scope (owner 2026-12-22):** Install and run cohort analytics from the Marketplace (F01, F11). Other open rows in this repo are parked. Current work is tracked in [TRACKER.md](https://github.com/avi33tbtt/Vibe-Rounds---Marketplace/blob/main/TRACKER.md).
 
 Date: 2026-12-08. Master plan: `PLAN.md` in the proposed repo `VibeRounds-EMR-FHIR` (file `EMR_PLAN.md` until that repo exists). If this note and the master disagree, the master wins.
 These rows are **not** part of this repo's "do next" order until the owner asks for one by id.
