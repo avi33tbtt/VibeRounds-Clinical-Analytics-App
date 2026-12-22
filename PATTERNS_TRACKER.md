@@ -1,5 +1,7 @@
 # Patterns Tab Rebuild: Tracker (index)
 
+> **PARKED (owner 2026-12-22): do not pick tasks from this file.** All work is tracked in the EMR repo: [M19](https://github.com/avi33tbtt/Vibe-Rounds---EMR/blob/main/program/plan/M19.md). Kept as history.
+
 Repo: https://github.com/avi33tbtt/VibeRounds-Clinical-Analytics-App
 
 Prototype. Synthetic or de-identified data only. Not for clinical use. Every code list and threshold shipped in a block is a DEMO value until a named clinician reviews it.

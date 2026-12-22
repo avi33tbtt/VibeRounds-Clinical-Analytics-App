@@ -1,5 +1,7 @@
 # Phase S: Preventive screening with any code, age, sex and interval
 
+> **PARKED (owner 2026-12-22): do not pick tasks from this file.** All work is tracked in the EMR repo: [M19](https://github.com/avi33tbtt/Vibe-Rounds---EMR/blob/main/program/plan/M19.md). Kept as history.
+
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md`.
 
 Why: the Analytics tab analytic `preventive_screening` offers only the two programs fixed in `knowledge.js` `SCREENINGS` (mammography women 50-74 every 2 years, colonoscopy age 45-75 every 10 years). Eligibility (`elig()` in `analytics.js`) is age and sex only, and the screening can only be a procedure code. The owner wants to define any screening the way Chronic disease control gets a custom measure (task C1): choose the code, who is eligible, and how often. The two built-in programs stay as they are.

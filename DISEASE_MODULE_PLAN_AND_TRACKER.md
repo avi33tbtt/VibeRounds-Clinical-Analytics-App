@@ -1,5 +1,7 @@
 # Disease Module for the Cohort Analytics App: Plan and Tracker
 
+> **PARKED (owner 2026-12-22): do not pick tasks from this file.** All work is tracked in the EMR repo: [M19](https://github.com/avi33tbtt/Vibe-Rounds---EMR/blob/main/program/plan/M19.md). Kept as history.
+
 Repo (work here): https://github.com/avi33tbtt/VibeRounds-Clinical-Analytics-App
 Pattern to copy (read only): https://github.com/avi33tbtt/VibeRounds-Case-Based-Clinical-Analytics-App (`case-dm-htn.js`, `disease-profile.js`, `profiles/`, `templates/`)
 Studio / marketplace context (read only, later): https://github.com/avi33tbtt/Vibe-Rounds---Clinical-Intelligence-Studio

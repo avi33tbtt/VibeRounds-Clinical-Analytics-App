@@ -1,5 +1,7 @@
 # Phase U: choose by code in the other analytics
 
+> **PARKED (owner 2026-12-22): do not pick tasks from this file.** All work is tracked in the EMR repo: [M19](https://github.com/avi33tbtt/Vibe-Rounds---EMR/blob/main/program/plan/M19.md). Kept as history.
+
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md`.
 
 Owner request (2026-12-13): the Run analytics analytics should do what C1 (control) and S1 (screening) do: keep the built-in choices, and add "use what is in the data" plus "pick by code" (LOINC, RxNorm, SNOMED, ICD-10, CVX).

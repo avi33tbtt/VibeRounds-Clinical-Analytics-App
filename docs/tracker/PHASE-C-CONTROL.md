@@ -1,5 +1,7 @@
 # Phase C: Chronic disease control with any LOINC test
 
+> **PARKED (owner 2026-12-22): do not pick tasks from this file.** All work is tracked in the EMR repo: [M19](https://github.com/avi33tbtt/Vibe-Rounds---EMR/blob/main/program/plan/M19.md). Kept as history.
+
 Part of the Patterns rebuild tracker. The index is `PATTERNS_TRACKER.md`.
 
 Why: the Analytics tab analytic `chronic_control` offers only the three fixed measures in `knowledge.js` `CONTROL_MEASURES` (diabetes HbA1c < 7, hypertension systolic < 140, hyperlipidemia LDL < 100). The owner wants any test chosen by LOINC code, with value, unit and tracking over time. The three built-in measures stay as they are.
