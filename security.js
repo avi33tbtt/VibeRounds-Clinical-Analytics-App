@@ -707,10 +707,10 @@ const RULES = [
   ['POST',   /^\/api\/case-file\/check$/, 'case.file_check', 'analytics'],   // S3.09b: the uploaded Bundle is never recorded; only that a check was made
   // S3.11b: Marketplace install, action only (no capture group, so no target; the item named in the body is not recorded)
   ['POST',   /^\/api\/market\/sync$/, 'market.sync', 'admin'],
-  ['POST',   /^\/api\/market\/install$/, 'market.install', 'admin'],
-  ['POST',   /^\/api\/market\/on$/, 'market.on', 'admin'],
-  ['POST',   /^\/api\/market\/off$/, 'market.off', 'admin'],
-  ['POST',   /^\/api\/market\/remove$/, 'market.remove', 'admin'],
+  ['POST',   /^\/api\/market\/(forms\/)?install$/, 'market.install', 'admin'],
+  ['POST',   /^\/api\/market\/(forms\/)?on$/, 'market.on', 'admin'],
+  ['POST',   /^\/api\/market\/(forms\/)?off$/, 'market.off', 'admin'],
+  ['POST',   /^\/api\/market\/(forms\/)?remove$/, 'market.remove', 'admin'],
   // Old pattern encyclopedia routes are gone (P0b). status and certainty rows are kept only so the reviewer role and the audit mechanism stay tested; reserved for saved queries (P11).
   // a route can add values through req.auditDetails.
   ['POST',   /^\/api\/patterns\/([^/]+)\/status$/, 'pattern.status', 'pattern'],

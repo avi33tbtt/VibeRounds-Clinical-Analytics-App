@@ -1,10 +1,13 @@
 # Vibe Rounds
 
-> **PROTOTYPE. Synthetic or de-identified, ethically approved and legally permitted data only. Not for clinical use.** Read [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md) before relying on anything. In the VibeRounds stack this app reads the EMR's de-identified feed tables, and can install extra disease modules from the Marketplace. Programme tracker and stack security review: the EMR repo (`program/TRACKER.md`, `docs/SECURITY_REVIEW_S8_14.md`).
+> **PROTOTYPE. Synthetic or de-identified, ethically approved and legally permitted data only. Not for clinical use.** Read [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md) before relying on anything. This app can read de-identified `public.fhir_*_emr` feed tables ([`FHIR_EMR_INTEGRATION.md`](FHIR_EMR_INTEGRATION.md)), and can install extra disease modules from the Marketplace. The EMR repository is no longer available.
 
 Quick check: `npm install`, then `npm test` (no database needed, about 10 seconds). Run: `npm start`.
 
 One README for the whole project (it replaces README_FEATURES.md, README_ANALYTICS.md and README_CLINICAL_ANALYTICS.md).
+
+## Forms from VCEI
+In the Marketplace card, under **Forms from VCEI**, an admin can install a form package published by VCEI, switch it on or off, remove it, read its fields and alert rules, and download its files. The app does not fill in the form, store answers or run the rules. Code: `market-forms.js`, `market-forms-ui.js`; record: `data/market/forms.json`.
 
 ## Files
 | File | Role |

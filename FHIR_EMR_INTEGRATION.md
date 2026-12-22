@@ -1,4 +1,6 @@
 # FHIR EMR integration: what it means for this repo
+> **The EMR repository is no longer available.** Mentions of it here (feed tables, programme tracker, security review) are historical; those documents cannot be opened.
+
 
 > **Scope (owner 2026-12-22):** Install and run cohort analytics from the Marketplace (F01, F11). Other open rows in this repo are parked. Current work is tracked in [TRACKER.md](https://github.com/avi33tbtt/Vibe-Rounds---Marketplace/blob/main/TRACKER.md).
 

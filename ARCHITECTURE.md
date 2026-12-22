@@ -1,4 +1,6 @@
 # Cohort analytics app architecture
+> **The EMR repository is no longer available.** Mentions of it here (feed tables, programme tracker, security review) are historical; those documents cannot be opened.
+
 > **PROTOTYPE. Synthetic data only. Not for clinical use.**
 > Rule for sessions: read this file first, then open **only** the files the task needs (use "Where to look" and the file map). Do not read the whole repo, `test/` as a whole, or a big plan file beyond the cited section (`grep -n`, then read those lines).
 

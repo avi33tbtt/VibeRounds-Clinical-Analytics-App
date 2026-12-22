@@ -1,4 +1,6 @@
 # Known limits (Cohort app, v0.1.0-demo candidate)
+> **The EMR repository is no longer available.** Mentions of it here (feed tables, programme tracker, security review) are historical; those documents cannot be opened.
+
 
 > **PROTOTYPE. Synthetic or de-identified, ethically approved and legally permitted data only. Not for clinical use.** Written 2026-12-11 (S8.15e).
 

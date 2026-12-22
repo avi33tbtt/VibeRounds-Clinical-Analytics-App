@@ -156,6 +156,7 @@ async function verifyReadOnly() {
 require('./case-file-routes').register(app, { env: process.env });
 // S3.11b: Marketplace install for disease modules: admin only (market:admin); list, sync on request, install, on, off, remove; audited by action only (market.*)
 require('./market-routes').register(app, { env: process.env });
+require('./market-forms').register(app, { env: process.env });   // VCEI form packages (same permission: market:admin)
 // S7.09c4c: which analytics specs a cohort can feed (counts over its patients), read-only
 require('./cohort-specs-routes').register(app, { readPool, pool, sqlGuard, env: process.env });
 
@@ -1594,6 +1595,7 @@ app.get('/pattern-query.js', (req, res) => res.type('application/javascript').se
 app.get('/pattern-block-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'pattern-block-ui.js')));
 app.get('/case-file-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'case-file-ui.js')));
 app.get('/code-picker-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'code-picker-ui.js')));
+app.get('/market-forms-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'market-forms-ui.js')));
 app.get('/market-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'market-ui.js')));
 // Initialize database schema on server start (creates tables if they don't exist)
 async function initializeDatabaseSchema() {
