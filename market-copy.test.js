@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { copyFromMarket, checkCopy, verifyCopy, OUT } = require('./market-copy-sync');
+const { verifyCopy, OUT } = require('./market-copy-sync');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mc-'));
 const copyOfCopy = () => { const d = tmp(); fs.cpSync(OUT, path.join(d, 'market-copy'), { recursive: true }); return path.join(d, 'market-copy'); };
@@ -50,21 +50,3 @@ test('an edited, missing or unlisted copied file is reported', () => {
   assert.ok(root);
 });
 
-test('copy then check against a Marketplace folder: current, then a change, an addition and a removal are reported', () => {
-  const m = fakeMarket(), out = path.join(tmp(), 'market-copy');
-  assert.strictEqual(copyFromMarket(m, { outDir: out, commit: 'abc1234' }), 7);
-  assert.deepStrictEqual([checkCopy(m, { outDir: out }), verifyCopy({ outDir: out })], [[], []]);
-  fs.appendFileSync(path.join(m, 'scripts', 'resolve-inbound.js'), '// changed\n');
-  put(m, 'encyclopedia/encyclopedia-element/a.two/0.1.0.json', '{"id":"a.two"}\n');
-  fs.rmSync(path.join(m, 'encyclopedia', 'analytics-spec', 'a.spec'), { recursive: true });
-  const pr = checkCopy(m, { outDir: out }).join('\n');
-  assert.match(pr, /resolve-inbound\.js: the Marketplace has changed/);
-  assert.match(pr, /a\.two\/0\.1\.0\.json: in the Marketplace, not copied/);
-  assert.match(pr, /a\.spec\/0\.1\.0\.json: copied but no longer in the Marketplace/);
-});
-
-test('a folder that is not a Marketplace clone is refused, and nothing is written', () => {
-  const out = path.join(tmp(), 'market-copy');
-  assert.throws(() => copyFromMarket(tmp(), { outDir: out, commit: 'x' }), /not a Marketplace clone/);
-  assert.strictEqual(fs.existsSync(out), false);
-});

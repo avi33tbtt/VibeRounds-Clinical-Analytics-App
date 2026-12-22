@@ -1,6 +1,6 @@
 {
   "format": "market-copy-provenance/1",
-  "note": "Byte-identical copies, never edited here. A change is made in the Marketplace and copied again (node market-copy-sync.js <clone>). Draft and synthetic content; codes are demo codes, not checked against a release (S0.10).",
+  "note": "This app's own copy, first taken from the Marketplace at the commit below; the source files were removed there on 2026-12-22. Check with node market-copy-sync.js --check. Draft and synthetic content; codes are demo codes (S0.10).",
   "source": "https://github.com/avi33tbtt/Vibe-Rounds---Marketplace",
   "commit": "2ea3f2c",
   "files": [
