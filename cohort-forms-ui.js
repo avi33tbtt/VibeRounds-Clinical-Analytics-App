@@ -18,12 +18,14 @@ document.addEventListener('DOMContentLoaded', () => {
   async function parts_() {
     const mine = ++turn, f = forms.find(x => x.id === pick.value);
     parts.textContent = ''; out.textContent = ''; run.disabled = true; msg.textContent = '';
-    if (!f) { msg.textContent = 'No form is installed and on. An administrator can install one in the Marketplace.'; return; }
+    if (!f) { msg.textContent = 'No installed form or published analytic. An administrator can sync and install in the Marketplace.'; return; }
     if (!f.module) { msg.textContent = 'This form has no connected cohort analytics.'; return; }
     const q = new URLSearchParams(Object.entries(anScope()).filter(([k]) => k === 'batchId' || k === 'batchGroup'));
-    const all = (await get('/api/analytics/catalog?' + q)).analytics.filter(a => a.id.startsWith(f.module.replace(/-/g, '_') + '_'));
+    const all = (await get('/api/analytics/catalog?' + q)).analytics.filter(a => a.id.startsWith(f.module.replace(/-/g, '_') + '_')
+      && (!f.only || f.only.some(x => a.id === `${f.module.replace(/-/g, '_')}_${x}`)));
     if (mine !== turn) return;
-    if (!all.length) { msg.textContent = 'The connected analytics are not installed or are switched off.'; return; }
+    if (!all.length || (f.only && all.length < f.only.length)) { msg.textContent = 'The connected analytics are not installed or are switched off.'; return; }
+    if (f.missing) msg.textContent = `Partial. Not covered: ${f.missing}`;
     for (const a of all) { const l = node('label'), c = node('input'); l.style.display = 'block'; c.type = 'checkbox'; c.checked = true; c.value = a.id; l.append(c, ` ${a.title || a.id}`); parts.appendChild(l); }
     run.disabled = false;
   }
