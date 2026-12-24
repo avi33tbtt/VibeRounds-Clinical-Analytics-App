@@ -33,7 +33,12 @@ const LOINC_RANGE = {
   '19926-5': [10, 100, '%'], // FEV1/FVC ratio
   '20150-9': [5, 150, '%'], // FEV1, percent of predicted
   '59408-5': [50, 100, '%'], // oxygen saturation by pulse oximetry
-  '26449-9': [0, 5, '10*3/uL'] // blood eosinophils
+  '26449-9': [0, 5, '10*3/uL'], // blood eosinophils
+  // Owner-approved typo guards for the VCEI diabetes form (demo codes, to be verified against a LOINC release)
+  '1558-6': [20, 1000, 'mg/dL'], // fasting glucose
+  '29463-7': [1, 400, 'kg'], // body weight
+  '8302-2': [30, 250, 'cm'], // body height
+  '39156-5': [8, 100, 'kg/m2'] // body mass index
 };
 // Settings for the synthetic data generator of this disease (synthetic-disease.js, synthetic.js). All demo values, all optional.
 //   cohortShare  share of adults (minAge and over) given the condition when this disease is asked for by key
