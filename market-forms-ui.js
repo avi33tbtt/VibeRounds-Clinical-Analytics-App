@@ -32,8 +32,9 @@ document.addEventListener('DOMContentLoaded', () => {
       box.style.cssText = 'border-top:1px solid #cfd8dc;padding:6px 0;overflow-wrap:anywhere';
       box.appendChild(node('h4', `Form: ${f.title} (${f.draft ? 'draft' : 'reviewed'})`));
       box.appendChild(node('p', `version ${f.version || 'unknown'}; ${f.installed ? (f.on ? 'installed, on' : 'installed, off') : 'not installed'}.`));
+      if (f.connected) box.appendChild(node('p', f.connected));
       if (f.problem) box.appendChild(node('p', f.problem));
-      if (f.newerOffered) box.appendChild(node('p', 'The Marketplace now offers a different version. It is not applied; remove and install to change.'));
+      if (f.newerOffered) box.appendChild(node('p', 'The Marketplace now offers a different version. It is not applied until you choose Update.'));
       if (f.fields) {
         const d = node('details'); d.appendChild(node('summary', `${f.fields.length} fields, ${f.rules.length} alert rules`));
         const fl = node('ul'); for (const x of f.fields) fl.appendChild(node('li', x.text + (x.unit ? ` (${x.unit})` : ''))); d.appendChild(fl);
@@ -44,6 +45,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const p = node('p');
       if (!f.installed) { if (!f.problem) p.appendChild(button('Install', () => call('install', f.id))); }
       else {
+        if (f.newerOffered) p.appendChild(button('Update', () => call('install', f.id)));
         p.appendChild(button(f.on ? 'Off' : 'On', () => call(f.on ? 'off' : 'on', f.id)));
         const rm = button('Remove', () => { if (rm.textContent === 'Remove') rm.textContent = 'Yes, remove'; else call('remove', f.id); });
         p.appendChild(rm);
@@ -56,7 +58,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const section = node('div');
   section.id = 'mkForms';
   section.appendChild(node('h3', 'Forms from VCEI'));
-  section.appendChild(node('p', 'You can view and download a form and its alert rules. This app does not fill in the form or run the rules.'));
+  section.appendChild(node('p', 'Installing a form also installs the analytics connected to it for this app.'));
   const bar = node('p'); bar.appendChild(button('Show forms', () => call())); bar.appendChild(msg);
   section.appendChild(bar); section.appendChild(list);
   card.appendChild(section);

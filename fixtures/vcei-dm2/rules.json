@@ -1,0 +1,285 @@
+{
+ "resourceType": "PlanDefinition",
+ "id": "dm2-rules",
+ "status": "draft",
+ "experimental": true,
+ "title": "Type 2 diabetes alerts (demo draft)",
+ "description": "Prototype alert rules. Synthetic data only. Not for clinical use.",
+ "action": [
+  {
+   "id": "fpg-low",
+   "title": "Very low fasting glucose",
+   "description": "Fasting glucose below the demo critical limit.",
+   "textEquivalent": "LLM draft, not reviewed",
+   "priority": "stat",
+   "code": [
+    {
+     "coding": [
+      {
+       "system": "http://loinc.org",
+       "code": "1558-6"
+      }
+     ]
+    }
+   ],
+   "condition": [
+    {
+     "kind": "applicability",
+     "expression": {
+      "language": "text/fhirpath",
+      "expression": "%resource.value.ofType(Quantity).value < 54"
+     }
+    }
+   ],
+   "input": [
+    {
+     "type": "Observation",
+     "codeFilter": [
+      {
+       "path": "code",
+       "code": [
+        {
+         "system": "http://loinc.org",
+         "code": "1558-6"
+        }
+       ]
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits",
+       "valueCodeableConcept": {
+        "coding": [
+         {
+          "system": "http://unitsofmeasure.org",
+          "code": "mg/dL"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fpg-high",
+   "title": "High fasting glucose",
+   "description": "Fasting glucose above the demo warning limit.",
+   "textEquivalent": "LLM draft, not reviewed",
+   "priority": "urgent",
+   "code": [
+    {
+     "coding": [
+      {
+       "system": "http://loinc.org",
+       "code": "1558-6"
+      }
+     ]
+    }
+   ],
+   "condition": [
+    {
+     "kind": "applicability",
+     "expression": {
+      "language": "text/fhirpath",
+      "expression": "%resource.value.ofType(Quantity).value >= 250"
+     }
+    }
+   ],
+   "input": [
+    {
+     "type": "Observation",
+     "codeFilter": [
+      {
+       "path": "code",
+       "code": [
+        {
+         "system": "http://loinc.org",
+         "code": "1558-6"
+        }
+       ]
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits",
+       "valueCodeableConcept": {
+        "coding": [
+         {
+          "system": "http://unitsofmeasure.org",
+          "code": "mg/dL"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "hba1c-high",
+   "title": "High HbA1c",
+   "description": "HbA1c above the demo warning limit.",
+   "textEquivalent": "LLM draft, not reviewed",
+   "priority": "urgent",
+   "code": [
+    {
+     "coding": [
+      {
+       "system": "http://loinc.org",
+       "code": "4548-4"
+      }
+     ]
+    }
+   ],
+   "condition": [
+    {
+     "kind": "applicability",
+     "expression": {
+      "language": "text/fhirpath",
+      "expression": "%resource.value.ofType(Quantity).value >= 9"
+     }
+    }
+   ],
+   "input": [
+    {
+     "type": "Observation",
+     "codeFilter": [
+      {
+       "path": "code",
+       "code": [
+        {
+         "system": "http://loinc.org",
+         "code": "4548-4"
+        }
+       ]
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits",
+       "valueCodeableConcept": {
+        "coding": [
+         {
+          "system": "http://unitsofmeasure.org",
+          "code": "%"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sbp-high",
+   "title": "Very high systolic pressure",
+   "description": "Systolic pressure above the demo critical limit.",
+   "textEquivalent": "LLM draft, not reviewed",
+   "priority": "stat",
+   "code": [
+    {
+     "coding": [
+      {
+       "system": "http://loinc.org",
+       "code": "8480-6"
+      }
+     ]
+    }
+   ],
+   "condition": [
+    {
+     "kind": "applicability",
+     "expression": {
+      "language": "text/fhirpath",
+      "expression": "%resource.value.ofType(Quantity).value >= 180"
+     }
+    }
+   ],
+   "input": [
+    {
+     "type": "Observation",
+     "codeFilter": [
+      {
+       "path": "code",
+       "code": [
+        {
+         "system": "http://loinc.org",
+         "code": "8480-6"
+        }
+       ]
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits",
+       "valueCodeableConcept": {
+        "coding": [
+         {
+          "system": "http://unitsofmeasure.org",
+          "code": "mm[Hg]"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "egfr-low",
+   "title": "Low eGFR",
+   "description": "eGFR below the demo information limit.",
+   "textEquivalent": "LLM draft, not reviewed",
+   "priority": "routine",
+   "code": [
+    {
+     "coding": [
+      {
+       "system": "http://loinc.org",
+       "code": "33914-3"
+      }
+     ]
+    }
+   ],
+   "condition": [
+    {
+     "kind": "applicability",
+     "expression": {
+      "language": "text/fhirpath",
+      "expression": "%resource.value.ofType(Quantity).value < 60"
+     }
+    }
+   ],
+   "input": [
+    {
+     "type": "Observation",
+     "codeFilter": [
+      {
+       "path": "code",
+       "code": [
+        {
+         "system": "http://loinc.org",
+         "code": "33914-3"
+        }
+       ]
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/elementdefinition-allowedUnits",
+       "valueCodeableConcept": {
+        "coding": [
+         {
+          "system": "http://unitsofmeasure.org",
+          "code": "mL/min/{1.73_m2}"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,302 @@
+{
+ "resourceType": "Questionnaire",
+ "id": "dm2-monitoring",
+ "url": "https://github.com/avi33tbtt/VibeRounds-Clinical-Extension-Infrastructure-VCEI/Questionnaire/dm2-monitoring",
+ "version": "0.1.0",
+ "name": "Dm2Monitoring",
+ "title": "Type 2 diabetes monitoring (demo draft)",
+ "status": "draft",
+ "experimental": true,
+ "subjectType": [
+  "Patient"
+ ],
+ "description": "Prototype. Synthetic data only. Not clinically reviewed. Codes not yet verified on a terminology server.",
+ "item": [
+  {
+   "linkId": "glycaemia",
+   "text": "Glycaemia",
+   "type": "group",
+   "item": [
+    {
+     "linkId": "hba1c",
+     "text": "HbA1c",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "4548-4"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "%",
+        "display": "%"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      }
+     ]
+    },
+    {
+     "linkId": "fpg",
+     "text": "Fasting glucose",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "1558-6"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "mg/dL",
+        "display": "mg/dL"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "linkId": "bp",
+   "text": "Blood pressure",
+   "type": "group",
+   "item": [
+    {
+     "linkId": "sbp",
+     "text": "Systolic",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "8480-6"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "mm[Hg]",
+        "display": "mm[Hg]"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      }
+     ]
+    },
+    {
+     "linkId": "dbp",
+     "text": "Diastolic",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "8462-4"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "mm[Hg]",
+        "display": "mm[Hg]"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "linkId": "body",
+   "text": "Body measures",
+   "type": "group",
+   "item": [
+    {
+     "linkId": "weight",
+     "text": "Weight",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "29463-7"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "kg",
+        "display": "kg"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      }
+     ]
+    },
+    {
+     "linkId": "height",
+     "text": "Height",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "8302-2"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "cm",
+        "display": "cm"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      }
+     ]
+    },
+    {
+     "linkId": "bmi",
+     "text": "Body mass index",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "39156-5"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "kg/m2",
+        "display": "kg/m2"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+       "valueExpression": {
+        "language": "text/fhirpath",
+        "expression": "(%resource.repeat(item).where(linkId='weight').answer.value / (%resource.repeat(item).where(linkId='height').answer.value / 100).power(2)).round(1)"
+       }
+      }
+     ],
+     "readOnly": true
+    }
+   ]
+  },
+  {
+   "linkId": "kidney",
+   "text": "Kidney and lipids",
+   "type": "group",
+   "item": [
+    {
+     "linkId": "egfr",
+     "text": "eGFR",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "33914-3"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "mL/min/{1.73_m2}",
+        "display": "mL/min/{1.73_m2}"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      }
+     ]
+    },
+    {
+     "linkId": "uacr",
+     "text": "Urine albumin/creatinine ratio",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "9318-7"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "mg/g",
+        "display": "mg/g"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      }
+     ]
+    },
+    {
+     "linkId": "ldl",
+     "text": "LDL cholesterol",
+     "type": "decimal",
+     "code": [
+      {
+       "system": "http://loinc.org",
+       "code": "18262-6"
+      }
+     ],
+     "extension": [
+      {
+       "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-unit",
+       "valueCoding": {
+        "system": "http://unitsofmeasure.org",
+        "code": "mg/dL",
+        "display": "mg/dL"
+       }
+      },
+      {
+       "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-observationExtract",
+       "valueBoolean": true
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

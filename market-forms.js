@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const { loadMarketplace } = require('./connectome/marketplace/reader');
 const sync = require('./connectome/marketplace/sync');
 const { paths } = require('./market-active');
+const linkedParts = require('./market-forms-linked');   // this app's side of a form's connected analytics
 
 const ID = /^[a-z0-9][a-z0-9-]*$/, NAME = /^[a-z0-9-]+\.json$/;
 const TYPES = { questionnaire: 'Questionnaire', rules: 'PlanDefinition' };
@@ -93,12 +94,13 @@ function register(app, { env = process.env, now = () => new Date() } = {}) {
     const forms = state.items.map(item => {
       const row = { id: item.id, version: item.version, draft: item.draft, title: item.title, installed: true, on: item.on, by: item.by, at: item.at };
       if (item.on) { try { const p = fromCopy(item); Object.assign(row, describe(p), { files: Object.keys(p.files) }); } catch (e) { row.problem = e.message; } }
-      if (offeredIds(mp).includes(item.id)) row.newerOffered = sha(mp.readFile(`fhir/forms/${item.id}/manifest.json`)) !== item.checksum;
+      if (item.links) row.connected = linkedParts.describe(item.links);
+      if (offeredIds(mp).includes(item.id)) row.newerOffered = sha(mp.readFile(`fhir/forms/${item.id}/manifest.json`)) !== item.checksum || (!!item.links && linkedParts.stale(env, item.links, mp));
       return row;
     });
     for (const id of offeredIds(mp)) {
       if (state.items.some(x => x.id === id)) continue;
-      try { const p = fromMarket(mp, id); forms.push({ id, version: p.manifest.version, draft: p.manifest.status === 'draft', title: describe(p).title, installed: false, on: false }); }
+      try { const p = fromMarket(mp, id); forms.push({ id, version: p.manifest.version, draft: p.manifest.status === 'draft', title: describe(p).title, installed: false, on: false, connected: linkedParts.describe(p.manifest.links) }); }
       catch (e) { forms.push({ id, title: id, installed: false, on: false, problem: e.message }); }
     }
     return { success: true, synced: !!mp, forms: forms.sort((a, b) => (a.id < b.id ? -1 : 1)) };
@@ -127,22 +129,43 @@ function register(app, { env = process.env, now = () => new Date() } = {}) {
     if (typeof id !== 'string' || !ID.test(id)) throw refuse(400, 'BAD_ITEM', 'Send the id of one form package.');
     const state = load(), mp = await market(), old = state.items.find(x => x.id === id);
     const who = { by: String(req.user && req.user.email || 'unknown').slice(0, 200), at: now().toISOString() };
-    let entry = old;
+    let entry = old, p = null;
     if (action === 'install') {
       if (!offeredIds(mp).includes(id)) throw refuse(404, 'NOT_OFFERED', 'The Marketplace does not offer that form. Sync first.');
-      const p = fromMarket(mp, id);
-      entry = { id, version: p.manifest.version, draft: p.manifest.status === 'draft', title: describe(p).title, checksum: sha(p.files['manifest.json']), on: true, ...who };
-      fs.mkdirSync(folder(entry), { recursive: true });
-      for (const [name, bytes] of Object.entries(p.files)) fs.writeFileSync(path.join(folder(entry), name), bytes);
+      p = fromMarket(mp, id);
+      entry = { id, version: p.manifest.version, draft: p.manifest.status === 'draft', title: describe(p).title, checksum: sha(p.files['manifest.json']), on: true, ...(p.manifest.links ? { links: p.manifest.links } : {}), ...who };
     } else {
       if (!old) throw refuse(404, 'NOT_INSTALLED', 'That form is not installed.');
       entry = action === 'remove' ? null : { ...old, on: action === 'on' };
     }
+    // The connected analytics change with the form, all or nothing: they are checked first and saved last.
+    // An analytic that another installed form also names is left alone when this one is switched off or removed.
+    const links = (action === 'install' ? entry.links : old.links) || null;
+    const shared = (action === 'off' || action === 'remove') && links && state.items.some(x => x.id !== id && x.on && JSON.stringify(x.links) === JSON.stringify(links));
+    const commit = links && !shared ? linkedParts.prepare(env, action, links, mp, who) : null;
+    if (p) {
+      fs.mkdirSync(folder(entry), { recursive: true });
+      for (const [name, bytes] of Object.entries(p.files)) fs.writeFileSync(path.join(folder(entry), name), bytes);
+    }
+    const before = JSON.parse(JSON.stringify(state));
     state.items = [...state.items.filter(x => x.id !== id), ...(entry ? [entry] : [])];
     state.history.push({ action, id, ...who });
     save(state);
+    if (commit) { try { commit(); } catch (e) { save(before); throw e; } }
     res.json(view(state, mp));
   }));
 }
 
-module.exports = { register, checkPackage, describe };
+// Installed forms that are on, each checked again from its pinned copy. Read-only.
+function library(env = process.env) {
+  const { dir, copies } = paths(env);
+  let s; try { s = JSON.parse(fs.readFileSync(path.join(dir, 'forms.json'), 'utf8')); } catch (e) { return []; }
+  return (s && Array.isArray(s.items) ? s.items : []).filter(i => i && i.on && ID.test(i.id) && /^[0-9a-f]{64}$/.test(i.checksum)).flatMap(item => {
+    try {
+      const p = checkPackage(item.id, name => fs.readFileSync(path.join(copies, 'form', `${item.id}.${item.checksum}`, name)));
+      return sha(p.files['manifest.json']) === item.checksum ? [{ item, manifest: p.manifest, files: p.files }] : [];
+    } catch (e) { return []; }
+  });
+}
+
+module.exports = { register, checkPackage, describe, library };

@@ -1,0 +1,66 @@
+{
+  "schema": "vibe-rounds-disease-module/2",
+  "key": "vcei-dm2",
+  "title": "Type 2 diabetes (VCEI draft)",
+  "version": "0.1.0",
+  "status": "demo",
+  "rules": {
+    "id": "vcei-dm2.rules",
+    "version": "0.1.0",
+    "checksum": "sha256:2a806687495b110a0aec79da6b42d6d1d19c1c18435a485391aeb4ed467e7247"
+  },
+  "condition": {
+    "codes": [
+      {
+        "system": "SNOMED",
+        "code": "44054006"
+      },
+      {
+        "system": "ICD10",
+        "code": "E11"
+      }
+    ],
+    "terms": [
+      "diabetes",
+      "t2dm",
+      "dm2",
+      "type 2 diabetes"
+    ],
+    "icd10Pattern": "E11%"
+  },
+  "labs": [
+    {
+      "name": "hba1c",
+      "loinc": "4548-4",
+      "unit": "%"
+    },
+    {
+      "name": "systolic",
+      "loinc": "8480-6",
+      "unit": "mm[Hg]"
+    },
+    {
+      "name": "diastolic",
+      "loinc": "8462-4",
+      "unit": "mm[Hg]"
+    },
+    {
+      "name": "egfr",
+      "loinc": "33914-3",
+      "unit": "mL/min/{1.73_m2}"
+    },
+    {
+      "name": "urine_albumin_creatinine_ratio",
+      "loinc": "9318-7",
+      "unit": "mg/g"
+    },
+    {
+      "name": "ldl_cholesterol",
+      "loinc": "18262-6",
+      "unit": "mg/dL"
+    }
+  ],
+  "analytics": [
+    "overview"
+  ]
+}

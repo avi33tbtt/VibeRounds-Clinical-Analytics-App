@@ -1,0 +1,19 @@
+{
+  "schema": "vibe-cohort-rules/1",
+  "id": "vcei-dm2.rules",
+  "version": "0.1.0",
+  "status": "demo",
+  "_comment": "LLM draft. Holds no thresholds. Not clinician reviewed.",
+  "publisher": "vcei",
+  "origin": "ai-draft",
+  "runtime": {
+    "requires": []
+  },
+  "compatibleApps": [
+    {
+      "app": "cohort"
+    }
+  ],
+  "dataEgress": "none",
+  "thresholds": {}
+}
