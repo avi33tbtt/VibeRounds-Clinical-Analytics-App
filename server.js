@@ -157,6 +157,8 @@ require('./case-file-routes').register(app, { env: process.env });
 // S3.11b: Marketplace install for disease modules: admin only (market:admin); list, sync on request, install, on, off, remove; audited by action only (market.*)
 require('./market-routes').register(app, { env: process.env });
 require('./market-forms').register(app, { env: process.env });   // VCEI form packages (same permission: market:admin)
+require('./cohort-forms').register(app, { env: process.env });   // a form's connected cohort analytics (app:access)
+app.get('/cohort-forms-ui.js', (req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'cohort-forms-ui.js')));
 // S7.09c4c: which analytics specs a cohort can feed (counts over its patients), read-only
 require('./cohort-specs-routes').register(app, { readPool, pool, sqlGuard, env: process.env });
 
